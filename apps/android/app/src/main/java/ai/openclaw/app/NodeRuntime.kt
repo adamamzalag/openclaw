@@ -2235,7 +2235,13 @@ class NodeRuntime internal constructor(
     val category = ChatNotificationCategory.Reply
     val allowed = chatNotificationSettingsState.value
     val source = notificationConnection
-    val lookup = source?.lookup(owner) ?: NotificationSessionLookup.Unavailable
+    val lookup = source?.lookup(owner, allowed?.preferences) ?: NotificationSessionLookup.Unavailable
+    if (lookup !is NotificationSessionLookup.Resolved && allowed?.preferences?.helperWorkerAlertsEnabled != true &&
+      session != null && isWorkerSession(session.isBackground, session.subagentRunState, session.spawnDepth, session.parentSessionKey, session.spawnedBy, session.sidebarRoot)
+    ) {
+      category.skip(NotificationSkip.POLICY_DENIED)
+      return
+    }
     if (excludesAllowedChat(lookup, allowed)) {
       category.skip(NotificationSkip.EXCLUDED_CHAT)
       return
@@ -2287,6 +2293,7 @@ class NodeRuntime internal constructor(
     val current = chatNotificationSettingsState.value ?: return false
     // Involvement was checked for the scope in force then; a narrower one needs its own check.
     return current.scope == allowed?.scope && current.preferences.sessionScope == allowed.preferences.sessionScope &&
+      current.preferences.helperWorkerAlertsEnabled == allowed.preferences.helperWorkerAlertsEnabled &&
       shouldNotifyChatEvent(current.preferences, event, ChatNotificationInvolvement.Involved)
   }
 
@@ -2296,7 +2303,7 @@ class NodeRuntime internal constructor(
     settings: ChatNotificationSettings?,
   ): Boolean =
     when (lookup) {
-      NotificationSessionLookup.Incognito, NotificationSessionLookup.AgentMismatch -> true
+      NotificationSessionLookup.Incognito, NotificationSessionLookup.AgentMismatch, NotificationSessionLookup.SilencedWorker -> true
       NotificationSessionLookup.ConfirmedHiddenOrExcluded -> settings?.preferences?.sessionScope != ChatNotificationSessionScope.All
       NotificationSessionLookup.Unavailable, is NotificationSessionLookup.Resolved -> false
     }
@@ -6640,6 +6647,13 @@ class NodeRuntime internal constructor(
       }
     }
     if (event == "sessions.changed" || event == "seqGap") chatNotificationViewerOwner?.involvement?.invalidate()
+    if (event == "sessions.changed") {
+      val source = notificationConnection
+      if (source != null) {
+        val update = parseJsonParamsObject(payloadJson)?.notificationSessionChange(source.lease.endpointStableId)
+        if (update != null) ConversationReplyNotifier(appContext).syncRead(source, update) { notificationConnection === source }
+      }
+    }
     if (event == "update.available") {
       _gatewayUpdateAvailable.value = parseGatewayUpdateAvailable(payloadJson)
     }

@@ -39,6 +39,7 @@ internal data class ChatNotificationPreferences(
   val allowedAgentIds: Set<String> = emptySet(),
   val mutedSessionKeys: Set<String> = emptySet(),
   val outsideAppAlertsEnabled: Boolean = false,
+  val helperWorkerAlertsEnabled: Boolean = false,
   val compactPreviewsEnabled: Boolean = true,
 )
 
@@ -70,6 +71,23 @@ private val incognitoSessionKeyPattern =
   Regex("^\\s*agent:[^:]+:(?:dashboard|subagent|internal-session-effects):incognito-[^:]*[^\\s:]\\s*$", RegexOption.IGNORE_CASE)
 
 internal fun isIncognitoChatSessionKey(sessionKey: String): Boolean = incognitoSessionKeyPattern.matches(sessionKey)
+
+private val workerSessionKeyPattern =
+  Regex(
+    "^(?:agent:[^:]+:)?(?:(?:subagent|cron|heartbeat|hook|boot|webhook|harness|acp|internal-session-effects)(?::|$)|dreaming-narrative-)|:heartbeat$",
+    RegexOption.IGNORE_CASE,
+  )
+
+internal fun isWorkerSession(
+  isBackground: Boolean?,
+  subagentRunState: String?,
+  spawnDepth: Int?,
+  parentSessionKey: String?,
+  spawnedBy: String?,
+  sidebarRoot: Boolean?,
+): Boolean =
+  isBackground == true || subagentRunState != null || (spawnDepth ?: 0) > 0 ||
+    (sidebarRoot != true && (parentSessionKey != null || spawnedBy != null))
 
 private val outsidePeerKinds = setOf("channel", "direct", "dm", "group")
 private val internalSessionRoots =
@@ -143,7 +161,10 @@ internal fun shouldNotifyChatEvent(
   if (event.agentId.isBlank() || event.sessionKey.isBlank() || isIncognitoChatSessionKey(event.sessionKey) || !event.sessionBelongsToAgent()) return false
   if (!allowsChatNotification(policy, event.category, event.agentId)) return false
   if (chatNotificationSessionKey(event.agentId, event.sessionKey) in policy.mutedSessionKeys) return false
-  if (event.category == ChatNotificationCategory.Reply && !policy.outsideAppAlertsEnabled && isOutsideMessagingSessionKey(event.sessionKey)) return false
+  if (event.category == ChatNotificationCategory.Reply) {
+    if (!policy.outsideAppAlertsEnabled && isOutsideMessagingSessionKey(event.sessionKey)) return false
+    if (!policy.helperWorkerAlertsEnabled && workerSessionKeyPattern.containsMatchIn(event.sessionKey.trim())) return false
+  }
   return when (policy.sessionScope) {
     ChatNotificationSessionScope.All -> true
     ChatNotificationSessionScope.InvolvingMe -> involvement != ChatNotificationInvolvement.Unverified

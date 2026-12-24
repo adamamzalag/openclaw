@@ -2839,6 +2839,7 @@ internal data class SettingsToggleRow(
   val checked: Boolean,
   val onCheckedChange: (Boolean) -> Unit,
   val enabled: Boolean = true,
+  val wrapText: Boolean = false,
 )
 
 internal data class SettingsMetric(
@@ -3553,8 +3554,8 @@ internal fun SettingsToggleListRow(row: SettingsToggleRow) {
   ) {
     Icon(imageVector = row.icon, contentDescription = null, modifier = Modifier.size(19.dp), tint = ClawTheme.colors.text)
     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-      Text(text = row.title, style = ClawTheme.type.body, color = ClawTheme.colors.text, maxLines = 1)
-      Text(text = row.subtitle, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      Text(text = row.title, style = ClawTheme.type.body, color = ClawTheme.colors.text, maxLines = if (row.wrapText) Int.MAX_VALUE else 1)
+      Text(text = row.subtitle, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = if (row.wrapText) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
     }
     Switch(checked = row.checked, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize(), enabled = row.enabled)
   }

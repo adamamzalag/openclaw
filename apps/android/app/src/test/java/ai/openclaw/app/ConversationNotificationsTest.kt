@@ -1002,6 +1002,7 @@ class ConversationNotificationsTest {
         val notification = currentNotification()
         assertEquals(2, notification.actions.size)
         val action = notification.actions.single { it.semanticAction == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ }
+        assertFalse(requireNotNull(NotificationCompat.getAction(notification, notification.actions.indexOf(action))).showsUserInterface)
         assertTrue(action.isAuthenticationRequired)
         assertTrue(action.actionIntent.isImmutable)
         assertNull(action.remoteInputs)
@@ -1016,21 +1017,91 @@ class ConversationNotificationsTest {
       assertNull(notifier.claim(Intent(fresh).putExtra("ai.openclaw.app.extra.CONVERSATION_RUN_ID", "other")))
       val claim = requireNotNull(notifier.claim(fresh))
       assertNull(notifier.claim(fresh))
-      assertFalse(notifier.markRead(claim))
+      assertEquals(NotificationMarkResult.Failed, notifier.markRead(claim))
       assertTrue(isPosted(target))
       val oldMarker = requireNotNull(notifier.claim(publish()))
       marker = 21
-      assertFalse(notifier.markRead(oldMarker))
+      assertEquals(NotificationMarkResult.Superseded, notifier.markRead(oldMarker))
       assertEquals(1, patches)
       applyPatch = true
       duringPatch = { postAssistantReply(target.copy(runId = "new"), "Newer") }
-      assertFalse(notifier.markRead(requireNotNull(notifier.claim(publish()))))
+      assertEquals(NotificationMarkResult.Failed, notifier.markRead(requireNotNull(notifier.claim(publish()))))
       assertTrue(isPosted(target))
       unread = true
       duringPatch = {}
-      assertTrue(notifier.markRead(requireNotNull(notifier.claim(publish()))))
+      assertEquals(NotificationMarkResult.Read, notifier.markRead(requireNotNull(notifier.claim(publish()))))
       assertFalse(isPosted(target))
       assertEquals(3, patches)
+    }
+
+  @Test
+  fun readOnDesktopClearsOnlyAfterTheNewReplyIsRead() =
+    withMarkReadGateway { gateway, state ->
+      val socket = gateway.requests.first { it.method == "connect" }.socket
+
+      suspend fun change(
+        unread: Boolean,
+        readAt: Long,
+        id: String = "v",
+        agent: String = "main",
+        marker: Long? = null,
+      ) {
+        val row = """{"key":"$markReadKey","sessionId":"$id","unread":$unread,"markedUnreadAt":$marker,"lastReadAt":$readAt,"lastRunId":"run-1"}"""
+        socket.send("""{"type":"event","event":"sessions.changed","payload":{"reason":"patch","agentId":"$agent","sessionKey":"$markReadKey","session":$row}}""")
+        gateway.awaitWire()
+      }
+      state.lastReadAt = 10
+      gateway.finishReply("run-1")
+      gateway.await { markReadActions().size == 1 }
+      change(false, 10)
+      change(false, 30, id = "other")
+      change(false, 30, agent = "other")
+      change(false, 30, marker = 25)
+      assertEquals("run-1", postedText())
+      change(false, 30)
+      gateway.await { notificationManager().activeNotifications.isEmpty() }
+      assertEquals(0, state.patches)
+    }
+
+  @Test
+  fun untimestampedReadRequiresAnUnreadTransitionForThisReply() =
+    withMarkReadGateway { gateway, state ->
+      gateway.finishReply("run-1")
+      gateway.await { markReadActions().size == 1 }
+      val socket = gateway.requests.first { it.method == "connect" }.socket
+
+      suspend fun change(
+        run: String,
+        unread: Boolean,
+      ) {
+        val payload = """{"sessionKey":"$markReadKey","sessionId":"v","lastRunId":"$run","unread":$unread,"markedUnreadAt":null}"""
+        socket.send("""{"type":"event","event":"sessions.changed","payload":$payload}""")
+        gateway.awaitWire()
+      }
+      change("old", true)
+      change("run-1", false)
+      assertEquals("run-1", postedText())
+      change("run-1", true)
+      change("old", false)
+      assertEquals("run-1", postedText())
+      change("run-1", false)
+      gateway.await { notificationManager().activeNotifications.isEmpty() }
+      assertEquals(0, state.patches)
+    }
+
+  @Test
+  fun alreadyReadOnAnotherDeviceNeedsNoPatchEvenAfterAnotherRun() =
+    withMarkReadGateway { gateway, state ->
+      state.unread = true
+      gateway.finishReply("run-1")
+      gateway.await { markReadActions().size == 1 }
+      state.unread = false
+      state.lastRunId = "run-2"
+      tap(markReadActions().single().actionIntent)
+      gateway.await { notificationManager().activeNotifications.isEmpty() }
+      assertEquals(0, state.patches)
+      shadowOf(Looper.getMainLooper()).idle()
+      assertNull(ShadowToast.getLatestToast())
     }
 
   @Test
@@ -1042,6 +1113,26 @@ class ConversationNotificationsTest {
       state.updatedAt = 99
       state.unread = true
       tap(markReadActions().single().actionIntent)
+      gateway.await { notificationManager().activeNotifications.isEmpty() }
+      assertEquals(1, state.patches)
+      assertFalse(state.unread)
+      shadowOf(Looper.getMainLooper()).idle()
+      assertNull(ShadowToast.getLatestToast())
+    }
+
+  @Test
+  fun previousReadRunSettlesToNotifiedRunBeforeTap() =
+    withMarkReadGateway { gateway, state ->
+      state.lastRunId = "previous"
+      state.startedAt = 10
+      gateway.finishReply("run-1")
+      gateway.await { notificationManager().activeNotifications.isNotEmpty() }
+      val action = markReadActions().single()
+      state.startedAt = 20
+      state.lastRunId = "run-1"
+      state.unread = true
+      state.marker = 25
+      tap(action.actionIntent)
       gateway.await { notificationManager().activeNotifications.isEmpty() }
       assertEquals(1, state.patches)
       assertFalse(state.unread)
@@ -1070,20 +1161,18 @@ class ConversationNotificationsTest {
     }
 
   @Test
-  fun markAsReadCannotCoverAReplyThatArrivedInTheForeground() =
+  fun staleTapDoesNotClearTheReplacementOrShowAnError() =
     withMarkReadGateway { gateway, state ->
       gateway.finishReply("run-1")
       gateway.await { markReadActions().size == 1 }
+      val stale = markReadActions().single().actionIntent
       state.unread = true
-      gateway.runtime.setForeground(true)
       gateway.finishReply("run-2")
-      tap(markReadActions().single().actionIntent)
-      gateway.await {
-        shadowOf(Looper.getMainLooper()).idle()
-        ShadowToast.getLatestToast() != null
-      }
+      gateway.await { postedText() == "run-2" }
+      tap(stale)
+      assertNull(ShadowToast.getLatestToast())
+      assertEquals("run-2", postedText())
       assertEquals(0, state.patches)
-      assertEquals(1, notificationManager().activeNotifications.size)
     }
 
   @Test
@@ -1106,7 +1195,7 @@ class ConversationNotificationsTest {
     }
 
   @Test
-  fun retiredMarkAsReadFailsWithoutAskingTheGateway() =
+  fun retiredMarkAsReadSilentlyDismissesWithoutTouchingForegroundReply() =
     withMarkReadGateway { gateway, state ->
       gateway.finishReply("run-1")
       gateway.await { markReadActions().size == 1 }
@@ -1115,7 +1204,9 @@ class ConversationNotificationsTest {
       gateway.awaitWire()
       val asked = state.facts
       tap(markReadActions().single().actionIntent)
-      assertEquals("Could not mark as read. Open the chat instead.", ShadowToast.getTextOfLatestToast())
+      assertNull(ShadowToast.getLatestToast())
+      assertTrue(notificationManager().activeNotifications.isEmpty())
+      assertEquals(0, state.patches)
       gateway.awaitWire()
       assertEquals(asked, state.facts)
     }
@@ -1136,8 +1227,9 @@ class ConversationNotificationsTest {
         tap(action)
         gateway.await {
           shadowOf(Looper.getMainLooper()).idle()
-          ShadowToast.getLatestToast() != null
+          ShadowToast.getTextOfLatestToast() == "This chat has newer activity. Open it to review."
         }
+        assertTrue(state.unread)
         assertEquals(0, state.patches)
         assertEquals(1, notificationManager().activeNotifications.size)
       }
@@ -1174,6 +1266,7 @@ class ConversationNotificationsTest {
     assertTrue(notified.copy(startedAt = 20).hasRunNewerThan(notified, "a"))
     val other = notified.copy(lastRunId = "b")
     assertTrue(other.hasRunNewerThan(other, "a"))
+    assertTrue(notified.hasRunNewerThan(notified.copy(lastRunId = "a"), "a"))
   }
 
   private class MarkReadGatewayState {
@@ -1186,6 +1279,10 @@ class ConversationNotificationsTest {
     @Volatile var facts = 0
 
     @Volatile var beforeFacts: suspend () -> Unit = {}
+
+    @Volatile var lastReadAt: Long? = null
+
+    @Volatile var marker: Long? = null
 
     @Volatile var updatedAt = 42L
 
@@ -1214,13 +1311,15 @@ class ConversationNotificationsTest {
               state.beforeFacts()
             }
             val lastRun = state.lastRunId?.let { "\"$it\"" }
-            """{"sessions":[{"key":"$markReadKey","sessionId":"v","hiddenFromInvolvingMe":false,"updatedAt":${state.updatedAt},"unread":${state.unread},"lastRunId":$lastRun,"startedAt":${state.startedAt}}]}"""
+            """{"sessions":[{"key":"$markReadKey","sessionId":"v","hiddenFromInvolvingMe":false,"updatedAt":${state.updatedAt},"unread":${state.unread},"lastRunId":$lastRun,"startedAt":${state.startedAt},"markedUnreadAt":${state.marker},"lastReadAt":${state.lastReadAt}}]}"""
           }
 
           "sessions.patch" -> {
             if (state.rejectPatch) throw GatewayRequestRejected(ErrorShape("UNAVAILABLE", "Unavailable"))
+            assertEquals(JsonPrimitive(state.marker), request.params["expectedMarkedUnreadAt"])
             state.patches++
             state.unread = false
+            state.marker = null
             """{"ok":true,"key":"$markReadKey"}"""
           }
 

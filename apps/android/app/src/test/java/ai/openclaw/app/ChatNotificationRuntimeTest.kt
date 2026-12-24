@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -369,6 +370,47 @@ class ChatNotificationRuntimeTest {
       choose { it.copy(outsideAppAlertsEnabled = true) }
       finishReply(outside, "outside-on")
       await { postedReplies() == listOf("outside-on") }
+    }
+
+  @Test
+  fun workerMetadataSilencesOnlyRepliesAndKeepsTopLevelLeads() =
+    withRuntime {
+      val alerts = connectForAttention()
+      choose { it.copy(sessionScope = ChatNotificationSessionScope.All) }
+      val lead = "agent:main:dashboard:lead"
+      val metadata =
+        listOf(
+          """"isBackground":true""",
+          """"subagentRunState":"ended"""",
+          """"spawnDepth":1""",
+          """"parentSessionKey":"parent","sidebarRoot":false""",
+          """"spawnedBy":"parent"""",
+        )
+      val keys = metadata.indices.map { "agent:main:dashboard:worker-$it" }
+      val rows =
+        (keys + lead).mapIndexed { i, key ->
+          val fields = metadata.getOrNull(i) ?: """"parentSessionKey":"parent","spawnedBy":"parent","sidebarRoot":true,"isBackground":false"""
+          """{"key":"$key","sessionId":"s-$i","hiddenFromInvolvingMe":false,$fields}"""
+        }
+      val answer = respond
+      respond = { request ->
+        when {
+          !request.isFactsLookup() -> answer(request)
+          request.params["involvingMe"] == JsonPrimitive(false) -> """{"sessions":[${rows.joinToString()}]}"""
+          else -> """{"sessions":[${rows.drop(1).joinToString()}]}"""
+        }
+      }
+      keys.forEachIndexed { i, key -> finishReply(key, "worker-$i") }
+      finishReply(lead, "lead")
+      awaitReplyQueue()
+      assertEquals(listOf("lead"), postedReplies())
+      notifications().cancelAll()
+      val requests = listOf(Alert("approval", "main", keys.first()), Alert("question", "main", "agent:main:subagent:child"))
+      assertEquals(requests, alerts.postedFrom(requests))
+      choose { it.copy(helperWorkerAlertsEnabled = true) }
+      finishReply(keys.first(), "enabled")
+      awaitReplyQueue()
+      assertEquals(listOf("enabled"), postedReplies())
     }
 
   @Test
