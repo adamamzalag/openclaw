@@ -94,6 +94,7 @@ internal class AttentionNotifications(
   private val connection: () -> NotificationConnection?,
   private val foreground: () -> Boolean,
   private val pending: (NotificationConnection) -> Map<AttentionRequest, AttentionTarget>,
+  private val allowed: suspend (NotificationConnection, AttentionTarget) -> Boolean,
   private val snapshotReady: (GatewayApprovalKind?) -> Boolean = { true },
   private val ready: (AttentionRequest) -> Boolean,
 ) {
@@ -147,8 +148,8 @@ internal class AttentionNotifications(
       if (candidates.remove(request) == null || !ready(request)) continue
       checking[request] = target
       scope.launch {
-        val visible = runCatching { target.owner == null || source.session(target.owner) != null }.getOrDefault(false)
-        val current = visible && source.isCurrent()
+        val permitted = runCatching { allowed(source, target) }.getOrDefault(false)
+        val current = permitted && source.isCurrent()
         synchronized(this@AttentionNotifications) {
           if (checking[request] !== target) return@synchronized
           checking.remove(request)
@@ -168,9 +169,13 @@ internal class AttentionNotifications(
     checking.clear()
   }
 
+  /** [isCurrent] runs under this object's monitor, so it must not take another lock. */
   @Synchronized
-  fun opened(owner: ChatComposerOwner?) {
-    if (!foreground()) return
+  fun opened(
+    owner: ChatComposerOwner?,
+    isCurrent: () -> Boolean = { true },
+  ) {
+    if (!foreground() || !isCurrent()) return
     remove { if (owner == null) it.request.kind != null else it.owner == owner }
   }
 

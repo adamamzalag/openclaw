@@ -29,6 +29,8 @@ internal data class NotificationSession(
 internal sealed interface NotificationSessionLookup {
   data object ConfirmedHiddenOrExcluded : NotificationSessionLookup
 
+  data object Incognito : NotificationSessionLookup
+
   data object Unavailable : NotificationSessionLookup
 
   data class Resolved(
@@ -79,9 +81,8 @@ internal class NotificationConnection(
       val rows = page["sessions"] as? JsonArray ?: return NotificationSessionLookup.Unavailable
       val matches = rows.filterIsInstance<JsonObject>().filter { it["key"] == JsonPrimitive(owner.sessionKey) }
       if (matches.isNotEmpty()) {
-        if (matches.any { it["hiddenFromInvolvingMe"] == JsonPrimitive(true) || it["incognito"] == JsonPrimitive(true) }) {
-          return NotificationSessionLookup.ConfirmedHiddenOrExcluded
-        }
+        if (matches.any { it["incognito"] == JsonPrimitive(true) }) return NotificationSessionLookup.Incognito
+        if (matches.any { it["hiddenFromInvolvingMe"] == JsonPrimitive(true) }) return NotificationSessionLookup.ConfirmedHiddenOrExcluded
         val row = matches.singleOrNull() ?: return NotificationSessionLookup.Unavailable
         if ("agentId" in row && row["agentId"] != JsonPrimitive(owner.agentId)) return NotificationSessionLookup.ConfirmedHiddenOrExcluded
         val facts = row.notificationSession(owner) ?: return NotificationSessionLookup.Unavailable

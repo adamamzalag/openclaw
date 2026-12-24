@@ -578,9 +578,6 @@ internal fun ChatScreen(
   var desktopPromptOwner by remember(composerOwner, controlPage) { mutableStateOf<Any?>(null) }
   var dismissedDesktopOwners by remember(composerOwner, controlPage) { mutableStateOf<Set<Any>>(emptySet()) }
   val foreground = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
-  LaunchedEffect(composerOwner, composerOwnerReady, foreground, allowDesktopHandoffPresentation) {
-    if (foreground && composerOwnerReady && allowDesktopHandoffPresentation) viewModel.attentionOpened(composerOwner)
-  }
   val canPresentDesktop = foreground && composerOwnerReady && allowDesktopHandoffPresentation && !talkStarting && liveCameraTarget == null
   val acceptsDesktopCommand = composerOwnerReady && allowDesktopHandoffPresentation && gatewayConnectionDisplay.isConnected
   var presentedDesktopCommand by remember(composerOwner, controlPage, selectionGeneration, acceptsDesktopCommand) {

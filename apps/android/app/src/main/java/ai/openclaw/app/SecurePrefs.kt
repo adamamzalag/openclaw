@@ -31,6 +31,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
+import java.util.Base64
 import java.util.UUID
 
 data class AppearancePreferenceScope(
@@ -136,6 +137,7 @@ class SecurePrefs(
     private val appearanceSyncKeys = setOf("ui.theme", "ui.themeMode", "ui.accent")
     private const val maxChatModelRecents = 5
     private const val gatewayCustomHeadersKeyPrefix = "gateway.customHeaders."
+    private const val chatNotificationsKeyPrefix = "chat.notifications.v1."
   }
 
   private val appContext = context.applicationContext
@@ -808,6 +810,35 @@ class SecurePrefs(
   fun clearNotificationForwardingSessionKey(stableId: String) {
     plainPrefs.edit { remove(notificationForwardingSessionKeyKey(stableId)) }
   }
+
+  /** Session keys can contain contact identifiers, so chat alert choices stay in the encrypted store. */
+  internal fun loadChatNotificationPreferences(scope: ChatNotificationScope): ChatNotificationPreferences =
+    runCatching {
+      securePrefs.getString(chatNotificationsKey(scope), null)?.let { json.decodeFromString<ChatNotificationPreferences>(it) }
+    }.fold(
+      onSuccess = { it ?: ChatNotificationPreferences() },
+      // Defaults could re-enable alerts the user had switched off or muted.
+      onFailure = { ChatNotificationPreferences(enabled = false) },
+    )
+
+  internal fun saveChatNotificationPreferences(
+    scope: ChatNotificationScope,
+    preferences: ChatNotificationPreferences,
+  ) {
+    securePrefs.edit { putString(chatNotificationsKey(scope), json.encodeToString(preferences)) }
+  }
+
+  fun clearChatNotificationPreferences(stableId: String) {
+    val gatewayPrefix = chatNotificationsGatewayPrefix(stableId)
+    removeSecureKeys(secureKeys().filter { it.startsWith(gatewayPrefix) })
+  }
+
+  // Encoded ids cannot contain the separator, so one gateway's prefix never matches another's records.
+  private fun chatNotificationsGatewayPrefix(stableId: String) = "$chatNotificationsKeyPrefix${encodeKeyPart(stableId.trim())}."
+
+  private fun chatNotificationsKey(scope: ChatNotificationScope) = chatNotificationsGatewayPrefix(scope.gatewayStableId) + encodeKeyPart(scope.viewerProfileId.orEmpty())
+
+  private fun encodeKeyPart(value: String): String = Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray(Charsets.UTF_8))
 
   fun getString(key: String): String? = securePrefs.getString(key, null)
 

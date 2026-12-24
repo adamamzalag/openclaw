@@ -252,13 +252,15 @@ class ConversationNotificationsTest {
       val garden = "agent:main:garden"
       val sessions = """{"sessions":[{"key":"$trip","label":"Trip plans","displayName":"Travel"},{"key":"$garden","displayName":"Garden"}]}"""
 
-      fun reply(
+      suspend fun reply(
         key: String,
         run: String,
       ): String {
+        val target = ConversationNotificationTarget(gateway.endpoint.stableId, "main", key, run)
+        notificationManager().cancelAll()
         chat.handleGatewayEvent("chat", chatTerminalPayload(key, run, seq = 1, assistantText = "Done"))
-        val id = ConversationNotificationTarget(gateway.endpoint.stableId, "main", key, run).shortcutId
-        val shortcut = shortcuts.dynamicShortcuts.single { it.id == id }
+        gateway.await { isPosted(target) }
+        val shortcut = shortcuts.dynamicShortcuts.single { it.id == target.shortcutId }
         return shortcut.shortLabel.toString()
       }
 
@@ -266,7 +268,7 @@ class ConversationNotificationsTest {
         gateway.respond = { if (it.method == "sessions.list") sessions else null }
         gateway.connect()
         chat.refreshSessions()
-        gateway.await { chat.sessions.value.any { it.key == trip } }
+        gateway.await { chat.sessions.value.any { it.key == trip } && runtime.chatNotificationSettings.value != null }
         assertEquals("Trip plans", reply(trip, "one"))
         assertEquals("Garden", reply(garden, "two"))
         runtime.switchChatSession("agent:other:main", "other")
@@ -304,7 +306,8 @@ class ConversationNotificationsTest {
           }
 
           "sessions.list" -> {
-            if (failList) {
+            // Only the facts lookup asks for archived chats; the policy lookup still answers.
+            if (failList && "archived" in request.params) {
               throw GatewayRequestRejected(ErrorShape("UNAVAILABLE", "Unavailable"))
             } else {
               """{"sessions":[{"key":"$hidden","sessionId":"h","hiddenFromInvolvingMe":true},{"key":"$visible","sessionId":"v","hiddenFromInvolvingMe":false,"updatedAt":42,"unread":true}]}"""
@@ -321,6 +324,7 @@ class ConversationNotificationsTest {
         gateway.request("users.self")
         gateway.awaitWire()
         reply(visible, "no-profile")
+        gateway.await { notice() != null }
         assertNotNull(notice()?.actions?.single()?.remoteInputs)
         viewer = "one"
         gateway.connect(methods, capabilities = caps)
@@ -369,8 +373,11 @@ class ConversationNotificationsTest {
           }
 
           "sessions.list" -> {
-            lookupStarted.complete(Unit)
-            releaseLookup.await()
+            // The policy lookup answers first; only the facts lookup of an allowed reply waits.
+            if ("archived" in request.params) {
+              lookupStarted.complete(Unit)
+              releaseLookup.await()
+            }
             """{"sessions":[{"key":"$visible","sessionId":"v","hiddenFromInvolvingMe":false,"updatedAt":42,"unread":true}]}"""
           }
 
@@ -687,9 +694,10 @@ class ConversationNotificationsTest {
 
       try {
         gateway.connect()
-        gateway.await { runtime.gatewayAgents.value.any { it.name == "Arlona" } }
+        gateway.await { runtime.gatewayAgents.value.any { it.name == "Arlona" } && runtime.chatNotificationSettings.value != null }
         runtime.switchChatSession(trip.sessionKey, "main")
         listOf(trip, garden, recipes).forEach(::reply)
+        gateway.await { listOf(trip, garden, recipes).all(::isPosted) }
         assertTrue(ConversationReplyNotifier(context).show(foreign.toComposerOwner(), foreign.runId, "Another Gateway"))
         assertEquals("Arlona", senderName(notificationFor(trip)))
 
@@ -1043,7 +1051,7 @@ class ConversationNotificationsTest {
       notifier.claim(shadowOf(second.deleteIntent).savedIntent)
       assertTrue(notifier.completeReply(reply, "Draft", ConversationNotificationReplyOutcome.NotAdmitted) { true })
     } finally {
-      notifier.endReply(reply.target)
+      notifier.endReply(reply, ConversationNotificationReplyOutcome.NotAdmitted)
     }
     val latest = postAssistantReply(target.copy(runId = "third"), "Last")
     assertEquals(

@@ -54,6 +54,7 @@ class AttentionNotificationsTest {
       { connection },
       { foreground },
       { attentionTargets(it, approvals, questions, "main", "agent:main:main") },
+      allowed = { source, target -> target.owner == null || source.session(target.owner) != null },
       ready = { true },
     )
   private val approval =

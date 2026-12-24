@@ -1099,6 +1099,15 @@ class MainViewModel internal constructor(
 
   fun setNotificationForwardingSessionKey(value: String?): Unit = ensureRuntime().setNotificationForwardingSessionKey(value)
 
+  internal val chatNotificationSettings: StateFlow<ChatNotificationSettings?> = runtimeState(initial = null) { it.chatNotificationSettings }
+
+  internal fun refreshChatNotificationSettings(): Unit = ensureRuntime().refreshChatNotificationViewer()
+
+  internal fun updateChatNotificationPreferences(
+    scope: ChatNotificationScope,
+    transform: (ChatNotificationPreferences) -> ChatNotificationPreferences,
+  ): Unit = ensureRuntime().updateChatNotificationPreferences(scope, transform)
+
   fun setNotificationForwardingQuietHours(
     enabled: Boolean,
     start: String,
@@ -1199,12 +1208,13 @@ class MainViewModel internal constructor(
     _requestedHomeDestination.value = destination
   }
 
-  internal fun attentionOpened(owner: ChatComposerOwner? = null) {
-    if (owner == null || isCurrentChatComposerOwner(owner)) runtimeRef.value?.attention?.opened(owner)
+  /** The approvals screen shows every request. The runtime clears a chat's own alerts while that chat is visible. */
+  internal fun approvalsOpened() {
+    runtimeRef.value?.attention?.opened(owner = null)
   }
 
   internal fun openAttentionNotification(target: AttentionTarget) {
-    launchGatewayConnectionOperation { runtime, isCurrent ->
+    launchNotificationNavigation { runtime, isCurrent ->
       when (val selection = runtime.openAttentionTarget(target, isCurrent)) {
         is GatewayTargetSelection.Selected -> {
           if (isCurrent() && selection.isCurrent()) {
@@ -1219,7 +1229,7 @@ class MainViewModel internal constructor(
         }
 
         GatewayTargetSelection.Retired -> {
-          return@launchGatewayConnectionOperation
+          return@launchNotificationNavigation
         }
       }
     }
@@ -1228,9 +1238,7 @@ class MainViewModel internal constructor(
   internal fun openConversationNotification(target: ConversationNotificationTarget) {
     // Like the picker, an explicit open supersedes older queued UI navigation.
     // Runtime selection separately protects already accepted connections.
-    conversationNavigations.update { it + 1 }
-    setChatVisible(false)
-    launchGatewayConnectionOperation { runtime, isCurrent ->
+    launchNotificationNavigation { runtime, isCurrent ->
       when (val selection = runtime.openConversationNotificationTarget(target, isCurrent)) {
         is GatewayTargetSelection.Selected -> {
           if (isCurrent() && selection.isCurrent()) {
@@ -1244,10 +1252,17 @@ class MainViewModel internal constructor(
         }
 
         GatewayTargetSelection.Retired -> {
-          return@launchGatewayConnectionOperation
+          return@launchNotificationNavigation
         }
       }
-    }.invokeOnCompletion { conversationNavigations.update { it - 1 } }
+    }
+  }
+
+  /** Until a tapped notification settles, the chat it may replace does not count as read. */
+  private fun launchNotificationNavigation(action: suspend (NodeRuntime, NodeRuntime.GatewayConnectionOperation) -> Unit) {
+    conversationNavigations.update { it + 1 }
+    setChatVisible(false)
+    launchGatewayConnectionOperation(action = action).invokeOnCompletion { conversationNavigations.update { it - 1 } }
   }
 
   internal fun consumeChatDraft(
