@@ -20,6 +20,12 @@ internal data class ChatComposerOwner(
   }
 }
 
+/** One explicit selection of a chat; reopening the same chat starts a new [generation]. */
+internal data class ChatSelection(
+  val owner: ChatComposerOwner,
+  val generation: Long,
+)
+
 /** Last routing owner proven for one gateway, retained while that gateway reconnects. */
 internal data class GatewayDefaultAgentOwner(
   val gatewayStableId: String,

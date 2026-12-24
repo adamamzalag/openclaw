@@ -33,6 +33,7 @@ import ai.openclaw.app.chat.ChatOutboxItem
 import ai.openclaw.app.chat.ChatOutboxStatus
 import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatQuestionStatus
+import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatThinkingLevelOption
 import ai.openclaw.app.chat.OUTBOX_RENAME_CHANGED_ERROR
 import ai.openclaw.app.chat.OUTBOX_RENAME_UNVERIFIED_ERROR
@@ -232,6 +233,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowSpeechRecognizer
 import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
 import java.io.IOException
 import java.util.Base64
@@ -324,6 +326,104 @@ class ChatComposerLayoutTest {
     composeRule.runOnIdle { height.value = 720.dp }
     composeRule.onNodeWithContentDescription(nativeString("Details")).assertDoesNotExist()
     assertComposerControlsVisible(primaryAction = "Send")
+  }
+
+  @Test
+  fun manageChatFollowsTheDurableActiveSession() {
+    prefs.gatewayRegistry.upsert(
+      GatewayRegistryEntry(stableId = AndroidScreenshotFixture.gatewayId, kind = GatewayRegistryEntryKind.MANUAL, name = "Test gateway"),
+    )
+    prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
+    val model = showChat(viewportHeight = { 640.dp })
+    val key = model.chatSessionKey.value
+    val handoff = ReflectionHelpers.getField<MutableStateFlow<GatewayConnectionHandoff>>(runtime, "gatewayConnectionHandoffState")
+
+    fun manageItem(): SemanticsNodeInteraction = composeRule.onNodeWithText(nativeString("Manage chat…"))
+
+    fun openActions() {
+      composeRule.onNodeWithContentDescription(nativeString("Chat actions")).performClick()
+      for (label in listOf("Refresh chat", "Context", "Dashboard")) composeRule.onNodeWithText(nativeString(label)).assertExists()
+    }
+
+    fun dismissActions() {
+      composeRule.runOnIdle {
+        val popup =
+          WindowInspector.getGlobalWindowViews().single {
+            it.isAttachedToWindow && (it.layoutParams as? WindowManager.LayoutParams)?.type == WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL
+          }
+        popup.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE))
+        popup.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE))
+      }
+      composeRule.onNode(isPopup()).assertDoesNotExist()
+    }
+
+    fun publishSessionId(sessionId: String?) {
+      composeRule.runOnIdle {
+        val row = ChatSessionEntry(key = key, updatedAtMs = 1, ownerAgentId = "main", sessionId = sessionId, label = "Release planning")
+        ReflectionHelpers.callInstanceMethod<Unit>(
+          controller,
+          "publishSessions",
+          ClassParameter.from(List::class.java, listOf(row)),
+          ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+      }
+      composeRule.waitUntil { model.chatSessions.value.any { it.key == key && it.sessionId == sessionId } }
+    }
+
+    publishSessionId(null)
+    openActions()
+    manageItem().assertDoesNotExist()
+    // Becoming manageable must not close the menu under the user's finger.
+    publishSessionId("release-1")
+    manageItem().assertDoesNotExist()
+    composeRule.onNodeWithText(nativeString("Dashboard")).assertExists()
+    dismissActions()
+
+    openActions()
+    manageItem().performScrollTo().assertIsEnabled()
+    composeRule.runOnIdle { handoff.value = GatewayConnectionHandoff(pending = true) }
+    composeRule.onNode(isPopup()).assertDoesNotExist()
+    openActions()
+    manageItem().assertDoesNotExist()
+    dismissActions()
+    composeRule.runOnIdle { handoff.value = GatewayConnectionHandoff() }
+
+    // Management keeps the connection it opened on, so record requests from here.
+    withSessionPatchRequests { requests, release ->
+      openActions()
+      manageItem().performScrollTo().assertIsEnabled().performClick()
+      composeRule.onNode(isPopup()).assertDoesNotExist()
+      composeRule.onNode(isDialog()).assertIsDisplayed()
+      composeRule.onNodeWithText(nativeString("Delete…")).assertDoesNotExist()
+
+      // Reopening the same chat is a new selection; an action from the old Manage dialog must not fire.
+      composeRule.onNodeWithText(nativeString("Rename…")).assertExists()
+      val archive =
+        requireNotNull(
+          composeRule
+            .onNodeWithText(nativeString("Archive"))
+            .fetchSemanticsNode()
+            .config[SemanticsActions.OnClick]
+            .action,
+        )
+      composeRule.runOnIdle {
+        controllerFlow<Long>("chatSelectionGeneration").value += 1
+        archive()
+      }
+      composeRule.onNode(isDialog()).assertDoesNotExist()
+      assertTrue("A retired selection must not mutate", requests.isEmpty())
+
+      openActions()
+      manageItem().performScrollTo().performClick()
+      composeRule.onNodeWithText(nativeString("Archive")).performScrollTo().performClick()
+      composeRule.onNode(isDialog()).assertDoesNotExist()
+      composeRule.waitUntil { requests.isNotEmpty() }
+      val payload = requests.single().second
+      assertEquals(JsonPrimitive(key), payload["key"])
+      assertEquals(JsonPrimitive("release-1"), payload["expectedSessionId"])
+      assertEquals(JsonPrimitive(true), payload["archived"])
+      release.complete(Unit)
+    }
   }
 
   @Test

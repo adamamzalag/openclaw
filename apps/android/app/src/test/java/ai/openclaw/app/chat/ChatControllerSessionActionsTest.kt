@@ -294,6 +294,88 @@ class ChatControllerSessionActionsTest {
     }
 
   @Test
+  fun boundMutationsStayOnTheConnectionAndOwnerTheyWereChosenOn() =
+    runTest {
+      val mutations =
+        listOf<Pair<String, suspend ChatController.(ChatSessionMutationBinding) -> Boolean>>(
+          "rename" to { patchSession(ChatSessionPatch(key = "custom", ownerAgentId = "main", expectedSessionId = "session-1", label = "Plan"), it) },
+          "mark read" to { patchSession(ChatSessionPatch(key = "custom", ownerAgentId = "main", expectedSessionId = "session-1", unread = false), it) },
+          "snooze" to { patchSession(ChatSessionPatch(key = "custom", ownerAgentId = "main", expectedSessionId = "session-1", snoozedUntil = 1_800_003_600_000L), it) },
+          "pin" to { patchSession(ChatSessionPatch(key = "custom", ownerAgentId = "main", pinned = true), it) },
+          "archive" to { patchSession(ChatSessionPatch(key = "custom", ownerAgentId = "main", expectedSessionId = "session-1", archived = true), it) },
+          "delete" to { deleteSession("custom", "main", "session-1", it) != null },
+        )
+      for ((name, mutate) in mutations) {
+        for (change in listOf("none", "reconnect", "gateway switch", "owner change")) {
+          for (whileWaiting in listOf(false, true)) {
+            val gateway = ScriptedGateway(json)
+            val sent = mutableListOf<Pair<Int, ScriptedGateway.Call>>()
+            var gatewayScope = ChatCacheScope("gateway-a", 1L)
+            var socket = 1
+            var owned = true
+            val transport = CompletableDeferred<Unit>()
+            val controller =
+              ChatController(
+                scope = this,
+                json = json,
+                commandOutbox = createChatCommandOutbox(),
+                cacheScope = { gatewayScope },
+                requestGateway = gateway::request,
+                requestGatewayForGateway = { _, method, params ->
+                  if (method == "sessions.patch" || method == "sessions.delete") error("$name skipped its captured connection")
+                  gateway.request(method, params)
+                },
+                captureRequestLease = {
+                  val own = socket
+                  GatewaySession.RequestLease("gateway-a", isCurrentImpl = { own == socket }, advertisedCapabilities = setOf("personal-session-pins")) { method, params, _, enqueue ->
+                    if (method == "sessions.patch" || method == "sessions.delete") {
+                      transport.await()
+                      enqueue { sent += own to ScriptedGateway.Call(method, params) }
+                      """{"deleted":true}"""
+                    } else {
+                      enqueue {}
+                      gateway.request(method, params)
+                    }
+                  }
+                },
+              )
+            controller.outboxPresentationRestored.first { it }
+            val binding = requireNotNull(controller.captureSessionMutationBinding { owned })
+
+            fun applyChange() {
+              when (change) {
+                "reconnect" -> socket = 2
+                "gateway switch" -> gatewayScope = ChatCacheScope("gateway-b", 2L)
+                "owner change" -> owned = false
+              }
+            }
+            val case = "$name, $change, whileWaiting=$whileWaiting"
+            if (!whileWaiting) applyChange()
+            val result = async { controller.mutate(binding) }
+            runCurrent()
+            if (whileWaiting) applyChange()
+            transport.complete(Unit)
+            assertEquals(case, change == "none", result.await())
+            assertEquals(case, if (change == "none") listOf(1) else emptyList(), sent.map { it.first })
+            assertNull(case, controller.errorText.value)
+          }
+        }
+      }
+    }
+
+  @Test
+  fun deleteNamesTheArchivedSessionItWasConfirmedFor() =
+    runTest {
+      val gateway = ScriptedGateway(json)
+      gateway.respondWith("sessions.delete", """{"deleted":true}""")
+      val controller = controller(this, gateway)
+      for (sessionId in listOf("session-1", " ", null)) controller.deleteSession("custom", "main", sessionId)
+      val sent = gateway.calls.filter { it.method == "sessions.delete" }.map { json.parseToJsonElement(it.paramsJson!!).jsonObject }
+      assertEquals(listOf(JsonPrimitive("session-1"), null, null), sent.map { it["expectedSessionId"] })
+      assertTrue(sent.all { it["archivedOnly"] == JsonPrimitive(true) })
+    }
+
+  @Test
   fun snoozeAndWakeRequireDurableSessionIdentity() =
     runTest {
       val gateway = ScriptedGateway(json)

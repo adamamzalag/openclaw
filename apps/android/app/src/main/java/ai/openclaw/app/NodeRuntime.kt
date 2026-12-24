@@ -223,6 +223,7 @@ private const val OperatorAdminScope = "operator.admin"
 private const val OperatorPairingScope = "operator.pairing"
 private const val OperatorReadScope = "operator.read"
 private const val OperatorWriteScope = "operator.write"
+private const val OperatorSessionsWriteScope = "operator.sessions.write"
 
 private data class GatewayAppearancePreferences(
   val profileId: String?,
@@ -370,6 +371,12 @@ internal fun operatorScopesAllowRead(scopes: Collection<String>): Boolean =
   }
 
 internal fun operatorScopesAllowWrite(scopes: Collection<String>): Boolean = scopes.any { scope -> scope == OperatorWriteScope || scope == OperatorAdminScope }
+
+/** A session-only writer may change just the sessions it owns. */
+internal fun operatorScopesAllowSessionWrite(
+  scopes: Collection<String>,
+  sharingRole: String?,
+): Boolean = operatorScopesAllowWrite(scopes) || (OperatorSessionsWriteScope in scopes && sharingRole == "owner")
 
 internal fun operatorScopesAllowAdmin(scopes: Collection<String>): Boolean = OperatorAdminScope in scopes
 
@@ -7579,7 +7586,7 @@ class NodeRuntime internal constructor(
     val namedOperator = hello.authSessionCap != null || hello.profileActivityViewerId?.let { it.isNotBlank() && it != "gateway-owner" } == true
     return when {
       operatorScopesAllowWrite(scopes) -> PersonalSessionPinAccess.Verified(ownSessionsOnly = false)
-      "operator.sessions.write" in scopes && namedOperator -> PersonalSessionPinAccess.Verified(ownSessionsOnly = true)
+      OperatorSessionsWriteScope in scopes && namedOperator -> PersonalSessionPinAccess.Verified(ownSessionsOnly = true)
       else -> null
     }
   }

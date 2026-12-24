@@ -269,8 +269,8 @@ class SessionsScreenGroupingTest {
 
   @Test
   fun sessionActionTargetSavedStatePreservesOwnerAndNullableLabels() {
-    val full = SessionActionTarget("gateway-a", "custom", "agent-a", "", "Display")
-    val sparse = SessionActionTarget(null, "agent:main:device", null, null, null)
+    val full = SessionActionTarget("gateway-a", "custom", "agent-a", "", "Display", "session-a")
+    val sparse = SessionActionTarget(null, "agent:main:device", null, null, null, null)
 
     assertEquals(full, sessionActionTargetFromSavedState(full.toSavedState()))
     assertEquals(sparse, sessionActionTargetFromSavedState(sparse.toSavedState()))
@@ -281,7 +281,7 @@ class SessionsScreenGroupingTest {
     assertEquals(null, sessionActionTargetFromSavedState(emptyList()))
     assertEquals(
       null,
-      sessionActionTargetFromSavedState(listOf("1", "gateway-a", "", "0", "", "0", "", "0", "")),
+      sessionActionTargetFromSavedState(listOf("1", "gateway-a", "", "0", "", "0", "", "0", "", "0", "")),
     )
   }
 

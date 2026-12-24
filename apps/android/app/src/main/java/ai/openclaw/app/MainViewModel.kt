@@ -13,7 +13,9 @@ import ai.openclaw.app.chat.ChatProgressCard
 import ai.openclaw.app.chat.ChatQuestionDraft
 import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatReactionSummary
+import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.chat.ChatSessionMutationBinding
 import ai.openclaw.app.chat.ChatSessionPatch
 import ai.openclaw.app.chat.ChatSwarmGroup
 import ai.openclaw.app.chat.ChatThinkingLevelSelection
@@ -1838,15 +1840,54 @@ class MainViewModel internal constructor(
     archived: Boolean = false,
   ): Unit = ensureRuntime().chat.refreshSessions(limit = limit, archived = archived)
 
-  internal suspend fun patchChatSession(patch: ChatSessionPatch) {
-    ensureRuntime().chat.patchSession(patch)
+  /**
+   * Binds management of [session] to the connection and agent it was rendered for. Every later check reads
+   * the runtime itself: the presentation flows can still describe the previous connection.
+   */
+  internal fun captureSessionMutationBinding(
+    session: ChatSessionEntry,
+    gatewayStableId: String?,
+    connectionRevision: Long,
+    selection: ChatSelection?,
+  ): ChatSessionMutationBinding? {
+    val runtime = runtimeRef.value ?: return null
+    val agentId = currentChatComposerOwner()?.agentId ?: return null
+    if (session.ownerAgentId?.equals(agentId, ignoreCase = true) == false) return null
+
+    fun ownsAction(): Boolean =
+      runtimeRef.value === runtime &&
+        runtime.gatewayConnectionDisplay.value.isConnected &&
+        !runtime.gatewayConnectionHandoff.value.pending &&
+        activeGatewayStableId.value == gatewayStableId &&
+        runtime.gatewayCatalogRevision.value == connectionRevision &&
+        currentChatComposerOwner()?.agentId == agentId &&
+        (selection == null || isCurrentChatSelection(selection.owner, selection.generation))
+    return runtime.chat.captureSessionMutationBinding(::ownsAction)?.takeIf { it.isCurrent() }
   }
 
-  suspend fun deleteChatSession(
+  /** The roster's own row outranks a rendered one, which may be an older search result. Null without write access. */
+  internal fun writableChatSession(rendered: ChatSessionEntry): ChatSessionEntry? {
+    val runtime = runtimeRef.value ?: return null
+    val session =
+      runtime.chat.sessions.value
+        .firstOrNull { it.key == rendered.key } ?: rendered
+    return session.takeIf { operatorScopesAllowSessionWrite(runtime.operatorScopes.value, it.sharingRole) }
+  }
+
+  internal suspend fun patchChatSession(
+    patch: ChatSessionPatch,
+    binding: ChatSessionMutationBinding? = null,
+  ) {
+    ensureRuntime().chat.patchSession(patch, binding)
+  }
+
+  internal suspend fun deleteChatSession(
     key: String,
     ownerAgentId: String?,
+    expectedSessionId: String?,
+    binding: ChatSessionMutationBinding? = null,
   ) {
-    val deleted = ensureRuntime().chat.deleteSession(key, ownerAgentId) ?: return
+    val deleted = ensureRuntime().chat.deleteSession(key, ownerAgentId, expectedSessionId, binding) ?: return
     deleted.gatewayId?.let { gatewayId ->
       clearChatComposerSession(
         gatewayStableId = gatewayId,

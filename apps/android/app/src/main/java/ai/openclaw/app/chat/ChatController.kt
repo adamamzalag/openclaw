@@ -148,6 +148,14 @@ internal data class ChatCacheScope(
   val connectionGeneration: Long,
 )
 
+/** Holds a session mutation to the authenticated socket and owner it was chosen on, never to a replacement. */
+internal class ChatSessionMutationBinding(
+  val lease: GatewaySession.RequestLease,
+  private val ownsAction: () -> Boolean,
+) {
+  fun isCurrent(): Boolean = lease.isCurrent() && ownsAction()
+}
+
 internal data class ChatAgentSessionSelectionOwner(
   val gatewayStableId: String?,
   val agentId: String,
@@ -1467,9 +1475,45 @@ class ChatController internal constructor(
       }
     }
 
-  internal suspend fun patchSession(request: ChatSessionPatch): Boolean =
+  internal fun captureSessionMutationBinding(ownsAction: () -> Boolean): ChatSessionMutationBinding? {
+    val gatewayScope = currentCacheScope()
+    val lease = captureRequestLease(gatewayScope) ?: return null
+    return ChatSessionMutationBinding(lease) { gatewayScope == currentCacheScope() && ownsAction() }
+  }
+
+  /** Rechecks ownership after transport waiting, immediately before the captured socket accepts the frame. */
+  private suspend fun ChatSessionMutationBinding.request(
+    method: String,
+    params: JsonObject,
+    timeoutMs: Long = 15_000L,
+  ): String =
+    lease.request(method, params.toString(), timeoutMs) { enqueue ->
+      synchronized(gatewayScopeApplyLock) {
+        if (!isCurrent()) throw GatewayRequestNotEnqueued("session action is no longer current")
+        enqueue()
+      }
+    }
+
+  /** A retired action was never sent, and another Gateway's chat must not show its failure. */
+  private fun reportSessionMutationError(
+    error: Throwable,
+    gatewayScope: ChatCacheScope?,
+    binding: ChatSessionMutationBinding?,
+  ) {
+    if (binding != null) {
+      if (gatewayScope?.gatewayId != currentCacheScope()?.gatewayId) return
+      if (error is GatewayRequestNotEnqueued && !binding.isCurrent()) return
+    }
+    updateErrorText(error.message)
+  }
+
+  internal suspend fun patchSession(
+    request: ChatSessionPatch,
+    binding: ChatSessionMutationBinding? = null,
+  ): Boolean =
     with(request) {
       val sessionKey = key.trim().takeIf { it.isNotEmpty() } ?: return@with false
+      if (binding?.isCurrent() == false) return@with false
       val requestCacheScope = currentCacheScope()
       val capturedOwnerAgentId =
         normalizeSessionSelectionOwner(sessionKey, ownerAgentId)
@@ -1533,8 +1577,9 @@ class ChatController internal constructor(
                   ?.takeIf { it.key == sessionKey && (it.observedSessionId == null || it.observedSessionId == lifecycleSessionId) }
               active to remembered
             }
-          val lease = captureRequestLease(requestCacheScope) ?: throw GatewayRequestNotEnqueued("not connected")
-          lease.request("sessions.patch", params.toString(), 10 * 60_000L)
+          val lease = binding?.lease ?: captureRequestLease(requestCacheScope) ?: throw GatewayRequestNotEnqueued("not connected")
+          val timeoutMs = 10 * 60_000L
+          binding?.request("sessions.patch", params, timeoutMs) ?: lease.request("sessions.patch", params.toString(), timeoutMs)
           publishGatewayState(lease) {
             // ACK retirement belongs to the captured choice, even after an agent switch.
             // A newer explicit choice or a history-observed successor keeps its intent.
@@ -1557,23 +1602,23 @@ class ChatController internal constructor(
             }
           }
         } else if (pinned != null) {
-          val lease = captureRequestLease(requestCacheScope) ?: throw GatewayRequestNotEnqueued("not connected")
+          val lease = binding?.lease ?: captureRequestLease(requestCacheScope) ?: throw GatewayRequestNotEnqueued("not connected")
           if (!lease.supportsCapability(PERSONAL_SESSION_PINS_CAPABILITY)) {
             updateErrorText("Update the Gateway to change personal session pins.")
             return@with false
           }
           val pushBefore = personalPinPushRead
-          lease.request("sessions.patch", params.toString())
+          binding?.request("sessions.patch", params) ?: lease.request("sessions.patch", params.toString())
           // The Gateway pushes users.prefs.changed before this ack. Reuse that read; read again only if it failed.
           val pushRead = personalPinPushRead
           if (pushRead != null && pushRead !== pushBefore && !pushRead.isCancelled && pushRead.await()) return@with true
         } else {
-          requestGateway("sessions.patch", params.toString())
+          binding?.request("sessions.patch", params) ?: requestGatewayBound(requestCacheScope?.gatewayId, "sessions.patch", params.toString())
         }
         fetchSessionsForCurrentWindow()
         true
       } catch (err: Throwable) {
-        updateErrorText(err.message)
+        reportSessionMutationError(err, requestCacheScope, binding)
         false
       }
     }
@@ -1663,8 +1708,11 @@ class ChatController internal constructor(
   internal suspend fun deleteSession(
     key: String,
     ownerAgentId: String? = null,
+    expectedSessionId: String? = null,
+    binding: ChatSessionMutationBinding? = null,
   ): ChatSessionDeletion? {
     val sessionKey = key.trim().takeIf { it.isNotEmpty() } ?: return null
+    if (binding?.isCurrent() == false) return null
     val capturedOwnerAgentId = normalizeSessionSelectionOwner(sessionKey, ownerAgentId) ?: return null
     val requestCacheScope = currentCacheScope()
     val requestMainSessionKey = appliedMainSessionKey
@@ -1678,13 +1726,18 @@ class ChatController internal constructor(
             // archive-then-delete: the bounded operator session lacks admin, and
             // the gateway grants write-scope deletes only for archived sessions.
             put("archivedOnly", JsonPrimitive(true))
+            // Another archived session can reuse this key before the request lands.
+            expectedSessionId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("expectedSessionId", JsonPrimitive(it)) }
           }
-        requestGatewayJson(requestCacheScope?.gatewayId, "sessions.delete", params)
+        val response =
+          binding?.request("sessions.delete", params) ?: requestGatewayBound(requestCacheScope?.gatewayId, "sessions.delete", params.toString())
+        json
+          .parseToJsonElement(response)
           .asObjectOrNull()
           ?.get("deleted")
           .asBooleanOrNull() == true
       } catch (err: Throwable) {
-        updateErrorText(err.message)
+        reportSessionMutationError(err, requestCacheScope, binding)
         return null
       }
     try {

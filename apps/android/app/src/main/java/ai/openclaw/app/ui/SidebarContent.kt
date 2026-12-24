@@ -19,6 +19,7 @@ import ai.openclaw.app.defaultSidebarPageOrder
 import ai.openclaw.app.defaultSidebarVisiblePages
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.resolveNativeText
+import ai.openclaw.app.operatorScopesAllowSessionWrite
 import ai.openclaw.app.operatorScopesAllowWrite
 import ai.openclaw.app.sanitizeSidebarPageOrder
 import ai.openclaw.app.ui.design.ClawColors
@@ -698,6 +699,43 @@ internal fun OpenClawSidebar(
     }
   }
 
+  // Canonical debounced gateway search shared with the Sessions browser; the
+  // controller falls back to filtering cached rows when the gateway is offline.
+  val searchState =
+    rememberSessionBrowserSearchState(
+      viewModel = viewModel,
+      sessions = sessions,
+      query = query,
+      archived = false,
+    )
+  val manageableRows = remember(sessions, searchState.entries, visible) { if (visible) manageableSessionRows(sessions, searchState.entries) else emptyList() }
+  val sessionManagement = rememberSessionManagement(viewModel, manageableRows)
+  SessionManagementDialogs(sessionManagement)
+  // The rows below are rebuilt for the other host, so an open menu has lost its anchor.
+  LaunchedEffect(showCloseButton) { sessionManagement.closeMenu() }
+  val onRowDragActiveChange: (Boolean) -> Unit = { active ->
+    if (active) sessionManagement.closeMenu()
+    onDragActiveChange(active)
+  }
+
+  fun sessionActions(
+    session: ChatSessionEntry,
+    anchor: String,
+    title: String,
+  ): (@Composable () -> Unit)? {
+    if (session.sessionId.isNullOrBlank()) return null
+    return {
+      SessionActionsButton(
+        state = sessionManagement,
+        session = session,
+        anchor = anchor,
+        title = title,
+        enabled = connection.isConnected && operatorScopesAllowSessionWrite(operatorScopes, session.sharingRole),
+        palette = palette,
+      )
+    }
+  }
+
   @Composable
   fun SessionNode(
     session: ChatSessionEntry,
@@ -727,7 +765,7 @@ internal fun OpenClawSidebar(
         } else {
           null
         },
-      onDragActiveChange = if (dragSource == null) ({}) else onDragActiveChange,
+      onDragActiveChange = if (dragSource == null) ({}) else onRowDragActiveChange,
       depth = depth,
       children =
         children.takeIf { it.isNotEmpty() }?.let {
@@ -746,6 +784,7 @@ internal fun OpenClawSidebar(
             },
           )
         },
+      trailingAction = sessionActions(session, anchor = session.key, title = sessionPresentationTitle(session) { session.key }),
     )
     // Child rows are reached through their parent; pinning by drag stays a top-level gesture.
     if (expanded) children.forEach { child -> SessionNode(child, depth + 1, dragSource = null, nested = true) }
@@ -816,15 +855,6 @@ internal fun OpenClawSidebar(
         }
     }
   }
-  // Canonical debounced gateway search shared with the Sessions browser; the
-  // controller falls back to filtering cached rows when the gateway is offline.
-  val searchState =
-    rememberSessionBrowserSearchState(
-      viewModel = viewModel,
-      sessions = sessions,
-      query = query,
-      archived = false,
-    )
   val windowWake by viewModel.sessionWindowWake.collectAsState()
   val nextWake =
     listOfNotNull(
@@ -1093,7 +1123,8 @@ internal fun OpenClawSidebar(
                         pinAccess = pinAccess,
                         nowMs = sessionNowMs,
                         onPinSession = setSessionPinned,
-                        onDragActiveChange = onDragActiveChange,
+                        onDragActiveChange = onRowDragActiveChange,
+                        sessionActions = ::sessionActions,
                       )
                     }
                   }
@@ -1366,6 +1397,7 @@ private fun SidebarSessionCatalog(
   nowMs: Long,
   onPinSession: (String, String?, Boolean) -> Unit,
   onDragActiveChange: (Boolean) -> Unit,
+  sessionActions: (ChatSessionEntry, String, String) -> (@Composable () -> Unit)?,
 ) {
   val hosts = sidebarCatalogHosts(listOf(catalog))
   when {
@@ -1488,6 +1520,7 @@ private fun SidebarSessionCatalog(
                   nextPinned = liveSession?.let { pinAccess.nextSessionPin(it, nowMs) },
                   onPinSession = onPinSession,
                   onDragActiveChange = onDragActiveChange,
+                  sessionActions = sessionActions,
                 )
               }
             }
@@ -1529,9 +1562,12 @@ private fun SidebarCatalogSessionRow(
   nextPinned: Boolean?,
   onPinSession: (String, String?, Boolean) -> Unit,
   onDragActiveChange: (Boolean) -> Unit,
+  sessionActions: (ChatSessionEntry, String, String) -> (@Composable () -> Unit)?,
 ) {
   val enabled = sidebarCatalogSessionSelectionEnabled(session, canMutateSessions)
   val nativeTitle = session.name?.takeIf(String::isNotBlank) ?: session.threadId
+  val title = liveSession?.let { sessionPresentationTitle(it) { nativeTitle } } ?: nativeTitle
+  val trailingAction = liveSession?.let { sessionActions(it, "catalog:${session.locatorId}", title) }
   val pinned = liveSession?.pinned == true
   val draggableSession = liveSession?.takeIf { nextPinned != null }
   val activity =
@@ -1567,11 +1603,12 @@ private fun SidebarCatalogSessionRow(
         }
       },
     onDragActiveChange = onDragActiveChange,
-    contentPadding = PaddingValues(start = 48.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+    contentPadding = PaddingValues(start = 48.dp, end = if (trailingAction == null) 12.dp else 4.dp, top = 8.dp, bottom = 8.dp),
+    trailingAction = trailingAction,
   ) {
     Column(modifier = Modifier.weight(1f)) {
       Text(
-        text = liveSession?.let { sessionPresentationTitle(it) { nativeTitle } } ?: nativeTitle,
+        text = title,
         style = ClawTheme.type.body,
         color = if (enabled) palette.text else palette.muted,
         maxLines = 1,

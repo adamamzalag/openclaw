@@ -101,10 +101,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.concurrent.atomic.AtomicLong
 
 @Composable
@@ -575,7 +571,7 @@ internal fun SessionsScreen(
       onConfirm = {
         deleteSessionTarget = null
         if (session.matchesGateway(activeGatewayStableId)) {
-          coroutineScope.launch { viewModel.deleteChatSession(session.key, session.ownerAgentId) }
+          coroutineScope.launch { viewModel.deleteChatSession(session.key, session.ownerAgentId, expectedSessionId = session.sessionId) }
         }
       },
     )
@@ -583,7 +579,7 @@ internal fun SessionsScreen(
 }
 
 @Composable
-private fun SessionDeleteDialog(
+internal fun SessionDeleteDialog(
   title: String,
   text: String,
   onDismiss: () -> Unit,
@@ -683,30 +679,11 @@ private fun SessionRow(
   }
 
   fun setSnooze(wakeAtMs: Long?) {
-    coroutineScope.launch {
-      viewModel.patchChatSession(
-        ChatSessionPatch(
-          key = session.key,
-          ownerAgentId = session.ownerAgentId,
-          snoozedUntil = wakeAtMs,
-          clearSnooze = wakeAtMs == null,
-          expectedSessionId = session.sessionId,
-        ),
-      )
-    }
+    coroutineScope.launch { viewModel.patchChatSession(session.snoozePatch(wakeAtMs)) }
   }
 
   fun setArchived(archived: Boolean) {
-    coroutineScope.launch {
-      viewModel.patchChatSession(
-        ChatSessionPatch(
-          key = session.key,
-          ownerAgentId = session.ownerAgentId,
-          expectedSessionId = session.sessionId,
-          archived = archived,
-        ),
-      )
-    }
+    coroutineScope.launch { viewModel.patchChatSession(session.archivePatch(archived)) }
   }
 
   Surface(color = Color.Transparent, contentColor = ClawTheme.colors.text) {
@@ -861,8 +838,7 @@ private fun SessionRow(
         } else if (submenu == SessionRowSubmenu.Snooze) {
           SessionMenuItem(nativeString("← Back")) { submenu = null }
           snoozePresets.forEach { preset ->
-            val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).format(Instant.ofEpochMilli(preset.wakeAtMs).atZone(ZoneId.systemDefault()))
-            SessionMenuItem(nativeString("\$title · \$time", preset.title, time)) {
+            SessionMenuItem(preset.actionLabel()) {
               dismissMenu()
               setSnooze(preset.wakeAtMs)
             }
@@ -902,14 +878,7 @@ private fun SessionRow(
           }
         } else {
           val nextPinned = pinAccess.nextSessionPin(session, nowMs)
-          val pinLabel =
-            when {
-              pinAccess == PersonalSessionPinAccess.Unsupported -> nativeString("Update the Gateway to change personal session pins.")
-              !pinAccess.canEdit(session.sharingRole) -> nativeString("Personal pins are read-only here.")
-              nextPinned == false -> nativeString("Unpin")
-              else -> nativeString("Pin")
-            }
-          SessionMenuItem(pinLabel, enabled = nextPinned != null) {
+          SessionMenuItem(pinAccess.sessionPinLabel(session, nextPinned), enabled = nextPinned != null) {
             if (nextPinned == null) return@SessionMenuItem
             menuExpanded = false
             coroutineScope.launch {
@@ -918,7 +887,7 @@ private fun SessionRow(
           }
           if (canSnoozeSession(session)) {
             if (session.isSnoozed(nowMs)) {
-              SessionMenuItem(nativeString("Wake session · \$wakeLabel", SessionSnooze.wakeLabel(requireNotNull(session.localSnoozeWakeMs), nowMs))) {
+              SessionMenuItem(sessionWakeActionLabel(session, nowMs)) {
                 menuExpanded = false
                 setSnooze(null)
               }
@@ -1023,7 +992,7 @@ private fun SessionGroupHeader(
 }
 
 @Composable
-private fun SessionMenuItem(
+internal fun SessionMenuItem(
   text: String,
   enabled: Boolean = true,
   onClick: () -> Unit,
@@ -1036,7 +1005,7 @@ private fun SessionMenuItem(
 }
 
 @Composable
-private fun SessionTextDialog(
+internal fun SessionTextDialog(
   title: String,
   stateKey: String,
   initialValue: String,
@@ -1604,6 +1573,7 @@ internal data class SessionActionTarget(
   val ownerAgentId: String?,
   val label: String?,
   val displayName: String?,
+  val sessionId: String?,
 ) {
   val stateKey: String = "${gatewayStableId.orEmpty()}:${ownerAgentId.orEmpty()}:$key"
 
@@ -1623,7 +1593,7 @@ private val SessionGroupActionTargetSaver =
     },
   )
 
-private const val SESSION_ACTION_TARGET_STATE_FIELDS = 9
+private const val SESSION_ACTION_TARGET_STATE_FIELDS = 11
 
 private val SessionActionTargetSaver =
   Saver<SessionActionTarget?, ArrayList<String>>(
@@ -1642,6 +1612,8 @@ internal fun SessionActionTarget.toSavedState(): ArrayList<String> =
     label.orEmpty(),
     if (displayName == null) "0" else "1",
     displayName.orEmpty(),
+    if (sessionId == null) "0" else "1",
+    sessionId.orEmpty(),
   )
 
 internal fun sessionActionTargetFromSavedState(values: List<String>): SessionActionTarget? {
@@ -1652,6 +1624,7 @@ internal fun sessionActionTargetFromSavedState(values: List<String>): SessionAct
     ownerAgentId = values[4].takeIf { values[3] == "1" },
     label = values[6].takeIf { values[5] == "1" },
     displayName = values[8].takeIf { values[7] == "1" },
+    sessionId = values[10].takeIf { values[9] == "1" },
   )
 }
 
@@ -1662,6 +1635,7 @@ internal fun ChatSessionEntry.toActionTarget(gatewayStableId: String?): SessionA
     ownerAgentId = ownerAgentId,
     label = label,
     displayName = displayName,
+    sessionId = sessionId,
   )
 
 internal fun groupSessionEntries(
