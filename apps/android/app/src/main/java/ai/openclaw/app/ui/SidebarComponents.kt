@@ -389,6 +389,7 @@ internal fun SidebarSessionRow(
   attention: SidebarAttention? = null,
   depth: Int = 0,
   children: SidebarSessionChildren? = null,
+  trailingContent: (@Composable () -> Unit)? = null,
 ) {
   val activity =
     sidebarSessionActivity(
@@ -440,6 +441,7 @@ internal fun SidebarSessionRow(
       )
     }
     children?.let { SidebarSessionChildrenToggle(it, palette) }
+    trailingContent?.invoke()
   }
 }
 

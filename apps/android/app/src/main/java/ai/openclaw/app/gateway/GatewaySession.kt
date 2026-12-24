@@ -369,6 +369,8 @@ class GatewaySession(
     private val isCurrentImpl: () -> Boolean = { true },
     private val commitIfCurrentImpl: ((block: () -> Unit) -> Boolean)? = null,
     private val advertisedMethods: Set<String> = emptySet(),
+    val operatorScopes: List<String> = emptyList(),
+    val methodsKnown: Boolean = true,
     val controlUiCredential: NativeControlUiCredential? = null,
     private val advertisedCapabilities: Set<String> = emptySet(),
     private val reconnectIfCurrentImpl: () -> Unit = {},
@@ -919,6 +921,8 @@ class GatewaySession(
       RequestLease(
         endpointStableId = conn.target.endpoint.stableId,
         advertisedMethods = conn.advertisedMethods,
+        operatorScopes = conn.operatorScopes,
+        methodsKnown = conn.methodsKnown,
         controlUiCredential = conn.controlUiCredential,
         advertisedCapabilities = conn.advertisedCapabilities,
         mediaTransportHeadersImpl = conn::mediaTransportHeaders,
@@ -1068,6 +1072,12 @@ class GatewaySession(
   private inner class Connection(
     val target: DesiredConnection,
   ) {
+    var operatorScopes: List<String> = emptyList()
+      private set
+
+    var methodsKnown: Boolean = false
+      private set
+
     var advertisedMethods: Set<String> = emptySet()
       private set
 
@@ -1619,6 +1629,8 @@ class GatewaySession(
 
     fun markReady(hello: GatewayHelloSummary): Boolean {
       if (!state.compareAndSet(ConnectionState.CONNECTING, ConnectionState.READY)) return false
+      operatorScopes = hello.authScopes
+      methodsKnown = hello.methods != null
       advertisedMethods = hello.methods.orEmpty()
       advertisedCapabilities = hello.capabilities.orEmpty()
       return true

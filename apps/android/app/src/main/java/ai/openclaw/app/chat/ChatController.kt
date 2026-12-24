@@ -33,10 +33,12 @@ import ai.openclaw.app.gateway.SessionReactionsSetResult
 import ai.openclaw.app.gateway.isInboundMediaSource
 import ai.openclaw.app.gateway.parseChatSendAck
 import ai.openclaw.app.i18n.NativeText
+import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.i18n.resolveOptionalNativeText
 import ai.openclaw.app.i18n.verbatimText
 import ai.openclaw.app.nonBlankString
+import ai.openclaw.app.operatorScopesAllowWrite
 import ai.openclaw.app.parseGatewayModelCatalog
 import ai.openclaw.app.providerQualifiedRef
 import ai.openclaw.app.resolveAgentIdFromMainSessionKey
@@ -634,22 +636,120 @@ class ChatController internal constructor(
 
   @Volatile private var progressCardNeedsRetry = false
 
-  private val sessionGroupCatalogSequence = AtomicLong(0L)
+  private val folderMutex = Mutex()
   private val sessionGroupCatalogMutable = MutableStateFlow(SessionGroupCatalogSnapshot())
   internal val sessionGroupCatalog: StateFlow<SessionGroupCatalogSnapshot> = sessionGroupCatalogMutable.asStateFlow()
 
   internal fun refreshSessionGroups() {
-    val gatewayScope = currentCacheScope() ?: return
-    val lease = captureRequestLease(gatewayScope) ?: return
-    val sequence = sessionGroupCatalogSequence.incrementAndGet()
+    val owner = currentRosterOwner() ?: return
+    val lease = captureRequestLease(owner.cacheScope ?: return) ?: return
     scope.launch {
-      val catalog =
-        runCatchingCancellable {
-          parseSessionGroupCatalog(lease.request("sessions.groups.list", "{}"))
-        }.getOrNull() ?: return@launch
-      publishGatewayState(lease, { gatewayScope == currentCacheScope() && sequence == sessionGroupCatalogSequence.get() }) {
-        sessionGroupCatalogMutable.value = catalog
+      folderMutex.withLock {
+        if (!lease.isCurrent() || owner != currentRosterOwner()) return@withLock
+        val catalog =
+          runCatchingCancellable {
+            if (gatewayAdvertisesMethod("sessions.groups.list") == null) {
+              parseSessionGroupCatalog(lease.request("sessions.groups.list", "{}"))
+            } else if (lease.legacyFolders()) {
+              SessionGroupCatalogSnapshot(localOnly = true)
+            } else {
+              folderWriter(owner, lease).read()
+            }
+          }.getOrNull() ?: return@withLock
+        publishGatewayState(lease, { owner == currentRosterOwner() }) { sessionGroupCatalogMutable.value = catalog }
       }
+    }
+  }
+
+  private fun folderWriter(
+    owner: SessionRosterOwner,
+    lease: GatewaySession.RequestLease,
+  ) = SessionGroupCatalogWriter(
+    lease,
+    owner.agentId,
+    withOwner = { enqueue ->
+      synchronized(gatewayScopeApplyLock) {
+        if (currentRosterOwner() != owner) throw GatewayRequestNotEnqueued("Folder owner changed")
+        enqueue()
+      }
+    },
+    publish = { catalog ->
+      publishGatewayState(lease, { owner == currentRosterOwner() }) { sessionGroupCatalogMutable.value = catalog }
+    },
+  )
+
+  internal suspend fun editFolder(
+    expected: FolderOwner,
+    edit: FolderEdit,
+    localNames: () -> List<String>,
+    saveLocal: (List<String>) -> Unit,
+  ) {
+    val owner = currentRosterOwner()
+    val lease = owner?.cacheScope?.let { captureRequestLease(it) }
+    check(owner != null && lease != null) { nativeString("Check the Gateway connection and try again.") }
+    check(expected == FolderOwner(owner.cacheScope.gatewayId, owner.operatorEpoch, owner.agentId)) { nativeString("Gateway unavailable") }
+    folderMutex.withLock {
+      fun current() = lease.isCurrent() && owner == currentRosterOwner()
+      check(current()) { nativeString("Gateway unavailable") }
+      check(operatorScopesAllowWrite(lease.operatorScopes)) { nativeString("Folders are read-only.") }
+      val writer = folderWriter(owner, lease)
+      val legacy = lease.legacyFolders()
+      if (edit is FolderEdit.NewChat) {
+        check(lease.supportsMethod("sessions.create")) { nativeString("Update the Gateway to use this folder action.") }
+        check(startNewChatAwait(folder = edit.name, folderLease = lease, folderCurrent = { owner == currentRosterOwner() })) {
+          nativeString("Could not start chat.")
+        }
+        if (!legacy && current()) writer.refresh()
+        return@withLock
+      }
+      val result =
+        runCatchingCancellable {
+          if (legacy) {
+            val names = localNames()
+
+            suspend fun requireEmptyLocalFolder(name: String) {
+              check(name in names && lease.supportsMethod("sessions.list") && listSessionGroupMembers(name, owner.agentId, lease).isEmpty()) {
+                nativeString("Update the Gateway to use this folder action.")
+              }
+            }
+
+            val next =
+              when (edit) {
+                is FolderEdit.Create -> {
+                  names + edit.name
+                }
+
+                is FolderEdit.Rename -> {
+                  requireEmptyLocalFolder(edit.name)
+                  names.map { if (it == edit.name) edit.to else it }
+                }
+
+                is FolderEdit.Delete -> {
+                  requireEmptyLocalFolder(edit.name)
+                  names - edit.name
+                }
+
+                is FolderEdit.Assign -> {
+                  writer.assign(edit)
+                  if (edit.create && edit.folder != null) names + edit.folder else names
+                }
+
+                else -> {
+                  error(nativeString("Update the Gateway to use this folder action."))
+                }
+              }
+            publishGatewayState(lease, { owner == currentRosterOwner() }) { saveLocal(next.distinct()) }
+          } else {
+            writer.write(edit)
+          }
+        }
+      if (writer.membershipAttempted && current()) {
+        val refreshed = fetchSessionsForCurrentWindow(wakeRequestOwner = owner, wakeLease = lease)
+        result.getOrThrow()
+        check(refreshed) { nativeString("Folder change could not be verified. Refresh to check.") }
+      }
+      result.getOrThrow()
+      check(current()) { nativeString("Folder change could not be verified. Refresh to check.") }
     }
   }
 
@@ -1222,7 +1322,6 @@ class ChatController internal constructor(
       clearProgressCard()
       liveHistoryMarker = null
       publishSessions(emptyList())
-      sessionGroupCatalogSequence.incrementAndGet()
       sessionGroupCatalogMutable.value = SessionGroupCatalogSnapshot()
       publishRunPresentation()
       clearQuestions()
@@ -1610,6 +1709,7 @@ class ChatController internal constructor(
 
     runCatchingCancellable {
       val connection = lease ?: throw GatewayRequestNotEnqueued("not connected")
+      check(connection.legacyFolders()) { nativeString("Update the Gateway to use this folder action.") }
       var firstError: Throwable? = null
       for (member in listSessionGroupMembers(group, ownerAgentId, connection)) {
         runCatchingCancellable {
@@ -2518,6 +2618,14 @@ class ChatController internal constructor(
   suspend fun startNewChatAwait(
     worktree: Boolean = false,
     catalogId: String? = null,
+  ): Boolean = startNewChatAwait(worktree, catalogId, null, null) { true }
+
+  private suspend fun startNewChatAwait(
+    worktree: Boolean = false,
+    catalogId: String? = null,
+    folder: String?,
+    folderLease: GatewaySession.RequestLease?,
+    folderCurrent: () -> Boolean,
   ): Boolean {
     val createContext = currentCoroutineContext()
     createContext.ensureActive()
@@ -2541,12 +2649,12 @@ class ChatController internal constructor(
     if (!_isCreatingSession.compareAndSet(false, true)) {
       return false
     }
-    val lease = captureRequestLease(createGatewayScope)
+    val lease = folderLease ?: captureRequestLease(createGatewayScope)
 
     // History refreshes do not cancel New. Selection, known parent identity,
     // routing-owner changes, and the captured socket still fence navigation.
     fun ownsSelection(): Boolean =
-      isCurrentSessionAction(selection) &&
+      folderCurrent() && isCurrentSessionAction(selection) &&
         (parentSessionId == null || parentSessionId == _sessionId.value) &&
         (defaultAgentRevision == null || defaultAgentRevision == currentDefaultAgentRevision())
     val normalizedCatalogId = catalogId?.trim()?.takeIf(String::isNotEmpty)
@@ -2566,6 +2674,7 @@ class ChatController internal constructor(
       val params =
         buildJsonObject {
           put("agentId", JsonPrimitive(ownerAgentId))
+          if (folder != null) put("category", JsonPrimitive(folder))
           if (normalizedCatalogId != null) {
             put("catalogId", JsonPrimitive(normalizedCatalogId))
           } else {
@@ -2577,7 +2686,7 @@ class ChatController internal constructor(
             if (worktree) put("worktree", JsonPrimitive(true))
           }
         }
-      val res = requestSessionCreate(createGatewayScope, params, lease)
+      val res = requestSessionCreate(createGatewayScope, params, lease, folderCurrent)
       val createdKey = parseCreatedSessionKey(json, res) ?: parentKey
       val generation =
         publishGatewayState(lease, ::ownsSelection) {
@@ -5837,6 +5946,7 @@ class ChatController internal constructor(
   ): Boolean =
     sessionRosterLoadMutex.withLock {
       val owner = currentRosterOwner()
+      if (wake == null && wakeRequestOwner != null && owner != wakeRequestOwner) return false
       if (wake != null) {
         synchronized(gatewayScopeApplyLock) {
           if (wake.isRetry && retryWake?.deadline === wake && (wakeOwner != owner || wakeLease?.isCurrent() != true)) clearSessionWindowWake()
@@ -9358,6 +9468,7 @@ class ChatController internal constructor(
     gatewayScope: ChatCacheScope?,
     params: JsonObject,
     lease: GatewaySession.RequestLease,
+    ownerCurrent: () -> Boolean = { true },
   ): String {
     val parent =
       params["parentSessionKey"].asStringOrNull()?.let { key ->
@@ -9365,7 +9476,7 @@ class ChatController internal constructor(
       }
 
     fun requireMutableParent() {
-      if (gatewayScope != currentCacheScope()) throw GatewayRequestNotEnqueued("gateway connection changed")
+      if (!ownerCurrent() || gatewayScope != currentCacheScope()) throw GatewayRequestNotEnqueued("gateway connection changed")
       if (parent != null && isSessionModelSelectionLocked(parent)) {
         throw GatewayRequestNotEnqueued("Model-selection-locked sessions cannot create child sessions from parent context.")
       }

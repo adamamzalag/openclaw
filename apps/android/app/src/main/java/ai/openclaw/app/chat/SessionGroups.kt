@@ -4,33 +4,52 @@ import ai.openclaw.app.asArrayOrNull
 import ai.openclaw.app.asObjectOrNull
 import ai.openclaw.app.asStringOrNull
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 internal data class SessionGroupCatalogSnapshot(
   val names: List<String> = emptyList(),
   val sectionOrder: List<String> = emptyList(),
-)
+  val localOnly: Boolean = false,
+) {
+  val orderedNames: List<String>
+    get() = folderOrder(sectionOrder, names).mapNotNull { id -> id.removePrefix("category:").takeIf { id.startsWith("category:") && it in names } }
+}
+
+private val sidebarBuiltInSections = listOf("ungrouped", "groups", "work")
+
+internal fun folderOrder(
+  stored: List<String>,
+  names: List<String>,
+): List<String> {
+  val missing = names.map { "category:$it" }.filterNot(stored::contains)
+  val index = stored.indexOfFirst { it in sidebarBuiltInSections }.takeIf { it >= 0 } ?: stored.size
+  return stored.take(index) + missing + stored.drop(index)
+}
 
 internal fun parseSessionGroupCatalog(payload: String): SessionGroupCatalogSnapshot? {
   val root = Json.parseToJsonElement(payload).asObjectOrNull() ?: return null
   val groups = root["groups"].asArrayOrNull() ?: return null
   val names =
     groups
-      .mapNotNull { it.asObjectOrNull() }
+      .map { it.asObjectOrNull() ?: return null }
       .sortedBy { it["position"]?.asStringOrNull()?.toIntOrNull() ?: Int.MAX_VALUE }
-      .mapNotNull { it["name"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty) }
-      .distinct()
-  return SessionGroupCatalogSnapshot(names, parseSessionSectionOrder(root))
+      .map { group ->
+        val name = group["name"] as? JsonPrimitive ?: return null
+        if (!name.isString || name.content.isBlank()) return null
+        name.content.trim()
+      }
+  val order =
+    root["sectionOrder"]
+      ?.let { value ->
+        val ids = value.asArrayOrNull() ?: return null
+        ids.map {
+          if (it !is JsonPrimitive || !it.isString || it.content.isBlank()) return null
+          it.content
+        }
+      }.orEmpty()
+  if (names.distinct().size != names.size || order.distinct().size != order.size) return null
+  return SessionGroupCatalogSnapshot(names, order)
 }
-
-private val sidebarBuiltInSections = listOf("ungrouped", "groups", "work")
-
-private fun parseSessionSectionOrder(root: JsonObject): List<String> =
-  root["sectionOrder"]
-    .asArrayOrNull()
-    .orEmpty()
-    .mapNotNull { it.asStringOrNull()?.let(::sidebarSectionToken) }
-    .distinct()
 
 /**
  * Same section order as web `normalizeSessionSectionOrder` / Mac `orderedSections`.
@@ -47,19 +66,14 @@ internal fun normalizeSidebarSectionOrder(
   val groupSet = groups.toSet()
   val catalogs = catalogIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
   val catalogSet = catalogs.toSet()
-  val order = mutableListOf<String>()
+  val filtered = mutableListOf<String>()
   for (entry in stored) {
     val token = sidebarSectionToken(entry) ?: continue
     if (token.startsWith("category:") && token.removePrefix("category:") !in groupSet) continue
     if (token.startsWith("catalog:") && token.removePrefix("catalog:") !in catalogSet) continue
-    if (token !in order) order.add(token)
+    if (token !in filtered) filtered.add(token)
   }
-  for (group in groups) {
-    val token = "category:$group"
-    if (token in order) continue
-    val firstBuiltIn = order.indexOfFirst { it in sidebarBuiltInSections }
-    order.add(if (firstBuiltIn < 0) order.size else firstBuiltIn, token)
-  }
+  val order = folderOrder(filtered, groups).toMutableList()
   sidebarBuiltInSections.forEachIndexed { index, sectionId ->
     if (sectionId in order) return@forEachIndexed
     if (index == 0) {
