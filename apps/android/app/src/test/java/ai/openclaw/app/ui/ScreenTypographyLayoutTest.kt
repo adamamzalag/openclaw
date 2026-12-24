@@ -47,6 +47,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -392,15 +393,19 @@ class ScreenTypographyLayoutTest {
     composeRule.onNodeWithText("OpenClaw thread").assertDoesNotExist()
     composeRule.onNodeWithText("Workspace").assertDoesNotExist()
     composeRule.onNodeWithText("OpenClaw").assertDoesNotExist()
-    composeRule.onNodeWithContentDescription("Toggle thread layout").performScrollTo().performClick()
-    composeRule.onNodeWithText("Layout: Compact").assertIsDisplayed()
+    composeRule.onNodeWithText("Layout: Detailed").assertDoesNotExist()
+    composeRule.onNodeWithTag("threads-search").assertDoesNotExist()
+    composeRule.onNodeWithContentDescription("Search threads").performClick()
+    composeRule.onNodeWithTag("threads-search").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Hide search").performClick()
+    composeRule.onNodeWithTag("threads-search").assertDoesNotExist()
   }
 
   @Test
   @Config(sdk = [34], qualifiers = "w1000dp-h1000dp-mdpi")
   fun threadsExposeOnlyTheActiveFilterAsSelected() {
     show { SessionsScreen(model, showSidebarButton = false, onOpenSidebar = {}, onOpenChat = {}) }
-    val filters = listOf("Recent", "Current", "Snoozed", "Archived", "Automations")
+    val filters = listOf("Active", "Current", "Snoozed", "Archived", "Automations")
 
     fun filterPill(label: String) =
       composeRule.onNode(
@@ -419,8 +424,8 @@ class ScreenTypographyLayoutTest {
       }
     }
 
-    assertSelectedFilter("Recent")
-    for (label in filters.drop(1) + "Recent") {
+    assertSelectedFilter("Active")
+    for (label in filters.drop(1) + "Active") {
       filterPill(label).performClick()
       composeRule.waitForIdle()
       assertSelectedFilter(label)
@@ -460,11 +465,9 @@ class ScreenTypographyLayoutTest {
 
     for (compact in listOf(false, true)) {
       if (compact) {
-        val toggle = composeRule.onNodeWithContentDescription("Toggle thread layout")
-        toggle.performScrollTo()
-        toggle.performClick()
+        composeRule.onNodeWithContentDescription("View options").performScrollTo().performClick()
+        composeRule.onNodeWithText("Layout: Compact").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Layout: Compact").assertIsDisplayed()
       }
       unreadRow.performScrollTo()
       unreadRow.assertIsDisplayed()
@@ -600,7 +603,7 @@ class ScreenTypographyLayoutTest {
   }
 
   private fun assertPhoneGutter() {
-    val bounds = composeRule.onNode(hasScrollAction()).getUnclippedBoundsInRoot()
+    val bounds = composeRule.onNode(hasScrollAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).getUnclippedBoundsInRoot()
     assertEquals("Phone content must have a 16dp leading gutter", 16f, bounds.left.value, 1f)
     assertEquals("Phone content must have a 16dp trailing gutter", 344f, bounds.right.value, 1f)
   }

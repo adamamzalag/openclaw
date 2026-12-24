@@ -1,0 +1,262 @@
+package ai.openclaw.app.ui.sessions
+
+import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.chat.isSessionRunActive
+import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.SessionDescendantState
+import ai.openclaw.app.ui.sessionParentLinks
+
+internal data class SessionSection(
+  val title: String?,
+  val entries: List<ChatSessionEntry>,
+  // Only custom category sections expose group actions; the other sections are structural.
+  val isCategory: Boolean = false,
+  val placement: ThreadPlacement? = null,
+)
+
+internal data class SessionTreeEntry(
+  val session: ChatSessionEntry,
+  val depth: Int,
+  val hasChildren: Boolean,
+  val descendantState: SessionDescendantState = SessionDescendantState(),
+)
+
+internal data class SessionTreeSection(
+  val title: String?,
+  val entries: List<SessionTreeEntry>,
+  val isCategory: Boolean = false,
+  val placement: ThreadPlacement? = null,
+)
+
+/** Where a whole thread family sits in Active Threads. Its state wins over its pin or folder. */
+internal sealed interface ThreadPlacement {
+  data object NeedsYou : ThreadPlacement
+
+  data object Working : ThreadPlacement
+
+  data object Pinned : ThreadPlacement
+
+  data class Folder(
+    val name: String,
+  ) : ThreadPlacement
+
+  data object Recent : ThreadPlacement
+}
+
+/** Family placements by root key, in display order. */
+internal data class ThreadArrangement(
+  val placements: Map<String, ThreadPlacement>,
+)
+
+/** Orders Active Threads by priority instead of only by pin and folder. */
+internal data class ThreadTriage(
+  val recentFirst: Boolean = true,
+  /** The arrangement on screen while the list is being touched; families in it stay where they are. */
+  val held: ThreadArrangement? = null,
+)
+
+internal fun List<SessionTreeSection>.arrangement(): ThreadArrangement =
+  ThreadArrangement(
+    buildMap {
+      this@arrangement.forEach { section ->
+        section.placement?.let { placement ->
+          section.entries.filter { it.depth == 0 }.forEach { put(it.session.key, placement) }
+        }
+      }
+    },
+  )
+
+private val failedRunStatuses = setOf("failed", "timeout", "timed_out")
+
+private fun ChatSessionEntry.runFailed(): Boolean = status?.trim()?.lowercase() in failedRunStatuses
+
+private fun ChatSessionEntry.isWorking(): Boolean = isSessionRunActive(hasActiveRun, status) || hasActiveSubagentRun == true
+
+private class ThreadFamilies(
+  entries: List<ChatSessionEntry>,
+) {
+  private val parentByKey = sessionParentLinks(entries)
+  private val childrenByParent = entries.filter { it.key in parentByKey }.groupBy { parentByKey.getValue(it.key) }
+  val roots = entries.filter { it.key !in parentByKey }
+
+  fun childrenOf(key: String): List<ChatSessionEntry> = childrenByParent[key].orEmpty()
+
+  fun membersOf(session: ChatSessionEntry): List<ChatSessionEntry> = listOf(session) + childrenOf(session.key).flatMap(::membersOf)
+}
+
+private fun ThreadFamilies.placementOf(
+  root: ChatSessionEntry,
+  needsInput: (ChatSessionEntry) -> Boolean,
+): ThreadPlacement {
+  val members = membersOf(root)
+  val folder = root.category?.trim().orEmpty()
+  return when {
+    // Reading a failed run settles it; an old failure alone does not keep asking for attention.
+    members.any { needsInput(it) || (it.unread == true && it.runFailed()) } -> ThreadPlacement.NeedsYou
+
+    members.any { it.isWorking() } -> ThreadPlacement.Working
+
+    root.pinned == true -> ThreadPlacement.Pinned
+
+    folder.isNotEmpty() -> ThreadPlacement.Folder(folder)
+
+    else -> ThreadPlacement.Recent
+  }
+}
+
+/** Families the "Needs you" section would list, so a badge and that section always agree. */
+internal fun threadsNeedingYou(
+  entries: List<ChatSessionEntry>,
+  needsInput: (ChatSessionEntry) -> Boolean,
+): Int = ThreadFamilies(entries).run { roots.count { placementOf(it, needsInput) == ThreadPlacement.NeedsYou } }
+
+internal fun buildSessionTreeSections(
+  entries: List<ChatSessionEntry>,
+  knownGroups: List<String> = emptyList(),
+  collapsedSessionKeys: Set<String> = emptySet(),
+  currentSessionKey: String = "",
+  nowMs: Long = System.currentTimeMillis(),
+  needsInput: (ChatSessionEntry) -> Boolean = { false },
+  triage: ThreadTriage? = null,
+): List<SessionTreeSection> {
+  if (entries.isEmpty()) return emptyList()
+  val families = ThreadFamilies(entries)
+  val visited = mutableSetOf<String>()
+  val descendantStateByKey = mutableMapOf<String, SessionDescendantState>()
+
+  fun ownState(session: ChatSessionEntry): SessionDescendantState {
+    val attention = session.agentStatus?.let { it.expiresAt > nowMs && it.attention != null } == true
+    return SessionDescendantState(
+      containsCurrent = session.key == currentSessionKey,
+      hasRunning = isSessionRunActive(session.hasActiveRun, session.status),
+      hasUnread = session.unread == true,
+      hasFailure = session.runFailed(),
+      hasAttention = attention || needsInput(session),
+    )
+  }
+
+  fun descendantState(session: ChatSessionEntry): SessionDescendantState =
+    descendantStateByKey.getOrPut(session.key) {
+      families
+        .childrenOf(session.key)
+        .fold(
+          SessionDescendantState(hasRunning = session.hasActiveSubagentRun == true),
+        ) { state, child -> state.merge(ownState(child)).merge(descendantState(child)) }
+    }
+
+  fun flatten(
+    session: ChatSessionEntry,
+    depth: Int,
+  ): List<SessionTreeEntry> {
+    if (!visited.add(session.key)) return emptyList()
+    val children = families.childrenOf(session.key)
+    return buildList {
+      add(
+        SessionTreeEntry(
+          session = session,
+          depth = depth,
+          hasChildren = children.isNotEmpty(),
+          descendantState = descendantState(session),
+        ),
+      )
+      if (session.key !in collapsedSessionKeys) {
+        children.forEach { child -> addAll(flatten(child, depth + 1)) }
+      }
+    }
+  }
+
+  val sections =
+    if (triage == null) {
+      groupSessionEntries(families.roots, knownGroups = knownGroups)
+    } else {
+      triageSections(families, knownGroups, needsInput, triage)
+    }
+  return sections.map { section ->
+    SessionTreeSection(
+      title = section.title,
+      entries = section.entries.flatMap { root -> flatten(root, depth = 0) },
+      isCategory = section.isCategory,
+      placement = section.placement,
+    )
+  }
+}
+
+private fun triageSections(
+  families: ThreadFamilies,
+  knownGroups: List<String>,
+  needsInput: (ChatSessionEntry) -> Boolean,
+  triage: ThreadTriage,
+): List<SessionSection> {
+  val held = triage.held?.placements.orEmpty()
+  val heldRank = held.keys.withIndex().associate { (index, key) -> key to index }
+  val latestActivity =
+    families.roots.associate { root ->
+      root.key to families.membersOf(root).maxOf { it.lastActivityAt ?: it.updatedAtMs ?: 0L }
+    }
+  val byActivity = compareBy<ChatSessionEntry> { latestActivity.getValue(it.key) }
+  val order = (if (triage.recentFirst) byActivity.reversed() else byActivity).thenBy { it.key }
+  val byPlacement = families.roots.groupBy { held[it.key] ?: families.placementOf(it, needsInput) }
+
+  fun rows(placement: ThreadPlacement): List<ChatSessionEntry> {
+    val roots = byPlacement[placement].orEmpty()
+    // Pins arrive in the person's saved order.
+    val sorted = if (placement == ThreadPlacement.Pinned) roots else roots.sortedWith(order)
+    return if (held.isEmpty()) sorted else sorted.sortedBy { heldRank[it.key] ?: Int.MAX_VALUE }
+  }
+
+  // A folder keeps its heading, and its actions, while its threads are listed under their state.
+  val folders =
+    sessionFolderNames(
+      populated =
+        families.roots.filter { it.pinned != true }.mapNotNull { it.category?.trim()?.takeIf(String::isNotEmpty) } +
+          byPlacement.keys.filterIsInstance<ThreadPlacement.Folder>().map { it.name },
+      knownGroups = knownGroups,
+    )
+  val sections =
+    buildList {
+      listOf(
+        ThreadPlacement.NeedsYou to nativeString("Needs you"),
+        ThreadPlacement.Working to nativeString("Working"),
+        ThreadPlacement.Pinned to nativeString("Pinned"),
+      ).forEach { (placement, title) -> add(SessionSection(title, rows(placement), placement = placement)) }
+      folders.forEach { name ->
+        val placement = ThreadPlacement.Folder(name)
+        add(SessionSection(name, rows(placement), isCategory = true, placement = placement))
+      }
+      add(SessionSection(nativeString("Recent"), rows(ThreadPlacement.Recent), placement = ThreadPlacement.Recent))
+    }.filter { it.isCategory || it.entries.isNotEmpty() }
+  // A list with nothing to separate needs no heading.
+  return if (sections.singleOrNull()?.placement == ThreadPlacement.Recent) sections.map { it.copy(title = null) } else sections
+}
+
+/** Populated folders plus stored empty ones, which stay visible as move targets. */
+private fun sessionFolderNames(
+  populated: Collection<String>,
+  knownGroups: List<String>,
+): List<String> {
+  val names = populated.distinct()
+  val emptyKnown =
+    knownGroups
+      .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+      .distinctBy { it.lowercase() }
+      .filterNot { name -> names.any { it.equals(name, ignoreCase = true) } }
+  return (names + emptyKnown).sortedBy { it.lowercase() }
+}
+
+internal fun groupSessionEntries(
+  entries: List<ChatSessionEntry>,
+  knownGroups: List<String> = emptyList(),
+): List<SessionSection> {
+  if (entries.isEmpty()) return emptyList()
+  val (pinned, remaining) = entries.partition { it.pinned == true }
+  val (ungrouped, grouped) = remaining.partition { it.category.isNullOrBlank() }
+  val populated = grouped.groupBy { it.category.orEmpty().trim() }
+  val folders = sessionFolderNames(populated.keys, knownGroups)
+  return buildList {
+    if (pinned.isNotEmpty()) add(SessionSection(title = nativeString("Pinned"), entries = pinned))
+    folders.forEach { name -> add(SessionSection(title = name, entries = populated[name].orEmpty(), isCategory = true)) }
+    if (ungrouped.isNotEmpty()) {
+      add(SessionSection(title = nativeString("Ungrouped").takeIf { pinned.isNotEmpty() || folders.isNotEmpty() }, entries = ungrouped))
+    }
+  }
+}

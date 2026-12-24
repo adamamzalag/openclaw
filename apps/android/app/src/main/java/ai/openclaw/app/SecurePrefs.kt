@@ -67,9 +67,23 @@ data class GatewayCredentials(
     )
 }
 
-internal val defaultSidebarVisiblePages = listOf("home", "threads", "skills", "work")
+/** How the sidebar arranges chats on this device. It never rewrites the Gateway's saved section order. */
+enum class SidebarLayoutMode(
+  val rawValue: String,
+) {
+  RecentFirst("recentFirst"),
+  ByFolder("byFolder"),
+  ;
+
+  companion object {
+    internal fun fromRawValue(raw: String?): SidebarLayoutMode? = entries.firstOrNull { it.rawValue == raw }
+  }
+}
+
+/** Pages with their own row until the user pins others; the rest open from More. */
+internal val defaultSidebarVisiblePages = listOf("home", "threads")
 internal val defaultSidebarPageOrder =
-  defaultSidebarVisiblePages + listOf("agents", "automations", "usage", "terminal", "desktop")
+  defaultSidebarVisiblePages + listOf("skills", "work", "agents", "automations", "usage", "terminal", "desktop")
 
 internal fun sanitizeSidebarPageOrder(pageIds: List<String>): List<String> {
   val knownIds = defaultSidebarPageOrder.toSet()
@@ -133,6 +147,7 @@ class SecurePrefs(
     private const val sessionCustomGroupsKey = "sessions.customGroups"
     private const val sidebarPageOrderKey = "sidebar.pageOrder"
     private const val sidebarVisiblePagesKey = "sidebar.visiblePages"
+    private const val sidebarLayoutModeKey = "sidebar.layoutMode"
     private val appearanceSyncKeys = setOf("ui.theme", "ui.themeMode", "ui.accent")
     private const val maxChatModelRecents = 5
     private const val gatewayCustomHeadersKeyPrefix = "gateway.customHeaders."
@@ -323,6 +338,10 @@ class SecurePrefs(
 
   private val _sidebarVisiblePages = MutableStateFlow(sanitizeSidebarVisiblePages(loadStringList(sidebarVisiblePagesKey)))
   val sidebarVisiblePages: StateFlow<List<String>> = _sidebarVisiblePages
+
+  /** Null until chosen, so the window can supply its own default. */
+  private val _sidebarLayoutMode = MutableStateFlow(SidebarLayoutMode.fromRawValue(plainPrefs.getString(sidebarLayoutModeKey, null)))
+  val sidebarLayoutMode: StateFlow<SidebarLayoutMode?> = _sidebarLayoutMode
 
   fun setLastDiscoveredStableId(value: String) = _lastDiscoveredStableId.persistString("gateway.lastDiscoveredStableID", value.trim())
 
@@ -1279,6 +1298,8 @@ class SecurePrefs(
   fun setSidebarPageOrder(pageIds: List<String>) = _sidebarPageOrder.persistStringList(sidebarPageOrderKey, sanitizeSidebarPageOrder(pageIds))
 
   fun setSidebarVisiblePages(pageIds: List<String>) = _sidebarVisiblePages.persistStringList(sidebarVisiblePagesKey, sanitizeSidebarVisiblePages(pageIds))
+
+  fun setSidebarLayoutMode(mode: SidebarLayoutMode) = _sidebarLayoutMode.persist(mode) { putString(sidebarLayoutModeKey, mode.rawValue) }
 
   private fun MutableStateFlow<Boolean>.persistBoolean(
     key: String,

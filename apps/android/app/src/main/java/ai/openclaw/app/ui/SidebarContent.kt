@@ -8,12 +8,11 @@ import ai.openclaw.app.R
 import ai.openclaw.app.SessionCatalog
 import ai.openclaw.app.SessionCatalogEntry
 import ai.openclaw.app.SessionCatalogState
+import ai.openclaw.app.SidebarLayoutMode
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatSessionPatch
 import ai.openclaw.app.chat.SIDEBAR_SESSION_PAGE_SIZE
-import ai.openclaw.app.chat.SIDEBAR_SESSION_SEE_LESS_THRESHOLD
 import ai.openclaw.app.chat.SessionSnooze
-import ai.openclaw.app.chat.isSessionRunActive
 import ai.openclaw.app.chat.normalizeSidebarSectionOrder
 import ai.openclaw.app.defaultSidebarPageOrder
 import ai.openclaw.app.defaultSidebarVisiblePages
@@ -23,13 +22,28 @@ import ai.openclaw.app.operatorScopesAllowWrite
 import ai.openclaw.app.sanitizeSidebarPageOrder
 import ai.openclaw.app.ui.design.ClawColors
 import ai.openclaw.app.ui.design.ClawIcons
+import ai.openclaw.app.ui.design.ClawPrimaryButton
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.OpenClawMascot
 import ai.openclaw.app.ui.design.ProviderBrandIcon
+import ai.openclaw.app.ui.sessions.threadsNeedingYou
+import ai.openclaw.app.ui.sidebar.SIDEBAR_RECENT_FIRST_LIMIT
+import ai.openclaw.app.ui.sidebar.attentionRows
+import ai.openclaw.app.ui.sidebar.childrenExpanded
+import ai.openclaw.app.ui.sidebar.collapsedChildActivity
+import ai.openclaw.app.ui.sidebar.collapsedSectionChildActivity
+import ai.openclaw.app.ui.sidebar.defaultSidebarLayoutMode
+import ai.openclaw.app.ui.sidebar.descendantsOf
+import ai.openclaw.app.ui.sidebar.rootKeyOf
+import ai.openclaw.app.ui.sidebar.sidebarRecentFirstSections
+import ai.openclaw.app.ui.sidebar.sidebarSectionWindow
+import ai.openclaw.app.ui.sidebar.sidebarSessionPresentation
+import ai.openclaw.app.ui.sidebar.withDescendants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -46,10 +60,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -80,14 +97,15 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -146,12 +164,6 @@ internal fun SidebarDestination.localizedLabel(): String =
     else -> checkNotNull(settingsRoute).title.resolveNativeText()
   }
 
-private enum class SidebarPagesMenuMode {
-  Closed,
-  Navigate,
-  Edit,
-}
-
 internal fun orderedSidebarDestinations(pageIds: List<String>): List<SidebarDestination> {
   val byId = SidebarDestination.entries.associateBy(SidebarDestination::stableId)
   return sanitizeSidebarPageOrder(pageIds).mapNotNull(byId::get)
@@ -185,23 +197,6 @@ internal fun updateSidebarDestinationVisibility(
   return SidebarDestination.entries.map(SidebarDestination::stableId).filter(updated::contains)
 }
 
-internal data class SidebarSessionGroupSection(
-  val name: String,
-  val entries: List<ChatSessionEntry>,
-)
-
-internal data class SidebarSessionPresentation(
-  val pinned: List<ChatSessionEntry>,
-  val groups: List<SidebarSessionGroupSection>,
-  /** Uncategorized channel group chats (gateway kind "group"), not catalog folders. */
-  val chatGroups: List<ChatSessionEntry>,
-  val recent: List<ChatSessionEntry>,
-  /** Child-to-parent links for rows shown under a listed parent rather than in a section. */
-  val parentByKey: Map<String, String> = emptyMap(),
-  /** Nested children by parent key, in the same recency order as the sections. */
-  val childrenByParent: Map<String, List<ChatSessionEntry>> = emptyMap(),
-)
-
 private val agentMainSessionKey = Regex("^agent:[^:]+:main$")
 
 internal fun isHomeSession(
@@ -216,156 +211,6 @@ internal fun isHomeSession(
 internal fun navigationParentLinks(entries: List<ChatSessionEntry>): Map<String, String> {
   val entriesByKey = entries.associateBy { it.key }
   return sessionParentLinks(entries).filterValues { parent -> !isHomeSession(parent, entriesByKey[parent]) }
-}
-
-/** The top-level row that contains [key], so a nested active session keeps its parent on screen. */
-internal fun SidebarSessionPresentation.rootKeyOf(key: String): String {
-  var current = key
-  val seen = mutableSetOf(current)
-  while (true) {
-    val parent = parentByKey[current] ?: return current
-    if (!seen.add(parent)) return current
-    current = parent
-  }
-}
-
-/** [entries] plus their nested descendants, so a collapsed section still reports hidden attention. */
-internal fun SidebarSessionPresentation.withDescendants(entries: List<ChatSessionEntry>): List<ChatSessionEntry> = entries.flatMap { entry -> listOf(entry) + descendantsOf(entry.key) }
-
-/** Rows whose questions and approvals a session row reports; a collapsed parent carries its hidden children. */
-internal fun SidebarSessionPresentation.attentionRows(
-  session: ChatSessionEntry,
-  childrenExpanded: Boolean,
-): List<ChatSessionEntry> = if (childrenExpanded) listOf(session) else withDescendants(listOf(session))
-
-/** Every nested descendant of [key], depth first. */
-internal fun SidebarSessionPresentation.descendantsOf(key: String): List<ChatSessionEntry> = childrenByParent[key].orEmpty().flatMap { child -> listOf(child) + descendantsOf(child.key) }
-
-/**
- * A collapsed parent shows work hidden in its children. Failures stay on the child row, matching
- * the web sidebar, so a finished failure does not keep flagging the parent.
- */
-internal fun SidebarSessionPresentation.collapsedChildActivity(key: String): SidebarSessionActivity? = hiddenChildActivity(descendantsOf(key))
-
-/** Child work hidden by a collapsed section, which no longer shows those children elsewhere. */
-internal fun SidebarSessionPresentation.collapsedSectionChildActivity(roots: List<ChatSessionEntry>): SidebarSessionActivity? {
-  val hidden = roots.flatMap { descendantsOf(it.key) }
-  return hiddenChildActivity(hidden)
-}
-
-private fun hiddenChildActivity(descendants: List<ChatSessionEntry>): SidebarSessionActivity? {
-  // Classify each child as its own row would; a failed child keeps its failure on that row.
-  val activities =
-    descendants.mapNotNullTo(mutableSetOf()) {
-      sidebarSessionActivity(status = it.status, lastRunError = it.lastRunError, hasActiveRun = it.hasActiveRun, unread = it.unread == true)
-    }
-  return listOf(SidebarSessionActivity.Running, SidebarSessionActivity.Queued, SidebarSessionActivity.Unread).firstOrNull { it in activities }
-}
-
-/**
- * Parents start collapsed. One that contains the open session starts expanded so the selection
- * stays visible, unless the user collapsed it.
- */
-internal fun SidebarSessionPresentation.childrenExpanded(
-  key: String,
-  activeSessionKey: String,
-  expandedKeys: Collection<String>,
-  collapsedKeys: Collection<String>,
-): Boolean =
-  key in expandedKeys ||
-    (key !in collapsedKeys && descendantsOf(key).any { it.key == activeSessionKey })
-
-internal fun sidebarRecentSessions(
-  sessions: List<ChatSessionEntry>,
-  currentSessionKey: String = "",
-  nowMs: Long = System.currentTimeMillis(),
-  personalPins: Boolean = false,
-): List<ChatSessionEntry> =
-  sessions
-    .filter { isSessionVisibleInNavigation(it, currentSessionKey, nowMs) }
-    .sortedForSessionSections(
-      personalPins,
-      compareByDescending<ChatSessionEntry> { it.pinned == true }
-        .thenByDescending { it.lastActivityAt ?: it.updatedAtMs ?: 0L }
-        .thenBy { it.key },
-    )
-
-/**
- * Category folders follow the gateway catalog order, then unknown categories.
- * Empty catalog folders stay. Pinned rows stay in Pinned. kind=="group" rows
- * without a category form the Groups zone. Recent is everything else, so the
- * Recent cap does not hide folder members or channel groups.
- */
-internal fun sidebarSessionGroupSections(
-  sessions: List<ChatSessionEntry>,
-  knownGroups: List<String>,
-): List<SidebarSessionGroupSection> {
-  val byCategory = linkedMapOf<String, MutableList<ChatSessionEntry>>()
-  val known =
-    knownGroups.mapNotNull { name ->
-      val trimmed = name.trim()
-      if (trimmed.isEmpty() || byCategory.containsKey(trimmed)) {
-        null
-      } else {
-        byCategory[trimmed] = mutableListOf()
-        trimmed
-      }
-    }
-  for (session in sessions) {
-    val category = session.category?.trim()?.takeIf { it.isNotEmpty() } ?: continue
-    byCategory.getOrPut(category) { mutableListOf() }.add(session)
-  }
-  val extras = byCategory.keys.filter { it !in known }.sortedWith(String.CASE_INSENSITIVE_ORDER)
-  return (known + extras).map { name -> SidebarSessionGroupSection(name, byCategory[name].orEmpty()) }
-}
-
-internal fun sidebarSessionPresentation(
-  sessions: List<ChatSessionEntry>,
-  knownGroups: List<String>,
-  excludedSessionKeys: Set<String> = emptySet(),
-  currentSessionKey: String = "",
-  nowMs: Long = System.currentTimeMillis(),
-  personalPins: Boolean = false,
-): SidebarSessionPresentation {
-  val activeSessions = sidebarRecentSessions(sessions, currentSessionKey, nowMs, personalPins)
-  // Catalog sections own their rows, so those rows neither nest here nor hold children here.
-  val listed = activeSessions.filter { it.pinned == true || it.key !in excludedSessionKeys }
-  val parentByKey = navigationParentLinks(listed)
-  val childrenByParent = listed.filter { it.key in parentByKey }.groupBy { parentByKey.getValue(it.key) }
-  val latestActivity = mutableMapOf<String, Long>()
-
-  fun threadActivity(session: ChatSessionEntry): Long =
-    latestActivity.getOrPut(session.key) {
-      childrenByParent[session.key].orEmpty().fold(session.lastActivityAt ?: session.updatedAtMs ?: 0L) { latest, child ->
-        maxOf(latest, threadActivity(child))
-      }
-    }
-  // A parent ranks by its newest child, so a child's new work keeps the thread on the first page.
-  val roots =
-    listed
-      .filter { it.key !in parentByKey }
-      .sortedForSessionSections(
-        personalPins,
-        compareByDescending<ChatSessionEntry> { it.pinned == true }
-          .thenByDescending(::threadActivity)
-          .thenBy { it.key },
-      )
-  val pinned = roots.filter { it.pinned == true }
-  val navigable = roots.filter { it.pinned != true }
-  val grouped = navigable.filter { !it.category.isNullOrBlank() }
-  val ungrouped = navigable.filter { it.category.isNullOrBlank() }
-  // An explicit category wins, matching web/Mac. Groups is only kind=="group".
-  val chatGroups = ungrouped.filter { it.kind == "group" }
-  val recent = ungrouped.filter { it.kind != "group" }
-
-  return SidebarSessionPresentation(
-    pinned = pinned,
-    groups = sidebarSessionGroupSections(grouped, knownGroups),
-    chatGroups = chatGroups,
-    recent = recent,
-    parentByKey = parentByKey,
-    childrenByParent = childrenByParent,
-  )
 }
 
 internal fun sessionPresentationTitle(
@@ -522,39 +367,6 @@ internal fun sidebarPalette(colors: ClawColors): SidebarPalette =
     hairline = colors.border,
   )
 
-internal data class SidebarSectionWindow(
-  val rows: List<ChatSessionEntry>,
-  val canShowMore: Boolean,
-  val canShowLess: Boolean,
-)
-
-/** The active session stays visible even outside the locally revealed page. */
-internal fun sidebarSectionWindow(
-  entries: List<ChatSessionEntry>,
-  visibleLimit: Int,
-  activeSessionKey: String,
-): SidebarSectionWindow {
-  val limit = visibleLimit.coerceAtLeast(0)
-  val total = entries.size
-  val canShowLess = limit > SIDEBAR_SESSION_PAGE_SIZE && total > SIDEBAR_SESSION_SEE_LESS_THRESHOLD
-  if (limit >= total) {
-    return SidebarSectionWindow(
-      rows = entries,
-      canShowMore = false,
-      canShowLess = canShowLess,
-    )
-  }
-  val page = entries.take(limit).toMutableList()
-  val shown = page.mapTo(HashSet()) { it.key }
-  val active = entries.firstOrNull { it.key == activeSessionKey && it.key !in shown }
-  if (active != null) page.add(active)
-  return SidebarSectionWindow(
-    rows = page,
-    canShowMore = true,
-    canShowLess = canShowLess && page.size > SIDEBAR_SESSION_SEE_LESS_THRESHOLD,
-  )
-}
-
 private fun Modifier.sidebarSelection(
   current: Boolean,
   palette: SidebarPalette,
@@ -619,13 +431,18 @@ internal fun OpenClawSidebar(
     // Only the previously focused field may reclaim focus after moving out of the modal host.
     if (restoreSearchFocus) searchFocus.requestFocus()
   }
-  var pagesExpanded by rememberSaveable { mutableStateOf(true) }
-  var pagesMenuMode by rememberSaveable { mutableStateOf(SidebarPagesMenuMode.Closed) }
+  var morePagesExpanded by rememberSaveable { mutableStateOf(false) }
+  var editingPages by rememberSaveable { mutableStateOf(false) }
+  val storedLayoutMode by viewModel.sidebarLayoutMode.collectAsState()
+  // Folding or resizing moves this sidebar between drawer and pane; an unchosen default must not reorganize it.
+  val initialLayoutMode = rememberSaveable { defaultSidebarLayoutMode(modalDrawer = showCloseButton) }
+  val layoutMode = storedLayoutMode ?: initialLayoutMode
+  val recentFirst = layoutMode == SidebarLayoutMode.RecentFirst
   val visibleLimits = remember(gatewayStableId, selectedAgentId) { mutableStateMapOf<String, Int>() }
-  var collapsedGroups by rememberSaveable(gatewayStableId, selectedAgentId) { mutableStateOf(emptyList<String>()) }
+  // Folders the user opened or closed against the layout's default: closed below Recent, open by folder.
+  var toggledFolders by rememberSaveable(gatewayStableId, selectedAgentId, layoutMode) { mutableStateOf(emptyList<String>()) }
   var expandedParentKeys by rememberSaveable(gatewayStableId, selectedAgentId) { mutableStateOf(emptyList<String>()) }
   var collapsedParentKeys by rememberSaveable(gatewayStableId, selectedAgentId) { mutableStateOf(emptyList<String>()) }
-  var chatGroupsExpanded by rememberSaveable(gatewayStableId, selectedAgentId) { mutableStateOf(true) }
   var expandedCatalogIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   var pinnedExpanded by rememberSaveable { mutableStateOf(true) }
   var draggingSession by remember(showCloseButton) { mutableStateOf(false) }
@@ -633,7 +450,7 @@ internal fun OpenClawSidebar(
     draggingSession = dragging
     onDragActiveChange(dragging)
   }
-  var recentExpanded by rememberSaveable { mutableStateOf(false) }
+  var recentExpanded by rememberSaveable(layoutMode) { mutableStateOf(recentFirst) }
   var collapsedCatalogHostIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   var collapsedCatalogWorkspaceIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   val catalogSections = sidebarCatalogSections(catalogState.catalogs, expandedCatalogIds)
@@ -683,7 +500,16 @@ internal fun OpenClawSidebar(
 
   fun containsSelection(entries: List<ChatSessionEntry>): Boolean = selectedSessionKey != null && entries.any { it.key == activeRootKey }
 
-  val recentRows = recentPresentation.recent
+  val recentRows = if (recentFirst) recentPresentation.recentAcrossFolders else recentPresentation.recent
+  val recentFirstWindow = sidebarSectionWindow(recentRows, SIDEBAR_RECENT_FIRST_LIMIT, activeRootKey)
+  val attentionAgentId = selectedAgentId ?: defaultAgentId
+  val threadAttentionCount =
+    remember(sessions, attentionRequests, activeSessionKey, sessionNowMs, attentionAgentId) {
+      val waitingKeys = attentionRequests.mapTo(mutableSetOf()) { it.sessionKey }
+      threadsNeedingYou(sessions.filter { isSessionVisibleInNavigation(it, activeSessionKey, sessionNowMs) }) {
+        sidebarAttentionSessionKey(it.key, it.ownerAgentId ?: attentionAgentId) in waitingKeys
+      }
+    }
   val groupsByName = recentPresentation.groups.associateBy { it.name }
   val sectionOrder =
     normalizeSidebarSectionOrder(
@@ -691,6 +517,17 @@ internal fun OpenClawSidebar(
       recentPresentation.groups.map { it.name },
       if (catalogAvailable) catalogSections.map { it.catalog.id } else emptyList(),
     )
+  // Recent-first lists Home only as a page, so its row carries the state its chat row would have shown.
+  val homeBadge: (@Composable () -> Unit)? =
+    sessions.firstOrNull { recentFirst && isHomeSession(it.key, it) }?.let { home ->
+      val attention = attentionFor(listOf(sidebarAttentionSessionKey(home.key, home.ownerAgentId ?: attentionAgentId)))
+      val activity = sidebarSessionActivity(home.status, home.lastRunError, home.hasActiveRun, unread = home.unread == true)
+      when {
+        attention != null -> ({ SidebarAttentionIndicator(attention, palette) })
+        activity != null -> ({ SidebarSessionActivityIndicator(activity, palette) })
+        else -> null
+      }
+    }
   val desktopObserveAvailable by viewModel.desktopObserveAvailable.collectAsState()
   val orderedPages = orderedSidebarDestinations(pageOrder).filter { it.settingsRoute?.isAvailable(desktopObserveAvailable) != false }
   val visiblePageIdSet = visiblePageIds.toSet()
@@ -729,6 +566,7 @@ internal fun OpenClawSidebar(
     depth: Int,
     dragSource: SidebarSessionDragSource?,
     nested: Boolean,
+    selectedKey: String?,
   ) {
     val children = if (nested) recentPresentation.childrenByParent[session.key].orEmpty() else emptyList()
     val expanded =
@@ -740,8 +578,8 @@ internal fun OpenClawSidebar(
       session = session,
       attention = attentionFor(attentionRows.map { sidebarAttentionSessionKey(it.key, it.ownerAgentId ?: selectedAgentId ?: defaultAgentId) }),
       selected =
-        session.key == selectedSessionKey ||
-          (!expanded && children.isNotEmpty() && selectedSessionKey != null && recentPresentation.descendantsOf(session.key).any { it.key == selectedSessionKey }),
+        session.key == selectedKey ||
+          (!expanded && children.isNotEmpty() && selectedKey != null && recentPresentation.descendantsOf(session.key).any { it.key == selectedKey }),
       palette = palette,
       onClick = { onSelectSession(session) },
       onDragCommit =
@@ -775,7 +613,7 @@ internal fun OpenClawSidebar(
         },
     )
     // Child rows are reached through their parent; pinning by drag stays a top-level gesture.
-    if (expanded) children.forEach { child -> SessionNode(child, depth + 1, dragSource = null, nested = true) }
+    if (expanded) children.forEach { child -> SessionNode(child, depth + 1, dragSource = null, nested = true, selectedKey = selectedKey) }
   }
 
   @Composable
@@ -783,9 +621,10 @@ internal fun OpenClawSidebar(
     entries: List<ChatSessionEntry>,
     dragSource: SidebarSessionDragSource?,
     nested: Boolean = true,
+    selectedKey: String? = selectedSessionKey,
   ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      entries.forEach { session -> SessionNode(session, depth = 0, dragSource = dragSource, nested = nested) }
+      entries.forEach { session -> SessionNode(session, depth = 0, dragSource = dragSource, nested = nested, selectedKey = selectedKey) }
     }
   }
   LaunchedEffect(connection.isConnected, gatewayStableId, selectedAgentId, visible) {
@@ -794,9 +633,9 @@ internal fun OpenClawSidebar(
       viewModel.refreshCurrentChatSessionWindow()
     }
   }
-  val sectionRows: @Composable (String, List<ChatSessionEntry>) -> Unit = { token, entries ->
+  val sectionRows: @Composable (String, List<ChatSessionEntry>, String?) -> Unit = { token, entries, selectedKey ->
     val window = sidebarSectionWindow(entries, visibleLimits[token] ?: SIDEBAR_SESSION_PAGE_SIZE, activeRootKey)
-    SessionRows(window.rows, SidebarSessionDragSource.Recent)
+    SessionRows(window.rows, SidebarSessionDragSource.Recent, selectedKey = selectedKey)
     if (window.canShowMore) {
       SidebarActionRow(nativeString("Show more"), Icons.Default.KeyboardArrowDown, palette, onClick = {
         visibleLimits[token] = (visibleLimits[token] ?: SIDEBAR_SESSION_PAGE_SIZE) + SIDEBAR_SESSION_PAGE_SIZE
@@ -807,6 +646,69 @@ internal fun OpenClawSidebar(
         visibleLimits[token] = SIDEBAR_SESSION_PAGE_SIZE
       })
     }
+  }
+
+  @Composable
+  fun RecentSection() {
+    SidebarCollapsibleHeader(
+      label = nativeString("Recent"),
+      modifier = Modifier.sidebarSelection(!recentExpanded && containsSelection(recentRows), palette),
+      attention = if (recentExpanded) null else attentionFor(recentPresentation.withDescendants(recentRows).map { it.key }),
+      expanded = recentExpanded,
+      palette = palette,
+      hiddenActivity = if (recentExpanded) null else recentPresentation.collapsedSectionChildActivity(recentRows),
+      onClick = { recentExpanded = !recentExpanded },
+    )
+    if (!recentExpanded) return
+    when {
+      recentRows.isEmpty() -> {
+        Text(
+          nativeString("No recent sessions"),
+          style = ClawTheme.type.caption,
+          color = palette.muted,
+          modifier = Modifier.padding(horizontal = 40.dp, vertical = 10.dp),
+        )
+      }
+
+      recentFirst -> {
+        SessionRows(recentFirstWindow.rows, SidebarSessionDragSource.Recent)
+        if (recentFirstWindow.canShowMore || rosterHasMore) {
+          SidebarActionRow(nativeString("View all threads"), Icons.AutoMirrored.Filled.KeyboardArrowRight, palette, onClick = {
+            onSelectDestination(SidebarDestination.Threads)
+          })
+        }
+      }
+
+      else -> {
+        sectionRows("ungrouped", recentRows, selectedSessionKey)
+      }
+    }
+  }
+
+  @Composable
+  fun FolderSection(
+    token: String,
+    label: String,
+    entries: List<ChatSessionEntry>,
+    iconContent: (@Composable () -> Unit)? = null,
+  ) {
+    val expanded = (token in toggledFolders) == recentFirst
+    // Below Recent a folder lists chats a second time, so Recent alone marks the open chat and what it already shows.
+    val shownAbove = if (recentFirst && recentExpanded) recentFirstWindow.rows.mapTo(mutableSetOf()) { it.key } else emptySet()
+    val hidden = if (expanded) emptyList() else entries.filterNot { it.key in shownAbove }
+    SidebarCollapsibleHeader(
+      label = label,
+      modifier = Modifier.sidebarSelection(!recentFirst && !expanded && containsSelection(entries), palette),
+      attention = attentionFor(recentPresentation.withDescendants(hidden).map { it.key }),
+      expanded = expanded,
+      palette = palette,
+      iconContent = iconContent,
+      hiddenActivity = recentPresentation.collapsedSectionChildActivity(hidden),
+      // The roster is paged, so an unfinished count says so.
+      countLabel = if (recentFirst) entries.size.toString() + (if (rosterHasMore) "+" else "") else null,
+      onClick = { toggledFolders = toggleSidebarExpansion(toggledFolders, token) },
+    )
+    if (expanded) sectionRows(token, entries, selectedSessionKey.takeUnless { recentFirst })
   }
   LaunchedEffect(
     connection.isConnected,
@@ -921,26 +823,7 @@ internal fun OpenClawSidebar(
           modifier = Modifier.size(20.dp),
         )
       }
-      IconButton(
-        onClick = onNewSession,
-        enabled = !sessionCreating,
-        modifier =
-          Modifier.size(48.dp).semantics {
-            contentDescription = nativeString("New session")
-            if (sessionCreating) stateDescription = nativeString("Loading")
-          },
-      ) {
-        if (sessionCreating) {
-          CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = palette.text)
-        } else {
-          Icon(
-            imageVector = Icons.Default.Add,
-            contentDescription = null,
-            tint = palette.text,
-            modifier = Modifier.size(22.dp),
-          )
-        }
-      }
+      SidebarLayoutMenu(layoutMode, palette, onSelect = viewModel::setSidebarLayoutMode)
       if (showCloseButton) {
         IconButton(onClick = onClose, modifier = Modifier.size(48.dp).testTag("sidebar-close")) {
           Icon(
@@ -988,16 +871,39 @@ internal fun OpenClawSidebar(
             SessionRows(searchResults, dragSource = null, nested = false)
           }
         } else {
-          SidebarPagesHeader(
-            expanded = pagesExpanded,
-            menuMode = pagesMenuMode,
+          val threadsBadge: (@Composable () -> Unit)? =
+            if (threadAttentionCount > 0) ({ SidebarAttentionCount(threadAttentionCount) }) else null
+          visiblePages.forEachIndexed { index, destination ->
+            key(destination.stableId) {
+              SidebarNavigationRow(
+                destination = destination,
+                selected = destination == activeDestination,
+                palette = palette,
+                onClick = { onSelectDestination(destination) },
+                canMoveUp = index > 0,
+                canMoveDown = index < visiblePages.lastIndex,
+                onMove = { direction -> movePage(destination, direction, visibleOnly = true) },
+                onDragActiveChange = onDragActiveChange,
+                badge =
+                  when (destination) {
+                    SidebarDestination.Threads -> threadsBadge
+                    SidebarDestination.Home -> homeBadge
+                    else -> null
+                  },
+              )
+            }
+          }
+          val morePages = orderedPages - visiblePages.toSet()
+          SidebarMorePagesRow(
+            expanded = morePagesExpanded,
+            selected = !morePagesExpanded && activeDestination in morePages,
+            attentionCount = if (!morePagesExpanded && SidebarDestination.Threads in morePages) threadAttentionCount else 0,
+            editing = editingPages,
             destinations = orderedPages,
             visiblePageIds = visiblePageIdSet,
-            activeDestination = activeDestination,
             palette = palette,
-            onToggleExpanded = { pagesExpanded = !pagesExpanded },
-            onMenuModeChange = { pagesMenuMode = it },
-            onSelectDestination = onSelectDestination,
+            onToggleExpanded = { morePagesExpanded = !morePagesExpanded },
+            onEditingChange = { editingPages = it },
             onVisibilityChange = { destination, visible ->
               viewModel.setSidebarVisiblePages(
                 updateSidebarDestinationVisibility(
@@ -1014,18 +920,19 @@ internal fun OpenClawSidebar(
             },
             onDragActiveChange = onDragActiveChange,
           )
-          if (pagesExpanded) {
-            visiblePages.forEachIndexed { index, destination ->
+          if (morePagesExpanded) {
+            morePages.forEach { destination ->
               key(destination.stableId) {
                 SidebarNavigationRow(
                   destination = destination,
                   selected = destination == activeDestination,
                   palette = palette,
-                  onClick = { onSelectDestination(destination) },
-                  canMoveUp = index > 0,
-                  canMoveDown = index < visiblePages.lastIndex,
-                  onMove = { direction -> movePage(destination, direction, visibleOnly = true) },
-                  onDragActiveChange = onDragActiveChange,
+                  onClick = {
+                    // The next opening of the drawer starts at the chats again.
+                    if (showCloseButton) morePagesExpanded = false
+                    onSelectDestination(destination)
+                  },
+                  badge = threadsBadge.takeIf { destination == SidebarDestination.Threads },
                 )
               }
             }
@@ -1046,7 +953,13 @@ internal fun OpenClawSidebar(
             }
           }
 
-          for (token in sectionOrder) {
+          if (recentFirst) {
+            RecentSection()
+            if (recentPresentation.groups.isNotEmpty()) {
+              SidebarSectionTitle(nativeString("Folders"), palette, Modifier.padding(top = ClawTheme.spacing.xxs))
+            }
+          }
+          for (token in if (recentFirst) sidebarRecentFirstSections(sectionOrder) else sectionOrder) {
             when {
               token.startsWith("catalog:") -> {
                 val section = catalogSections.firstOrNull { it.catalog.id == token.removePrefix("catalog:") }
@@ -1119,55 +1032,17 @@ internal fun OpenClawSidebar(
 
               token.startsWith("category:") -> {
                 val group = groupsByName[token.removePrefix("category:")] ?: continue
-                val expanded = group.name !in collapsedGroups
-                SidebarCollapsibleHeader(
-                  label = group.name,
-                  modifier = Modifier.sidebarSelection(!expanded && containsSelection(group.entries), palette),
-                  attention = if (expanded) null else attentionFor(recentPresentation.withDescendants(group.entries).map { it.key }),
-                  expanded = expanded,
-                  palette = palette,
-                  iconContent = { Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                  hiddenActivity = if (expanded) null else recentPresentation.collapsedSectionChildActivity(group.entries),
-                  onClick = { collapsedGroups = toggleSidebarExpansion(collapsedGroups, group.name) },
-                )
-                if (expanded) sectionRows(token, group.entries)
+                FolderSection(token, group.name, group.entries) {
+                  Icon(Icons.Outlined.Folder, contentDescription = null, tint = palette.muted, modifier = Modifier.size(ClawTheme.spacing.icon))
+                }
               }
 
               token == "groups" && recentPresentation.chatGroups.isNotEmpty() -> {
-                SidebarCollapsibleHeader(
-                  label = nativeString("Groups"),
-                  modifier = Modifier.sidebarSelection(!chatGroupsExpanded && containsSelection(recentPresentation.chatGroups), palette),
-                  attention = if (chatGroupsExpanded) null else attentionFor(recentPresentation.withDescendants(recentPresentation.chatGroups).map { it.key }),
-                  expanded = chatGroupsExpanded,
-                  palette = palette,
-                  hiddenActivity = if (chatGroupsExpanded) null else recentPresentation.collapsedSectionChildActivity(recentPresentation.chatGroups),
-                  onClick = { chatGroupsExpanded = !chatGroupsExpanded },
-                )
-                if (chatGroupsExpanded) sectionRows(token, recentPresentation.chatGroups)
+                FolderSection(token, nativeString("Groups"), recentPresentation.chatGroups)
               }
 
               token == "ungrouped" -> {
-                SidebarCollapsibleHeader(
-                  label = nativeString("Recent"),
-                  modifier = Modifier.sidebarSelection(!recentExpanded && containsSelection(recentRows), palette),
-                  attention = if (recentExpanded) null else attentionFor(recentPresentation.withDescendants(recentRows).map { it.key }),
-                  expanded = recentExpanded,
-                  palette = palette,
-                  hiddenActivity = if (recentExpanded) null else recentPresentation.collapsedSectionChildActivity(recentRows),
-                  onClick = { recentExpanded = !recentExpanded },
-                )
-                if (recentExpanded) {
-                  if (recentRows.isEmpty()) {
-                    Text(
-                      nativeString("No recent sessions"),
-                      style = ClawTheme.type.caption,
-                      color = palette.muted,
-                      modifier = Modifier.padding(horizontal = 40.dp, vertical = 10.dp),
-                    )
-                  } else {
-                    sectionRows(token, recentRows)
-                  }
-                }
+                RecentSection()
               }
             }
           }
@@ -1190,179 +1065,238 @@ internal fun OpenClawSidebar(
       }
     }
     HorizontalDivider(color = palette.hairline)
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-      Box(Modifier.weight(1f)) {
-        SidebarGatewayControl(viewModel, connection, palette) {
-          viewModel.openGatewaySettings()
-          onClose()
-        }
-      }
-      IconButton(
-        onClick = { onSelectDestination(SidebarDestination.Settings) },
-        modifier = Modifier.size(ClawTheme.spacing.touchTarget).sidebarSelection(activeDestination == SidebarDestination.Settings, palette),
-      ) {
-        Icon(
-          imageVector = SettingsRoute.Home.icon,
-          contentDescription = nativeString("Settings"),
-          tint = palette.text,
-          modifier = Modifier.size(20.dp),
-        )
+    SidebarFooter(
+      palette = palette,
+      settingsSelected = activeDestination == SidebarDestination.Settings,
+      creating = sessionCreating,
+      onOpenSettings = { onSelectDestination(SidebarDestination.Settings) },
+      onNewChat = onNewSession,
+    ) {
+      SidebarGatewayControl(viewModel, connection, palette) {
+        viewModel.openGatewaySettings()
+        onClose()
       }
     }
   }
 }
 
+/** Discloses the pages without their own row. The pencil edits which pages are pinned above it. */
 @Composable
-private fun SidebarPagesHeader(
+private fun SidebarMorePagesRow(
   expanded: Boolean,
-  menuMode: SidebarPagesMenuMode,
+  selected: Boolean,
+  attentionCount: Int,
+  editing: Boolean,
   destinations: List<SidebarDestination>,
   visiblePageIds: Set<String>,
-  activeDestination: SidebarDestination?,
   palette: SidebarPalette,
   onToggleExpanded: () -> Unit,
-  onMenuModeChange: (SidebarPagesMenuMode) -> Unit,
-  onSelectDestination: (SidebarDestination) -> Unit,
+  onEditingChange: (Boolean) -> Unit,
   onVisibilityChange: (SidebarDestination, Boolean) -> Unit,
   onMove: (SidebarDestination, Int) -> Boolean,
   onReset: () -> Unit,
   onDragActiveChange: (Boolean) -> Unit,
 ) {
   Row(
-    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+    modifier = Modifier.fillMaxWidth(),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Row(
       modifier =
         Modifier
           .weight(1f)
-          .heightIn(min = 44.dp)
-          .clip(RoundedCornerShape(10.dp))
-          .sidebarSelection(activeDestination != null && activeDestination != SidebarDestination.Settings && (!expanded || activeDestination.stableId !in visiblePageIds), palette)
+          .heightIn(min = ClawTheme.spacing.row)
+          .clip(RoundedCornerShape(ClawTheme.radii.control))
+          .sidebarSelection(selected, palette)
           .clickable(role = Role.Button, onClick = onToggleExpanded)
-          .padding(horizontal = 8.dp)
-          .semantics {
-            stateDescription = if (expanded) nativeString("Expanded") else nativeString("Collapsed")
-          },
+          .semantics { stateDescription = if (expanded) nativeString("Expanded") else nativeString("Collapsed") }
+          .testTag("sidebar-more-pages")
+          // Aligns with the icon and label of the page rows above.
+          .padding(start = ClawTheme.spacing.sm, end = ClawTheme.spacing.xxs),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
     ) {
-      SidebarDisclosureIcon(expanded, palette)
+      Icon(Icons.Default.MoreHoriz, contentDescription = null, tint = palette.text, modifier = Modifier.size(20.dp))
       Text(
-        text = nativeString("Pages"),
-        style = ClawTheme.type.caption.copy(fontWeight = FontWeight.Medium),
-        color = palette.muted,
+        text = nativeString("More…"),
+        style = ClawTheme.type.body,
+        color = palette.text,
+        modifier = Modifier.weight(1f),
         maxLines = 1,
       )
+      if (attentionCount > 0) SidebarAttentionCount(attentionCount)
+      SidebarDisclosureIcon(expanded, palette)
     }
 
     Box {
       IconButton(
-        onClick = { onMenuModeChange(SidebarPagesMenuMode.Navigate) },
-        modifier = Modifier.size(48.dp).testTag("sidebar-pages-menu"),
+        onClick = { onEditingChange(true) },
+        modifier = Modifier.size(ClawTheme.spacing.touchTarget).testTag("sidebar-pages-menu"),
       ) {
         Icon(
           painter = painterResource(R.drawable.ic_web_pen_line),
           contentDescription = nativeString("Edit pinned items"),
-          tint = palette.text,
-          modifier = Modifier.size(18.dp),
+          tint = palette.muted,
+          modifier = Modifier.size(ClawTheme.spacing.icon),
         )
       }
 
       AppDropdownMenu(
-        expanded = menuMode != SidebarPagesMenuMode.Closed,
-        onDismissRequest = { onMenuModeChange(SidebarPagesMenuMode.Closed) },
+        expanded = editing,
+        onDismissRequest = { onEditingChange(false) },
         modifier = Modifier.widthIn(min = 210.dp, max = 340.dp),
         containerColor = palette.elevated,
       ) {
-        when (menuMode) {
-          SidebarPagesMenuMode.Closed -> {}
-
-          SidebarPagesMenuMode.Navigate -> {
-            destinations.forEach { destination ->
-              DropdownMenuItem(
-                text = { Text(destination.localizedLabel(), maxLines = 1) },
-                leadingIcon = {
-                  Icon(
-                    imageVector = destination.icon,
-                    contentDescription = null,
-                    tint = palette.text,
-                    modifier = Modifier.size(18.dp),
-                  )
-                },
-                trailingIcon = {
-                  if (destination == activeDestination) {
-                    Icon(
-                      painter = painterResource(R.drawable.ic_web_check),
-                      contentDescription = nativeString("Selected"),
-                      tint = palette.text,
-                      modifier = Modifier.size(18.dp),
-                    )
-                  }
-                },
-                onClick = {
-                  onMenuModeChange(SidebarPagesMenuMode.Closed)
-                  onSelectDestination(destination)
-                },
-              )
-            }
-            HorizontalDivider(color = palette.hairline)
-            DropdownMenuItem(
-              text = { Text(nativeString("Edit pinned items"), maxLines = 1) },
-              leadingIcon = {
-                Icon(
-                  painter = painterResource(R.drawable.ic_web_pen_line),
-                  contentDescription = null,
-                  tint = palette.text,
-                  modifier = Modifier.size(18.dp),
-                )
-              },
-              onClick = { onMenuModeChange(SidebarPagesMenuMode.Edit) },
-            )
-          }
-
-          SidebarPagesMenuMode.Edit -> {
-            Text(
-              text = nativeString("EDIT PINNED ITEMS"),
-              style =
-                ClawTheme.type.caption.copy(
-                  fontWeight = FontWeight.SemiBold,
-                  letterSpacing = 0.8.sp,
-                ),
-              color = palette.muted,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            )
-            destinations.forEachIndexed { index, destination ->
-              key(destination.stableId) {
-                val visible = destination.stableId in visiblePageIds
-                SidebarNavigationRow(
-                  destination = destination,
-                  selected = false,
-                  pinned = visible,
-                  palette = palette,
-                  onClick = { onVisibilityChange(destination, !visible) },
-                  canMoveUp = index > 0,
-                  canMoveDown = index < destinations.lastIndex,
-                  onMove = { direction -> onMove(destination, direction) },
-                  onDragActiveChange = onDragActiveChange,
-                )
-              }
-            }
-            HorizontalDivider(color = palette.hairline)
-            DropdownMenuItem(
-              text = { Text(nativeString("Reset pinned items"), maxLines = 1) },
-              leadingIcon = {
-                Icon(
-                  painter = painterResource(R.drawable.ic_web_refresh),
-                  contentDescription = null,
-                  tint = palette.text,
-                  modifier = Modifier.size(18.dp),
-                )
-              },
-              onClick = onReset,
+        Text(
+          text = nativeString("EDIT PINNED ITEMS"),
+          style =
+            ClawTheme.type.caption.copy(
+              fontWeight = FontWeight.SemiBold,
+              letterSpacing = 0.8.sp,
+            ),
+          color = palette.muted,
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+        destinations.forEachIndexed { index, destination ->
+          key(destination.stableId) {
+            val visible = destination.stableId in visiblePageIds
+            SidebarNavigationRow(
+              destination = destination,
+              selected = false,
+              pinned = visible,
+              palette = palette,
+              onClick = { onVisibilityChange(destination, !visible) },
+              canMoveUp = index > 0,
+              canMoveDown = index < destinations.lastIndex,
+              onMove = { direction -> onMove(destination, direction) },
+              onDragActiveChange = onDragActiveChange,
             )
           }
         }
+        HorizontalDivider(color = palette.hairline)
+        DropdownMenuItem(
+          text = { Text(nativeString("Reset pinned items"), maxLines = 1) },
+          leadingIcon = {
+            Icon(
+              painter = painterResource(R.drawable.ic_web_refresh),
+              contentDescription = null,
+              tint = palette.text,
+              modifier = Modifier.size(18.dp),
+            )
+          },
+          onClick = onReset,
+        )
+      }
+    }
+  }
+}
+
+/** Switches this device between a cross-folder Recent shelf and the Gateway's folder order. */
+@Composable
+private fun SidebarLayoutMenu(
+  mode: SidebarLayoutMode,
+  palette: SidebarPalette,
+  onSelect: (SidebarLayoutMode) -> Unit,
+) {
+  var open by remember { mutableStateOf(false) }
+
+  fun label(option: SidebarLayoutMode): String =
+    when (option) {
+      SidebarLayoutMode.RecentFirst -> nativeString("Recent first")
+      SidebarLayoutMode.ByFolder -> nativeString("By folder")
+    }
+  Box {
+    IconButton(
+      onClick = { open = true },
+      modifier =
+        Modifier
+          .size(ClawTheme.spacing.touchTarget)
+          .semantics { stateDescription = label(mode) }
+          .testTag("sidebar-layout-menu"),
+    ) {
+      Icon(
+        imageVector = Icons.AutoMirrored.Filled.Sort,
+        contentDescription = nativeString("Sidebar layout"),
+        tint = palette.text,
+        modifier = Modifier.size(20.dp),
+      )
+    }
+    AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = palette.elevated) {
+      SidebarLayoutMode.entries.forEach { option ->
+        DropdownMenuItem(
+          text = { Text(label(option), style = ClawTheme.type.body, maxLines = 1) },
+          modifier = Modifier.semantics { selected = option == mode },
+          trailingIcon = {
+            if (option == mode) {
+              Icon(
+                painter = painterResource(R.drawable.ic_web_check),
+                contentDescription = null,
+                tint = palette.text,
+                modifier = Modifier.size(ClawTheme.spacing.icon),
+              )
+            }
+          },
+          onClick = {
+            open = false
+            onSelect(option)
+          },
+        )
+      }
+    }
+  }
+}
+
+/** Gateway status, Settings and New chat. New chat takes its own line when the label would squeeze the status. */
+@Composable
+private fun SidebarFooter(
+  palette: SidebarPalette,
+  settingsSelected: Boolean,
+  creating: Boolean,
+  onOpenSettings: () -> Unit,
+  onNewChat: () -> Unit,
+  gatewayControl: @Composable () -> Unit,
+) {
+  val label = nativeString("New chat")
+  val textMeasurer = rememberTextMeasurer()
+  val density = LocalDensity.current
+
+  @Composable
+  fun NewChatButton(modifier: Modifier) {
+    ClawPrimaryButton(
+      text = label,
+      icon = Icons.Default.Add,
+      onClick = onNewChat,
+      enabled = !creating,
+      loading = creating,
+      modifier =
+        modifier.testTag("sidebar-new-chat").semantics {
+          if (creating) stateDescription = nativeString("Loading")
+        },
+    )
+  }
+  BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val labelWidth = textMeasurer.measure(label, ClawTheme.type.label, softWrap = false).size.width
+    val inline =
+      with(density) {
+        // Settings, then the button's icon, gaps and padding around its label.
+        constraints.maxWidth - labelWidth - (ClawTheme.spacing.touchTarget + 50.dp).roundToPx() >= 150.sp.roundToPx()
+      }
+    Column {
+      if (!inline) NewChatButton(Modifier.fillMaxWidth().padding(top = ClawTheme.spacing.xxs))
+      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { gatewayControl() }
+        IconButton(
+          onClick = onOpenSettings,
+          modifier = Modifier.size(ClawTheme.spacing.touchTarget).sidebarSelection(settingsSelected, palette),
+        ) {
+          Icon(
+            imageVector = SettingsRoute.Home.icon,
+            contentDescription = nativeString("Settings"),
+            tint = palette.text,
+            modifier = Modifier.size(20.dp),
+          )
+        }
+        if (inline) NewChatButton(Modifier)
       }
     }
   }

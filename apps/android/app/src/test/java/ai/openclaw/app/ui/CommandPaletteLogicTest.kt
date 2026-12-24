@@ -91,7 +91,7 @@ class CommandPaletteLogicTest {
     val pageDescription = nativeString("Provider limits and quota health.")
     withShell(HomeDestination.Connect) { backDispatcher, assertRuntimeUnchanged ->
       composeRule.onNodeWithTag("sidebar-open-overview").performClick()
-      composeRule.onNodeWithTag("sidebar-pages-menu").performClick()
+      composeRule.onNodeWithTag("sidebar-more-pages").performClick()
       composeRule.onNodeWithText(page).performScrollTo().performClick()
       composeRule.onNodeWithText(pageDescription).assertIsDisplayed()
       assertRuntimeUnchanged()
@@ -338,8 +338,8 @@ class CommandPaletteLogicTest {
         query.performTextReplacement(blank)
         actions.assertIsDisplayed()
         composeRule.onNodeWithText(nativeString("Open Chat")).assertIsDisplayed()
-        composeRule.onNodeWithText("Activity recall").assertDoesNotExist()
-        composeRule.onNodeWithText("Activity sixth").assertDoesNotExist()
+        composeRule.onNode(hasText("Activity recall") and hasAnyAncestor(searchResults)).assertDoesNotExist()
+        composeRule.onNode(hasText("Activity sixth") and hasAnyAncestor(searchResults)).assertDoesNotExist()
         assertEquals(
           suggestions,
           composeRule
@@ -354,7 +354,7 @@ class CommandPaletteLogicTest {
       query.assertIsFocused().assertTextEquals("Activity")
       emptyActions.assertDoesNotExist()
       actions.assertDoesNotExist()
-      composeRule.onNodeWithText("Activity idle").assertIsDisplayed()
+      composeRule.onNode(hasText("Activity idle") and hasAnyAncestor(searchResults)).assertIsDisplayed()
       assertEquals("agent:main:selected-elsewhere", model.chatSessionKey.value)
     }
 
@@ -484,7 +484,6 @@ class CommandPaletteLogicTest {
         }
         if (sidebar) {
           composeRule.onNodeWithTag("sidebar-open-settings").performClick()
-          composeRule.onNodeWithText(nativeString("Recent")).performScrollTo().performClick()
           for ((title, state) in listOf("Activity active" to "Queued", "Activity queued" to "Queued", "Activity idle" to null, "Activity finished" to null)) {
             val row =
               composeRule

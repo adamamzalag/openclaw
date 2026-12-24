@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,11 +64,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -161,6 +164,7 @@ internal fun SidebarCollapsibleHeader(
   attention: SidebarAttention? = null,
   /** Work in children this collapsed section hides; announced with the expansion state. */
   hiddenActivity: SidebarSessionActivity? = null,
+  countLabel: String? = null,
 ) {
   val expansionState = if (expanded) nativeString("Expanded") else nativeString("Collapsed")
   val activityState = hiddenActivity?.let { sidebarSessionActivityLabel(it) }
@@ -188,6 +192,7 @@ internal fun SidebarCollapsibleHeader(
     )
     attention?.let { SidebarAttentionIndicator(it, palette) }
     hiddenActivity?.let { SidebarSessionActivityIndicator(activity = it, palette = palette) }
+    countLabel?.let { Text(text = it, style = ClawTheme.type.caption, color = palette.muted, maxLines = 1) }
     trailingContent?.invoke()
   }
 }
@@ -219,10 +224,12 @@ internal fun SidebarNavigationRow(
   pinned: Boolean? = null,
   palette: SidebarPalette,
   onClick: () -> Unit,
-  canMoveUp: Boolean,
-  canMoveDown: Boolean,
-  onMove: (Int) -> Boolean,
-  onDragActiveChange: (Boolean) -> Unit,
+  canMoveUp: Boolean = false,
+  canMoveDown: Boolean = false,
+  /** Null for a row whose position the user does not manage here. */
+  onMove: ((Int) -> Boolean)? = null,
+  onDragActiveChange: (Boolean) -> Unit = {},
+  badge: (@Composable () -> Unit)? = null,
 ) {
   val currentOnMove by rememberUpdatedState(onMove)
   val pinStateDescription =
@@ -232,7 +239,7 @@ internal fun SidebarNavigationRow(
 
   SidebarRowDrag(
     dragKey = destination,
-    onDragCommit = { onMove(it) },
+    onDragCommit = onMove?.let { move -> { direction -> move(direction) } },
     onDragActiveChange = onDragActiveChange,
     commitOnRelease = false,
   ) { visualDragging, dragModifier ->
@@ -267,6 +274,7 @@ internal fun SidebarNavigationRow(
           modifier = Modifier.size(20.dp),
         )
       },
+      badge = badge,
       modifier =
         Modifier
           .fillMaxWidth()
@@ -275,8 +283,8 @@ internal fun SidebarNavigationRow(
             if (pinStateDescription != null) stateDescription = pinStateDescription
             customActions =
               buildList {
-                if (canMoveUp) add(CustomAccessibilityAction(moveUpLabel) { currentOnMove(-1) })
-                if (canMoveDown) add(CustomAccessibilityAction(moveDownLabel) { currentOnMove(1) })
+                if (canMoveUp) add(CustomAccessibilityAction(moveUpLabel) { currentOnMove?.invoke(-1) == true })
+                if (canMoveDown) add(CustomAccessibilityAction(moveDownLabel) { currentOnMove?.invoke(1) == true })
               }
           }.then(dragModifier),
       shape = RoundedCornerShape(10.dp),
@@ -291,6 +299,27 @@ internal fun SidebarNavigationRow(
         ),
     )
   }
+}
+
+/** Threads waiting on the user, spoken with its meaning rather than as a bare number. */
+@Composable
+internal fun SidebarAttentionCount(count: Int) {
+  val description = nativeString("Needs you: \${count}", count)
+  Text(
+    text = count.toString(),
+    style = ClawTheme.type.captionSmall,
+    color = ClawTheme.colors.primaryText,
+    textAlign = TextAlign.Center,
+    maxLines = 1,
+    modifier =
+      Modifier
+        .clip(CircleShape)
+        .background(ClawTheme.colors.primary)
+        .widthIn(min = 20.dp)
+        .padding(horizontal = 6.dp, vertical = 2.dp)
+        .testTag("sidebar-attention-count")
+        .clearAndSetSemantics { contentDescription = description },
+  )
 }
 
 internal enum class SidebarSessionActivity {

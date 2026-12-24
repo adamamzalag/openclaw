@@ -4,6 +4,7 @@ import ai.openclaw.app.voice.TalkChime
 import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -206,6 +207,23 @@ class SecurePrefsTest {
   }
 
   @Test
+  fun sidebarLayoutModeStaysUnsetUntilChosenAndPersists() {
+    val context = RuntimeEnvironment.getApplication()
+    val plainPrefs = context.getSharedPreferences("openclaw.node", Context.MODE_PRIVATE)
+    plainPrefs.edit().clear().commit()
+    val prefs = testPrefs(context)
+    assertNull(prefs.sidebarLayoutMode.value)
+
+    for (mode in SidebarLayoutMode.entries) {
+      prefs.setSidebarLayoutMode(mode)
+      assertEquals(mode, prefs.sidebarLayoutMode.value)
+      assertEquals(mode, testPrefs(context).sidebarLayoutMode.value)
+    }
+    plainPrefs.edit().putString("sidebar.layoutMode", "unknown").commit()
+    assertNull(testPrefs(context).sidebarLayoutMode.value)
+  }
+
+  @Test
   fun legacySidebarPreferencesDropSettingsAndPreserveOtherPinsAndOrder() {
     val context = RuntimeEnvironment.getApplication()
     val plainPrefs = context.getSharedPreferences("openclaw.node", Context.MODE_PRIVATE)
@@ -213,7 +231,8 @@ class SecurePrefsTest {
     (storedPins, expectedPins) in
     listOf(
       """["settings","threads","work"]""" to listOf("threads", "work"),
-      """["settings"]""" to listOf("home", "threads", "skills", "work"),
+      """["settings"]""" to listOf("home", "threads"),
+      """["home","threads","skills","work"]""" to listOf("home", "threads", "skills", "work"),
     )
     ) {
       plainPrefs

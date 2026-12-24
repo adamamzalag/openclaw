@@ -2,7 +2,7 @@ package ai.openclaw.app.chat
 
 import ai.openclaw.app.ui.SessionFilter
 import ai.openclaw.app.ui.resolveSessionBrowserEntries
-import ai.openclaw.app.ui.sidebarSessionPresentation
+import ai.openclaw.app.ui.sidebar.sidebarSessionPresentation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
