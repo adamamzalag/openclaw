@@ -248,13 +248,16 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -2833,8 +2836,7 @@ private fun ToolActivityDisclosure(
   if (tools.isEmpty()) return
   var expanded by rememberSaveable(stableKey) { mutableStateOf(false) }
   var showAll by rememberSaveable(stableKey) { mutableStateOf(false) }
-  val summary = completedToolGroupSummary(tools)
-  val hasError = tools.any { it.hasFailedOutcome }
+  val failure = failedToolGroupHeader(tools)
   val hasBlocked = tools.any { it.activity?.status == "blocked" }
 
   fun ChatPendingToolCall.isRunning() = !isComplete && !(waitingForApproval && completedToolKind(name) == CompletedToolKind.Command)
@@ -2867,34 +2869,42 @@ private fun ToolActivityDisclosure(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Icon(
-          imageVector = if (hasError) Icons.Default.Close else Icons.AutoMirrored.Filled.List,
+          imageVector = if (failure != null) Icons.Default.Close else Icons.AutoMirrored.Filled.List,
           contentDescription = null,
           modifier = Modifier.size(16.dp),
-          tint = if (hasError) ClawTheme.colors.danger else ClawTheme.colors.textMuted,
+          tint = if (failure != null) ClawTheme.colors.danger else ClawTheme.colors.textMuted,
         )
-        Text(text = nativeString("Tool activity"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
-        if (hasError || hasBlocked || running) {
+        if (failure != null) {
           Text(
             text =
-              if (hasError) {
-                nativeString("Tool error")
-              } else if (hasBlocked) {
-                nativeString("Blocked")
-              } else {
-                nativeString("OpenClaw is working")
+              buildAnnotatedString {
+                withStyle(SpanStyle(color = ClawTheme.colors.danger, fontWeight = FontWeight.SemiBold)) { append(failure.label) }
+                failure.context?.let { append(" · $it") }
               },
-            style = ClawTheme.type.caption,
-            color = if (hasError || hasBlocked) ClawTheme.colors.danger else ClawTheme.colors.textMuted,
+            modifier = Modifier.weight(1f, fill = false),
+            style = ClawTheme.type.caption.copy(fontWeight = FontWeight.Normal),
+            color = ClawTheme.colors.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        } else {
+          Text(text = nativeString("Tool activity"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
+          if (hasBlocked || running) {
+            Text(
+              text = if (hasBlocked) nativeString("Blocked") else nativeString("OpenClaw is working"),
+              style = ClawTheme.type.caption,
+              color = if (hasBlocked) ClawTheme.colors.danger else ClawTheme.colors.textMuted,
+            )
+          }
+          Text(
+            text = completedToolGroupSummary(tools),
+            modifier = Modifier.weight(1f, fill = false),
+            style = ClawTheme.type.caption.copy(fontWeight = FontWeight.Normal),
+            color = ClawTheme.colors.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
-        Text(
-          text = summary,
-          modifier = Modifier.weight(1f, fill = false),
-          style = ClawTheme.type.caption.copy(fontWeight = FontWeight.Normal),
-          color = ClawTheme.colors.textMuted,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
         Icon(
           imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.AutoMirrored.Filled.KeyboardArrowRight,
           contentDescription = null,
@@ -3069,42 +3079,7 @@ private fun ToolActivityItem(
     if (expanded && kind == CompletedToolKind.Command) {
       CompletedCommandOutput(tool)
     } else if (expanded) {
-      tool.detail?.let { detail ->
-        Text(
-          text = detail,
-          modifier = Modifier.padding(start = 2.dp, end = 8.dp),
-          style = ClawTheme.type.caption,
-          color = ClawTheme.colors.textMuted,
-          maxLines = 4,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      resultPresentation.output?.let { result ->
-        resultPresentation.outputLabel?.let { label ->
-          Text(
-            text = label,
-            modifier = Modifier.padding(start = 2.dp, end = 8.dp),
-            style = ClawTheme.type.caption.copy(fontWeight = FontWeight.SemiBold),
-            color = ClawTheme.colors.textMuted,
-          )
-        }
-        Text(
-          text = result,
-          modifier = Modifier.padding(start = 2.dp, end = 8.dp, bottom = 5.dp),
-          style = ClawTheme.type.caption,
-          color = ClawTheme.colors.textSubtle,
-          maxLines = 12,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      resultPresentation.outcome?.let { outcome ->
-        Text(
-          text = outcome,
-          modifier = Modifier.padding(start = 2.dp, end = 8.dp, bottom = 5.dp),
-          style = ClawTheme.type.caption,
-          color = ClawTheme.colors.textMuted,
-        )
-      }
+      CompletedToolOutput(tool)
     }
   }
 }

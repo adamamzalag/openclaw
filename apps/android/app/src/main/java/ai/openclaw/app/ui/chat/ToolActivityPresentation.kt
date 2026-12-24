@@ -27,7 +27,9 @@ internal fun completedToolDisplayName(name: String): String =
     else -> readableToolName(name)
   }
 
-internal fun completedToolGroupSummary(tools: List<ChatToolActivity>): String {
+internal fun completedToolGroupSummary(tools: List<ChatToolActivity>): String = preparedToolTitles(tools) ?: nativeString("Tool details")
+
+private fun preparedToolTitles(tools: List<ChatToolActivity>): String? {
   val items =
     tools
       .mapNotNull { it.activity }
@@ -35,10 +37,34 @@ internal fun completedToolGroupSummary(tools: List<ChatToolActivity>): String {
       .associateBy { it.toolCallId ?: it.itemId }
       .values
       .filter { it.isVisible }
-  if (items.isEmpty()) return nativeString("Tool details")
+  if (items.isEmpty()) return null
   return items.groupingBy { if (it.status == "failed" || it.status == "blocked" || it.status == "skipped") nativeString("\${it.title} (\${it.status})", it.title, it.status) else it.title }.eachCount().entries.joinToString(", ") { (title, count) ->
     if (count == 1) title else nativeString("\$title ×\$count", title, count)
   }
+}
+
+internal data class FailedToolGroupHeader(
+  val label: String,
+  val context: String?,
+)
+
+/** Names the failed tool, adding prepared titles only when they say something the label does not. */
+internal fun failedToolGroupHeader(tools: List<ChatToolActivity>): FailedToolGroupHeader? {
+  val failed = tools.filter { it.hasFailedOutcome }
+  if (failed.isEmpty()) return null
+  if (failed.size > 1) return FailedToolGroupHeader(nativeString("\$count tools failed", failed.size), preparedToolTitles(tools))
+  val name = completedToolDisplayName(failed.single().name)
+  val context =
+    if (tools.size == 1) {
+      tools
+        .single()
+        .activity
+        ?.takeIf { it.isVisible && !it.suppressChannelProgress }
+        ?.title
+    } else {
+      preparedToolTitles(tools)
+    }
+  return FailedToolGroupHeader(nativeString("Failed — \$it", name), context?.takeUnless { it == name })
 }
 
 internal fun completedCommandText(

@@ -34,6 +34,22 @@ class ToolActivityPresentationTest {
   }
 
   @Test
+  fun `failed group names its tool without generic filler`() {
+    val read = tool("read")
+    val failedExec = tool("exec", isError = true)
+    val title = ChatAgentActivity("exec-id", "tool", "end", "Run tests", status = "failed")
+
+    assertEquals(null, failedToolGroupHeader(listOf(read)))
+    assertEquals(FailedToolGroupHeader("Failed — Exec", null), failedToolGroupHeader(listOf(read, failedExec)))
+    assertEquals(FailedToolGroupHeader("2 tools failed", null), failedToolGroupHeader(listOf(failedExec, tool("web_fetch", isError = true))))
+
+    val prepared = failedExec.copy(activity = title, activityPrepared = true)
+    assertEquals(FailedToolGroupHeader("Failed — Exec", "Run tests"), failedToolGroupHeader(listOf(prepared)))
+    assertEquals(FailedToolGroupHeader("Failed — Exec", "Run tests (failed)"), failedToolGroupHeader(listOf(read, prepared)))
+    assertEquals(FailedToolGroupHeader("Failed — Exec", null), failedToolGroupHeader(listOf(prepared.copy(activity = title.copy(title = "Exec")))))
+  }
+
+  @Test
   fun `command row omits tool name and shell wrapper`() {
     val tool =
       tool(
