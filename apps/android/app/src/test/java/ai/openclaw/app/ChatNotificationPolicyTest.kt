@@ -1,8 +1,6 @@
 package ai.openclaw.app
 
 import android.content.Context
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -120,32 +118,64 @@ class ChatNotificationPolicyTest {
     }
 
   @Test
-  fun involvementInvalidatedDuringAnyPageIsNeitherUsedNorRemembered() =
+  fun invalidatedPageIsNotRememberedAndLookupRestartsFromTheFirstPage() =
     runBlocking {
       for (invalidatedRequest in 1..2) {
-        val started = CompletableDeferred<Unit>()
-        val release = CompletableDeferred<Unit>()
-        var requests = 0
-        val tracker =
+        val offsets = mutableListOf<JsonPrimitive?>()
+        lateinit var tracker: ChatNotificationInvolvementTracker
+        tracker =
           tracker(ChatNotificationViewer.Profile("adam")) { _, params ->
-            requests++
-            if (requests == invalidatedRequest) {
-              started.complete(Unit)
-              release.await()
-            }
-            val rows = """[{"key":"agent:arlona:main","hiddenFromInvolvingMe":false}]"""
-            if (invalidatedRequest == 2 && "offset" !in params) payload("""{"sessions":[],"hasMore":true,"nextOffset":100}""") else payload("""{"sessions":$rows}""")
-          }
-        val decision = async { tracker.involvement("arlona", "agent:arlona:main") }
-        started.await()
-        tracker.invalidate()
-        release.complete(Unit)
+            offsets += params["offset"] as? JsonPrimitive
+            when {
+              offsets.size < invalidatedRequest -> {
+                payload("""{"sessions":[],"hasMore":true,"nextOffset":100}""")
+              }
 
-        assertEquals(ChatNotificationInvolvement.Unverified, decision.await())
-        assertEquals(invalidatedRequest, requests)
-        assertEquals(ChatNotificationInvolvement.Involved, tracker.involvement("arlona", "agent:arlona:main"))
-        assertEquals(invalidatedRequest * 2, requests)
+              offsets.size == invalidatedRequest -> {
+                tracker.invalidate()
+                payload("""{"sessions":[{"key":"main","hiddenFromInvolvingMe":false},{"key":"stale","hiddenFromInvolvingMe":false}]}""")
+              }
+
+              else -> {
+                payload("""{"sessions":[{"key":"main","hiddenFromInvolvingMe":false}]}""")
+              }
+            }
+          }
+
+        assertEquals(ChatNotificationInvolvement.Involved, tracker.involvement("arlona", "main"))
+        assertEquals(if (invalidatedRequest == 1) listOf(null, null) else listOf(null, JsonPrimitive(100), null), offsets)
+        assertEquals(ChatNotificationInvolvement.Unverified, tracker.involvement("arlona", "stale"))
       }
+    }
+
+  @Test
+  fun revocationDuringLookupRejectsThePreviouslyVisibleChat() =
+    runBlocking {
+      var requests = 0
+      lateinit var tracker: ChatNotificationInvolvementTracker
+      tracker =
+        tracker(ChatNotificationViewer.Profile("adam")) { _, _ ->
+          if (++requests == 1) tracker.invalidate()
+          payload("""{"sessions":[{"key":"main","hiddenFromInvolvingMe":${requests > 1}}]}""")
+        }
+
+      assertEquals(ChatNotificationInvolvement.Unverified, tracker.involvement("arlona", "main"))
+      assertEquals(2, requests)
+    }
+
+  @Test
+  fun repeatedSessionChangesStopAfterThreeAttemptsWithoutProof() =
+    runBlocking {
+      var requests = 0
+      lateinit var tracker: ChatNotificationInvolvementTracker
+      tracker =
+        tracker(ChatNotificationViewer.Profile("adam")) { _, _ ->
+          if (++requests <= 3) tracker.invalidate()
+          payload("""{"sessions":[{"key":"main","hiddenFromInvolvingMe":false}]}""")
+        }
+
+      assertEquals(ChatNotificationInvolvement.Unverified, tracker.involvement("arlona", "main"))
+      assertEquals(3, requests)
     }
 
   @Test

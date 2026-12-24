@@ -58,6 +58,7 @@ class ChatNotificationRuntimeTest {
       ChatNotificationCategory.entries.forEach { category ->
         assertTrue(runtime.shouldNotify(category, owner("agent:main:adam")))
         assertFalse(runtime.shouldNotify(category, owner("agent:main:or")))
+        assertEquals("skip category=${category.name} reason=involvement_unverified", ShadowLog.getLogsForTag("OpenClawNotif").last().msg)
       }
       assertFalse(runtime.shouldNotify(ChatNotificationCategory.Reply, owner("agent:main:adam").copy(gatewayStableId = "another-gateway")))
       assertFalse(runtime.shouldNotify(ChatNotificationCategory.Reply, owner("agent:main:adam").copy(routingVerified = false)))
@@ -163,19 +164,21 @@ class ChatNotificationRuntimeTest {
     }
 
   @Test
-  fun sessionChangeDuringTheLookupIsSilent() =
+  fun finalReplyPostsAfterSessionChangeDuringTheFirstLookup() =
     withRuntime {
       connect()
-      await { runtime.chatNotificationSettings.value != null }
+      awaitViewer("adam")
       val answer = respond
       respond = { request ->
-        if (request.isInvolvementLookup()) request.socket.send("""{"type":"event","event":"sessions.changed","payload":{"sessionKey":"agent:main:adam"}}""")
+        if (request.isInvolvementLookup() && !request.isFactsLookup() && requests.count { it.isInvolvementLookup() && !it.isFactsLookup() } == 1) {
+          request.socket.send("""{"type":"event","event":"sessions.changed","payload":{"sessionKey":"agent:main:adam","phase":"done","reason":"agent.input.settled"}}""")
+        }
         answer(request)
       }
-      assertFalse(runtime.shouldNotify(ChatNotificationCategory.Reply, owner("agent:main:adam")))
 
-      respond = answer
-      assertTrue(runtime.shouldNotify(ChatNotificationCategory.Reply, owner("agent:main:adam")))
+      finishReply("agent:main:adam", "settled")
+      await { postedReplies() == listOf("settled") }
+      assertEquals(2, requests.count { it.isInvolvementLookup() && !it.isFactsLookup() })
     }
 
   @Test
@@ -289,7 +292,7 @@ class ChatNotificationRuntimeTest {
       FailingNotificationManager.fail = true
       try {
         finishReply("agent:main:adam", "failed")
-        await { ShadowLog.getLogsForTag("OpenClawRuntime").any { it.msg == "Reply notification failed: SecurityException" } }
+        await { ShadowLog.getLogsForTag("OpenClawNotif").any { it.msg == "skip category=Reply reason=notify_failed" } }
       } finally {
         FailingNotificationManager.fail = false
       }
