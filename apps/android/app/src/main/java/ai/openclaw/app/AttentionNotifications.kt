@@ -94,6 +94,7 @@ internal class AttentionNotifications(
   private val connection: () -> NotificationConnection?,
   private val foreground: () -> Boolean,
   private val pending: (NotificationConnection) -> Map<AttentionRequest, AttentionTarget>,
+  private val snapshotReady: (GatewayApprovalKind?) -> Boolean = { true },
   private val ready: (AttentionRequest) -> Boolean,
 ) {
   private val manager get() = context.getSystemService(NotificationManager::class.java)
@@ -136,8 +137,9 @@ internal class AttentionNotifications(
   fun reconcile() {
     val source = connection() ?: return
     val now = System.currentTimeMillis()
+    val loaded = (GatewayApprovalKind.entries + null).filter(snapshotReady)
     val rows = pending(source)
-    remove { rows[it.request] != it }
+    remove { it.request.kind in loaded && rows[it.request] != it }
     seen.entries.removeAll { it.value <= now }
     candidates.entries.removeAll { it.value <= now || foreground() }
     for ((request, target) in rows) {
@@ -161,7 +163,7 @@ internal class AttentionNotifications(
   }
 
   @Synchronized
-  fun onForeground() {
+  fun discardCandidates() {
     candidates.clear()
     checking.clear()
   }
@@ -174,9 +176,10 @@ internal class AttentionNotifications(
 
   @Synchronized
   fun retire() {
-    onForeground()
+    discardCandidates()
     remove { true }
     launches.clear()
+    seen.clear()
   }
 
   private fun remove(matches: (AttentionTarget) -> Boolean) {
@@ -240,14 +243,10 @@ class AttentionLaunchActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     if (savedInstanceState == null) {
-      (application as? NodeApp)?.peekRuntime()?.attention?.consume(intent)?.let { key ->
-        startActivity(
-          Intent(this, MainActivity::class.java)
-            .setAction(consumeAttention)
-            .setIdentifier(key)
-            .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-        )
-      }
+      val key = (application as? NodeApp)?.peekRuntime()?.attention?.consume(intent)
+      val main = Intent(this, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+      if (key != null) main.setAction(consumeAttention).setIdentifier(key)
+      startActivity(main)
     }
     finish()
   }

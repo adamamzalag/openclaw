@@ -4,6 +4,8 @@ import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.SESSION_UNREAD_ACK_CAPABILITY
 import ai.openclaw.app.gateway.GatewayRequestNotEnqueued
 import ai.openclaw.app.gateway.GatewaySession
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -24,6 +26,16 @@ internal data class NotificationSession(
   val unread: Boolean?,
 )
 
+internal sealed interface NotificationSessionLookup {
+  data object ConfirmedHiddenOrExcluded : NotificationSessionLookup
+
+  data object Unavailable : NotificationSessionLookup
+
+  data class Resolved(
+    val facts: NotificationSession,
+  ) : NotificationSessionLookup
+}
+
 /** Bound to the operator socket and profile that received the event, never a later selection. */
 internal class NotificationConnection(
   val viewer: String,
@@ -36,33 +48,50 @@ internal class NotificationConnection(
     get() = lease.supportsCapability(SESSION_UNREAD_ACK_CAPABILITY) && lease.supportsMethod("sessions.patch")
 
   // Full filtered rows only. A partial sidebar projection cannot prove involvement or marker absence.
-  suspend fun session(owner: ChatComposerOwner): NotificationSession? =
-    withTimeoutOrNull(3_000) {
-      if (owner.gatewayStableId != lease.endpointStableId || !owner.routingVerified) return@withTimeoutOrNull null
-      var offset = 0
-      repeat(5) {
-        if (!isCurrent()) return@withTimeoutOrNull null
-        val params =
-          buildJsonObject {
-            put("agentId", owner.agentId)
-            put("includeGlobal", true)
-            put("includeUnknown", false)
-            put("archived", "all")
-            put("limit", 100)
-            put("offset", offset)
-            put("involvingMe", true)
-          }
-        val response = lease.request("sessions.list", params.toString(), 3_000)
-        if (!isCurrent()) return@withTimeoutOrNull null
-        val page = Json.parseToJsonElement(response) as? JsonObject ?: return@withTimeoutOrNull null
-        val rows = page["sessions"] as? JsonArray ?: return@withTimeoutOrNull null
-        val matches = rows.filterIsInstance<JsonObject>().filter { it["key"] == JsonPrimitive(owner.sessionKey) }
-        if (matches.isNotEmpty()) return@withTimeoutOrNull matches.singleOrNull()?.notificationSession(owner)
-        if (page["hasMore"] != JsonPrimitive(true)) return@withTimeoutOrNull null
-        offset = page.number("nextOffset")?.intOrNull?.takeIf { it > offset } ?: return@withTimeoutOrNull null
-      }
-      null
+  suspend fun session(owner: ChatComposerOwner): NotificationSession? = (lookup(owner) as? NotificationSessionLookup.Resolved)?.facts
+
+  suspend fun lookup(owner: ChatComposerOwner): NotificationSessionLookup =
+    try {
+      withTimeoutOrNull(3_000) { lookupPages(owner) } ?: NotificationSessionLookup.Unavailable
+    } catch (_: Exception) {
+      currentCoroutineContext().ensureActive()
+      NotificationSessionLookup.Unavailable
     }
+
+  private suspend fun lookupPages(owner: ChatComposerOwner): NotificationSessionLookup {
+    if (owner.gatewayStableId != lease.endpointStableId || !owner.routingVerified) return NotificationSessionLookup.ConfirmedHiddenOrExcluded
+    var offset = 0
+    repeat(5) {
+      if (!isCurrent()) return NotificationSessionLookup.Unavailable
+      val params =
+        buildJsonObject {
+          put("agentId", owner.agentId)
+          put("includeGlobal", true)
+          put("includeUnknown", false)
+          put("archived", "all")
+          put("limit", 100)
+          put("offset", offset)
+          put("involvingMe", true)
+        }
+      val response = lease.request("sessions.list", params.toString(), 3_000)
+      if (!isCurrent()) return NotificationSessionLookup.Unavailable
+      val page = Json.parseToJsonElement(response) as? JsonObject ?: return NotificationSessionLookup.Unavailable
+      val rows = page["sessions"] as? JsonArray ?: return NotificationSessionLookup.Unavailable
+      val matches = rows.filterIsInstance<JsonObject>().filter { it["key"] == JsonPrimitive(owner.sessionKey) }
+      if (matches.isNotEmpty()) {
+        if (matches.any { it["hiddenFromInvolvingMe"] == JsonPrimitive(true) || it["incognito"] == JsonPrimitive(true) }) {
+          return NotificationSessionLookup.ConfirmedHiddenOrExcluded
+        }
+        val row = matches.singleOrNull() ?: return NotificationSessionLookup.Unavailable
+        if ("agentId" in row && row["agentId"] != JsonPrimitive(owner.agentId)) return NotificationSessionLookup.ConfirmedHiddenOrExcluded
+        val facts = row.notificationSession(owner) ?: return NotificationSessionLookup.Unavailable
+        return NotificationSessionLookup.Resolved(facts)
+      }
+      if (page["hasMore"] != JsonPrimitive(true)) return NotificationSessionLookup.ConfirmedHiddenOrExcluded
+      offset = page.number("nextOffset")?.intOrNull?.takeIf { it > offset } ?: return NotificationSessionLookup.Unavailable
+    }
+    return NotificationSessionLookup.Unavailable
+  }
 
   /** A successful patch can be a stale no-op. Only the authoritative list can confirm the read. */
   suspend fun markRead(
@@ -99,7 +128,6 @@ private fun JsonObject.number(key: String): JsonPrimitive? = (get(key) as? JsonP
 private fun JsonObject.notificationSession(owner: ChatComposerOwner): NotificationSession? {
   if (get("hiddenFromInvolvingMe") != JsonPrimitive(false)) return null
   if ("incognito" in this && get("incognito") != JsonPrimitive(false)) return null
-  if ("agentId" in this && get("agentId") != JsonPrimitive(owner.agentId)) return null
   val id = (get("sessionId") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } ?: return null
   val marker =
     when (get("markedUnreadAt")) {

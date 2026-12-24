@@ -2,6 +2,7 @@ package ai.openclaw.app
 
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatQuestionPrompt
+import ai.openclaw.app.chat.chatTerminalPayload
 import ai.openclaw.app.gateway.GatewaySession
 import ai.openclaw.app.gateway.Question
 import ai.openclaw.app.gateway.QuestionOption
@@ -11,6 +12,8 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -22,6 +25,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -50,7 +54,7 @@ class AttentionNotificationsTest {
       { connection },
       { foreground },
       { attentionTargets(it, approvals, questions, "main", "agent:main:main") },
-      { true },
+      ready = { true },
     )
   private val approval =
     GatewayExecApprovalSummary(
@@ -100,7 +104,12 @@ class AttentionNotificationsTest {
   }
 
   @Test
-  fun operatorEventsWaitForReviewDetailsAndWithdrawOnResolution() =
+  fun operatorEventsWaitForReviewDetailsAndWithdrawOnResolution() = verifyOperatorEvents(reconnect = false)
+
+  @Test
+  fun reconnectKeepsNoticesUntilEachListReloadsAndPreservesReplyHistory() = verifyOperatorEvents(reconnect = true)
+
+  private fun verifyOperatorEvents(reconnect: Boolean) =
     runBlocking {
       val runtime = NodeRuntime(context, SecurePrefs(context, context.getSharedPreferences("attention-test", android.content.Context.MODE_PRIVATE)), initialForeground = false, initialReconnectSuppressed = true)
       val gateway = NodeRuntimeGatewayTestFixture(runtime)
@@ -108,14 +117,40 @@ class AttentionNotificationsTest {
       val review = """{"id":"approval","createdAtMs":100,"expiresAtMs":$expires}"""
       var waiting = false
       var answered = false
+      var reconnecting = false
+      val reloadApprovals = CompletableDeferred<Unit>()
+      val reloadQuestions = CompletableDeferred<Unit>()
       gateway.respond = { request ->
         when (request.method) {
-          "users.self" -> """{"profile":{"id":"viewer"}}"""
-          "exec.approval.list" -> "[]"
-          "approval.get" -> """{"approval":{"id":"approval","urlPath":"/approve/approval","status":"pending","createdAtMs":100,"expiresAtMs":$expires,"sourceSessionKey":"${owner.sessionKey}","presentation":{"kind":"exec","commandText":"private","commandPreview":"private","warningText":null,"host":"gateway","nodeId":null,"agentId":"main","allowedDecisions":["allow-once","deny"]}}}"""
-          "sessions.list" -> """{"sessions":[{"key":"${owner.sessionKey}","sessionId":"durable","hiddenFromInvolvingMe":false}]}"""
-          "question.list" -> if (waiting && !answered) """{"questions":[$record]}""" else """{"questions":[]}"""
-          else -> null
+          "users.self" -> {
+            """{"profile":{"id":"viewer"}}"""
+          }
+
+          "exec.approval.list" -> {
+            if (reconnecting) reloadApprovals.await()
+            "[]"
+          }
+
+          "approval.get" -> {
+            """{"approval":{"id":"approval","urlPath":"/approve/approval","status":"pending","createdAtMs":100,"expiresAtMs":$expires,"sourceSessionKey":"${owner.sessionKey}","presentation":{"kind":"exec","commandText":"private","commandPreview":"private","warningText":null,"host":"gateway","nodeId":null,"agentId":"main","allowedDecisions":["allow-once","deny"]}}}"""
+          }
+
+          "sessions.list" -> {
+            """{"sessions":[{"key":"${owner.sessionKey}","sessionId":"durable","hiddenFromInvolvingMe":false}]}"""
+          }
+
+          "question.get" -> {
+            """{"question":${Json.encodeToString(question.copy(status = "answered"))}}"""
+          }
+
+          "question.list" -> {
+            if (reconnecting) reloadQuestions.await()
+            if (waiting && !answered) """{"questions":[$record]}""" else """{"questions":[]}"""
+          }
+
+          else -> {
+            null
+          }
         }
       }
 
@@ -129,25 +164,74 @@ class AttentionNotificationsTest {
           .invoke(runtime, name, payload)
       }
       try {
-        gateway.connect(methods = setOf("agents.list", "approval.get", "approval.resolve", "exec.approval.list", "question.list", "sessions.list"))
+        val methods = setOf("agents.list", "approval.get", "approval.resolve", "exec.approval.list", "question.list", "sessions.list")
+        gateway.connect(methods)
         gateway.await { runtime.chat.reactionViewerId.value == "viewer" && !runtime.execApprovalInbox.value.refreshing }
-        gateway.request("exec.approval.list")
+        val socket = gateway.request("exec.approval.list").socket
         gateway.awaitWire()
         event("exec.approval.requested", review)
         gateway.await { manager.activeNotifications.size == 1 }
         waiting = true
         event("question.requested", record)
         gateway.await { manager.activeNotifications.size == 2 }
+        if (!reconnect) {
+          answered = true
+          event("question.resolved", """{"id":"ask","status":"answered"}""")
+          gateway.await { manager.activeNotifications.size == 1 }
+          event("exec.approval.resolved", """{"id":"approval","decision":"deny"}""")
+          gateway.await { manager.activeNotifications.isEmpty() }
+          assertFalse(gateway.requests.any { it.method.endsWith(".resolve") })
+          return@runBlocking
+        }
+        event("chat", chatTerminalPayload(owner.sessionKey, "first", seq = 1, assistantText = "First"))
+        gateway.await { manager.activeNotifications.size == 3 }
+        reconnecting = true
         answered = true
-        event("question.resolved", """{"id":"ask","status":"answered"}""")
+        assertTrue(socket.close(1001, "network drop"))
+        gateway.await { runtime.chat.reactionViewerId.value == null }
+        assertEquals(3, manager.activeNotifications.size)
+        gateway.await { runtime.chat.reactionViewerId.value == "viewer" && runtime.execApprovalInbox.value.refreshing }
+        runtime.attention.reconcile()
+        assertEquals(3, manager.activeNotifications.size)
+        reloadApprovals.complete(Unit)
+        gateway.await { manager.activeNotifications.size == 2 }
+        assertTrue(manager.activeNotifications.any { it.notification.extras.getString(Notification.EXTRA_TEXT) == "Waiting for answer" })
+        reloadQuestions.complete(Unit)
         gateway.await { manager.activeNotifications.size == 1 }
-        event("exec.approval.resolved", """{"id":"approval","decision":"deny"}""")
-        gateway.await { manager.activeNotifications.isEmpty() }
+        event("chat", chatTerminalPayload(owner.sessionKey, "second", seq = 1, assistantText = "Second"))
+        gateway.await {
+          manager.activeNotifications
+            .single()
+            .notification.extras
+            .getString(Notification.EXTRA_TEXT) == "Second"
+        }
+        val style = requireNotNull(NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(manager.activeNotifications.single().notification))
+        assertEquals(listOf("First", "Second"), style.messages.map { it.text.toString() })
         assertFalse(gateway.requests.any { it.method.endsWith(".resolve") })
       } finally {
+        reloadApprovals.complete(Unit)
+        reloadQuestions.complete(Unit)
         gateway.close()
       }
     }
+
+  @Test
+  fun expiredAttentionHandoffOpensMainWithoutARoutingTarget() {
+    questions.add(ChatQuestionPrompt(question))
+    alerts.requested(AttentionRequest(null, question.id, 101), expires)
+    val intent =
+      shadowOf(
+        manager.activeNotifications
+          .single()
+          .notification.contentIntent,
+      ).savedIntent
+    val activity = Robolectric.buildActivity(AttentionLaunchActivity::class.java, intent).create().get()
+    val launched = requireNotNull(shadowOf(activity).nextStartedActivity)
+    assertEquals(MainActivity::class.java.name, launched.component?.className)
+    assertNull(launched.identifier)
+    assertNull(launched.data)
+    assertNull(launched.action)
+  }
 
   @Test
   fun liveHydratedApprovalsRouteToChatOrInboxWithoutDecisions() {

@@ -375,9 +375,15 @@ internal class ConversationPublication(
   var retired = false
 }
 
+private data class ConversationHistoryKey(
+  val owner: ChatComposerOwner,
+  val viewer: String?,
+  val sessionId: String?,
+)
+
 private data class ConversationHistory(
   val publication: ConversationPublication,
-  val sessionId: String?,
+  val key: ConversationHistoryKey,
   val lines: List<NotificationLine>,
   val seen: List<String>,
 )
@@ -400,6 +406,7 @@ internal class ConversationReplyNotifier(
       val text = assistantText.trim().takeIf(String::isNotEmpty) ?: return@synchronized false
       if (!isCurrent() || !canPostNotifications()) return@synchronized false
       val sessionId = facts?.sessionId ?: session?.sessionId
+      val key = ConversationHistoryKey(owner, connection?.viewer, sessionId)
       val isStillPosted =
         runCatching {
           notificationManager().activeNotifications.any {
@@ -408,11 +415,13 @@ internal class ConversationReplyNotifier(
         }.getOrDefault(false)
       val prior =
         histories[target.conversationDigest]?.takeIf {
-          isStillPosted && it.sessionId == sessionId && it.publication.connection === connection
+          isStillPosted && it.key == key
         }
       val lines = prior?.lines.orEmpty().toMutableList()
       val index = lines.indexOfFirst { it.runId == target.runId }
-      if (index < 0 && target.runId in prior?.seen.orEmpty()) return@synchronized false
+      if (index < 0 && (target.runId in prior?.seen.orEmpty() || target.runId in dismissedRuns[key].orEmpty())) {
+        return@synchronized false
+      }
       val bounded = text.take(2_048)
       val preview = bounded.substring(0, bounded.offsetByCodePoints(0, minOf(1_024, bounded.codePointCount(0, bounded.length))))
       if (index < 0) {
@@ -461,7 +470,8 @@ internal class ConversationReplyNotifier(
             },
         )
         histories.remove(target.conversationDigest)
-        histories[target.conversationDigest] = ConversationHistory(publication, sessionId, history, (prior?.seen.orEmpty() + target.runId).distinct().takeLast(32))
+        histories[target.conversationDigest] =
+          ConversationHistory(publication, key, history, (prior?.seen.orEmpty() + target.runId).distinct().takeLast(32))
         if (histories.size > 64) histories.remove(histories.keys.first())
         true
       } catch (err: Throwable) {
@@ -556,16 +566,20 @@ internal class ConversationReplyNotifier(
     synchronized(publicationLock) { histories[digest]?.publication?.retired = true }
   }
 
-  fun retire(
-    connection: NotificationConnection?,
-    gatewayId: String?,
-  ) {
+  fun retire(gatewayId: String) {
     synchronized(publicationLock) {
-      histories.values
-        .map { it.publication }
-        .filter {
-          it.connection === connection && (connection != null || it.target.gatewayStableId == gatewayId)
-        }.forEach { cancel(it.target.toComposerOwner()) }
+      val owners =
+        (
+          histories.values.map { it.key.owner } +
+            dismissedRuns.keys.map { it.owner }
+        ).filter { it.gatewayStableId == gatewayId }.toSet()
+      dismissedRuns.keys.removeAll { it.owner.gatewayStableId == gatewayId }
+      owners.forEach { owner ->
+        val target = ConversationNotificationTarget.from(owner, "any") ?: return@forEach
+        histories.remove(target.conversationDigest)
+        publicationGeneration(target, PendingIntent.FLAG_NO_CREATE)?.cancel()
+        notificationManager().cancel(target.notificationTag, conversationNotificationId)
+      }
     }
   }
 
@@ -580,7 +594,13 @@ internal class ConversationReplyNotifier(
       if (IntentCompat.getParcelableExtra(intent, extraPublicationGeneration, PendingIntent::class.java) != publication.generation) return null
       if (publicationGeneration(target, PendingIntent.FLAG_NO_CREATE) != publication.generation) return null
       if (dismiss) {
-        histories.remove(target.conversationDigest)
+        histories.remove(target.conversationDigest)?.let { dismissed ->
+          val runs = dismissedRuns.remove(dismissed.key) ?: linkedSetOf()
+          runs.addAll(dismissed.seen)
+          while (runs.size > 32) runs.remove(runs.first())
+          dismissedRuns[dismissed.key] = runs
+          if (dismissedRuns.size > 64) dismissedRuns.remove(dismissedRuns.keys.first())
+        }
         return null
       }
       if (publication.retired || publication.claimed || publication.session == null || publication.connection?.supportsMarkRead != true) return null
@@ -773,13 +793,22 @@ internal class ConversationReplyNotifier(
 
   private fun notificationManager(): NotificationManager = context.getSystemService(NotificationManager::class.java)
 
-  private companion object {
+  companion object {
     // Android enqueues notifications asynchronously; rotate and check generations in the same owner as every effect.
-    val publicationLock = Any()
-    val histories = linkedMapOf<String, ConversationHistory>()
+    private val publicationLock = Any()
+    private val histories = linkedMapOf<String, ConversationHistory>()
+    private val dismissedRuns = linkedMapOf<ConversationHistoryKey, LinkedHashSet<String>>()
 
     // One entry per Reply, guarded by publicationLock: a conversation can have several.
-    val repliesInFlight = mutableListOf<String>()
+    private val repliesInFlight = mutableListOf<String>()
+
+    internal fun resetForTesting() {
+      synchronized(publicationLock) {
+        histories.clear()
+        dismissedRuns.clear()
+        repliesInFlight.clear()
+      }
+    }
   }
 }
 

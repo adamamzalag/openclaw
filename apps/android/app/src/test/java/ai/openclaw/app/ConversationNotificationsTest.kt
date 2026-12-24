@@ -3,6 +3,8 @@ package ai.openclaw.app
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.SESSION_UNREAD_ACK_CAPABILITY
 import ai.openclaw.app.chat.chatTerminalPayload
+import ai.openclaw.app.gateway.ErrorShape
+import ai.openclaw.app.gateway.GatewayRequestRejected
 import ai.openclaw.app.gateway.GatewaySession
 import android.Manifest
 import android.app.Notification
@@ -221,6 +223,7 @@ class ConversationNotificationsTest {
 
   @After
   fun clearConversationNotification() {
+    ConversationReplyNotifier.resetForTesting()
     notificationManager()
       .activeNotifications
       .filter { it.tag == target.notificationTag }
@@ -259,6 +262,76 @@ class ConversationNotificationsTest {
         assertEquals("Garden", reply(garden, "two"))
         runtime.switchChatSession("agent:other:main", "other")
         assertEquals("Trip plans", reply(trip, "three"))
+      } finally {
+        gateway.close()
+      }
+    }
+
+  @Test
+  fun missingFactsKeepReplyOnlyWhileExcludedSessionsStaySilent() =
+    runBlocking {
+      shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+      val runtime = NodeRuntime(context, SecurePrefs(context, context.getSharedPreferences("reply-facts", Context.MODE_PRIVATE)), initialForeground = false, initialReconnectSuppressed = true)
+      val gateway = NodeRuntimeGatewayTestFixture(runtime)
+      val methods = setOf("agents.list", "users.self", "sessions.list", "sessions.patch")
+      val caps = setOf(SESSION_UNREAD_ACK_CAPABILITY)
+      var viewer: String? = null
+      var failList = false
+      val visible = "agent:main:visible"
+      val hidden = "agent:main:hidden"
+
+      fun notice() = notificationManager().activeNotifications.singleOrNull()?.notification
+
+      fun reply(
+        key: String,
+        run: String,
+      ) {
+        runtime.chat.handleGatewayEvent("chat", chatTerminalPayload(key, run, seq = 1, assistantText = run))
+      }
+      gateway.respond = { request ->
+        when (request.method) {
+          "users.self" -> {
+            viewer?.let { """{"profile":{"id":"$it"}}""" } ?: throw GatewayRequestRejected(ErrorShape("FORBIDDEN", "Unavailable"))
+          }
+
+          "sessions.list" -> {
+            if (failList) {
+              throw GatewayRequestRejected(ErrorShape("UNAVAILABLE", "Unavailable"))
+            } else {
+              """{"sessions":[{"key":"$hidden","sessionId":"h","hiddenFromInvolvingMe":true},{"key":"$visible","sessionId":"v","hiddenFromInvolvingMe":false,"updatedAt":42,"unread":true}]}"""
+            }
+          }
+
+          else -> {
+            null
+          }
+        }
+      }
+      try {
+        gateway.connect(methods, capabilities = caps)
+        gateway.request("users.self")
+        gateway.awaitWire()
+        reply(visible, "no-profile")
+        assertNotNull(notice()?.actions?.single()?.remoteInputs)
+        viewer = "one"
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "one" }
+        reply(hidden, "hidden")
+        reply("agent:main:excluded", "excluded")
+        reply(visible, "visible")
+        gateway.await { notificationManager().activeNotifications.any { it.notification.actions.size == 2 } }
+        assertEquals(1, notificationManager().activeNotifications.size)
+        failList = true
+        reply(visible, "no-list")
+        gateway.await { notice()?.actions?.size == 1 }
+        assertNotNull(notice()?.actions?.single()?.remoteInputs)
+        viewer = "two"
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "two" && notificationManager().activeNotifications.isEmpty() }
+        reply(visible, "another")
+        gateway.await { notificationManager().activeNotifications.size == 1 }
+        gateway.connect(methods, endpoint = gateway.addGateway(), capabilities = caps)
+        gateway.await { notificationManager().activeNotifications.isEmpty() }
       } finally {
         gateway.close()
       }
@@ -790,6 +863,7 @@ class ConversationNotificationsTest {
     val first = postAssistantReply(target, "Earlier")
     val notifier = ConversationReplyNotifier(context)
     notifier.claim(shadowOf(first.deleteIntent).savedIntent)
+    assertFalse(notifier.show(target.toComposerOwner(), target.runId, "Duplicate"))
     val second = postAssistantReply(target.copy(runId = "second"), "Second")
     assertEquals(
       "Second",
