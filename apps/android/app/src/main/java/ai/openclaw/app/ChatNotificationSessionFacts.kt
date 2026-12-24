@@ -21,10 +21,17 @@ import kotlinx.serialization.json.put
 internal data class NotificationSession(
   val owner: ChatComposerOwner,
   val sessionId: String,
-  val updatedAt: Long?,
   val markedUnreadAt: Long?,
   val unread: Boolean?,
+  val runSummary: NotificationRunSummary? = null,
 )
+
+internal data class NotificationRunSummary(
+  val runId: String,
+  val text: String,
+)
+
+private val settledSummaryHealth = setOf("done", "waiting-on-user")
 
 internal sealed interface NotificationSessionLookup {
   data object ConfirmedHiddenOrExcluded : NotificationSessionLookup
@@ -102,19 +109,19 @@ internal class NotificationConnection(
     expected: NotificationSession,
     admit: (() -> Unit) -> Boolean,
   ): Boolean {
-    if (!supportsMarkRead || expected.updatedAt == null || expected.unread != true) return false
+    if (!supportsMarkRead) return false
     val owner = expected.owner
     val before = session(owner) ?: return false
     if (before.sessionId != expected.sessionId) return false
-    if (before.unread == false && before.markedUnreadAt == null) return true
-    if (before != expected || !isCurrent()) return false
+    if (before.markedUnreadAt != null && before.markedUnreadAt != expected.markedUnreadAt) return false
+    if (!isCurrent()) return false
     val params =
       buildJsonObject {
         put("key", owner.sessionKey)
         put("agentId", owner.agentId)
         put("expectedSessionId", expected.sessionId)
         put("unread", false)
-        put("expectedMarkedUnreadAt", expected.markedUnreadAt?.let(::JsonPrimitive) ?: JsonNull)
+        put("expectedMarkedUnreadAt", before.markedUnreadAt?.let(::JsonPrimitive) ?: JsonNull)
       }
     val result =
       lease.request("sessions.patch", params.toString(), 3_000) { enqueue ->
@@ -138,5 +145,14 @@ private fun JsonObject.notificationSession(owner: ChatComposerOwner): Notificati
       null, JsonNull -> null
       else -> number("markedUnreadAt")?.longOrNull?.takeIf { it >= 0 } ?: return null
     }
-  return NotificationSession(owner, id, number("updatedAt")?.longOrNull, marker, number("unread")?.booleanOrNull)
+  return NotificationSession(owner, id, marker, number("unread")?.booleanOrNull, notificationRunSummary())
+}
+
+private fun JsonObject.notificationRunSummary(): NotificationRunSummary? {
+  val digest = get("observerDigest").asObjectOrNull() ?: return null
+  if (digest.nonBlankString("health") !in settledSummaryHealth) return null
+  return NotificationRunSummary(
+    runId = digest.nonBlankString("runId") ?: return null,
+    text = digest.nonBlankString("headline") ?: return null,
+  )
 }

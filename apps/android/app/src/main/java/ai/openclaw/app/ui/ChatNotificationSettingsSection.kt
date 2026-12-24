@@ -29,7 +29,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Person
@@ -76,6 +78,7 @@ internal fun ChatNotificationSettingsSection(
     val edit: ChatNotificationEdit = { transform -> viewModel.updateChatNotificationPreferences(current.scope, transform) }
     ChatNotificationCategoryPanel(preferences, edit)
     if (preferences.enabled) {
+      ChatNotificationDeliveryPanel(preferences, edit)
       ChatNotificationScopePanel(preferences.sessionScope, current.canVerifyInvolvement, edit)
       ChatNotificationAgentPanel(preferences.allowedAgentIds, agents.selectableAgents(), current.scope, edit)
       ChatNotificationMutePanel(preferences.mutedSessionKeys, sessions, current.scope, edit)
@@ -122,6 +125,37 @@ private fun ChatNotificationCategoryPanel(
           checked = preferences.questionsEnabled,
           onCheckedChange = { checked -> edit { it.copy(questionsEnabled = checked) } },
           enabled = preferences.enabled,
+        ),
+      ),
+  )
+}
+
+@Composable
+private fun ChatNotificationDeliveryPanel(
+  preferences: ChatNotificationPreferences,
+  edit: ChatNotificationEdit,
+) {
+  SettingsTogglePanel(
+    rows =
+      listOf(
+        SettingsToggleRow(
+          title = nativeString("Alert for outside messaging apps"),
+          subtitle =
+            if (preferences.outsideAppAlertsEnabled) {
+              nativeString("Telegram, WhatsApp, and similar chats also alert in OpenClaw.")
+            } else {
+              nativeString("Telegram, WhatsApp, and similar chats alert only in those apps.")
+            },
+          icon = Icons.Default.ChatBubbleOutline,
+          checked = preferences.outsideAppAlertsEnabled,
+          onCheckedChange = { checked -> edit { it.copy(outsideAppAlertsEnabled = checked) } },
+        ),
+        SettingsToggleRow(
+          title = nativeString("Compact notification previews"),
+          subtitle = nativeString("Show a short plain-text brief instead of raw reply text."),
+          icon = Icons.Default.Description,
+          checked = preferences.compactPreviewsEnabled,
+          onCheckedChange = { checked -> edit { it.copy(compactPreviewsEnabled = checked) } },
         ),
       ),
   )

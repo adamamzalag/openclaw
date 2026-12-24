@@ -51,6 +51,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadows.ShadowPendingIntent
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import java.util.UUID
 
@@ -1029,6 +1030,123 @@ class ConversationNotificationsTest {
       assertFalse(isPosted(target))
       assertEquals(3, patches)
     }
+
+  @Test
+  fun replyThatBeatsTheUnreadUpdateStillOffersMarkAsReadAndClears() =
+    withMarkReadGateway { gateway, state ->
+      gateway.finishReply("run-1")
+      gateway.await { markReadActions().size == 1 }
+
+      state.updatedAt = 99
+      state.unread = true
+      tap(markReadActions().single().actionIntent)
+      gateway.await { notificationManager().activeNotifications.isEmpty() }
+      assertEquals(1, state.patches)
+      assertFalse(state.unread)
+      shadowOf(Looper.getMainLooper()).idle()
+      assertNull(ShadowToast.getLatestToast())
+    }
+
+  @Test
+  fun failedMarkAsReadSaysSoAndCanBeTriedAgain() =
+    withMarkReadGateway { gateway, state ->
+      gateway.finishReply("run-1")
+      gateway.await { markReadActions().size == 1 }
+      state.unread = true
+      state.rejectPatch = true
+      val action = markReadActions().single().actionIntent
+      tap(action)
+      gateway.await {
+        shadowOf(Looper.getMainLooper()).idle()
+        ShadowToast.getTextOfLatestToast() == "Could not mark as read. Open the chat instead."
+      }
+      assertEquals(1, notificationManager().activeNotifications.size)
+
+      state.rejectPatch = false
+      tap(action)
+      gateway.await { notificationManager().activeNotifications.isEmpty() }
+    }
+
+  @Test
+  fun markAsReadCannotCoverAReplyThatArrivedInTheForeground() =
+    withMarkReadGateway { gateway, state ->
+      gateway.finishReply("run-1")
+      gateway.await { markReadActions().size == 1 }
+      state.unread = true
+      gateway.runtime.setForeground(true)
+      gateway.finishReply("run-2")
+      tap(markReadActions().single().actionIntent)
+      gateway.await {
+        shadowOf(Looper.getMainLooper()).idle()
+        ShadowToast.getLatestToast() != null
+      }
+      assertEquals(0, state.patches)
+      assertEquals(1, notificationManager().activeNotifications.size)
+    }
+
+  private class MarkReadGatewayState {
+    @Volatile var unread = false
+
+    @Volatile var updatedAt = 42L
+
+    @Volatile var rejectPatch = false
+
+    @Volatile var patches = 0
+  }
+
+  private fun withMarkReadGateway(block: suspend (NodeRuntimeGatewayTestFixture, MarkReadGatewayState) -> Unit) =
+    runBlocking {
+      shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+      ShadowToast.reset()
+      val prefs = SecurePrefs(context, context.getSharedPreferences("mark-read-" + UUID.randomUUID(), Context.MODE_PRIVATE))
+      val runtime = NodeRuntime(context, prefs, initialForeground = false, initialReconnectSuppressed = true)
+      val gateway = NodeRuntimeGatewayTestFixture(runtime)
+      val state = MarkReadGatewayState()
+      gateway.respond = { request ->
+        when (request.method) {
+          "users.self" -> {
+            """{"profile":{"id":"one"}}"""
+          }
+
+          "sessions.list" -> {
+            """{"sessions":[{"key":"$markReadKey","sessionId":"v","hiddenFromInvolvingMe":false,"updatedAt":${state.updatedAt},"unread":${state.unread}}]}"""
+          }
+
+          "sessions.patch" -> {
+            if (state.rejectPatch) throw GatewayRequestRejected(ErrorShape("UNAVAILABLE", "Unavailable"))
+            state.patches++
+            state.unread = false
+            """{"ok":true,"key":"$markReadKey"}"""
+          }
+
+          else -> {
+            null
+          }
+        }
+      }
+      try {
+        gateway.connect(setOf("agents.list", "users.self", "sessions.list", "sessions.patch"), capabilities = setOf(SESSION_UNREAD_ACK_CAPABILITY))
+        gateway.await { runtime.chat.reactionViewerId.value == "one" }
+        block(gateway, state)
+      } finally {
+        gateway.close()
+      }
+    }
+
+  private val markReadKey = "agent:main:visible"
+
+  private fun NodeRuntimeGatewayTestFixture.finishReply(run: String) = runtime.chat.handleGatewayEvent("chat", chatTerminalPayload(markReadKey, run, seq = 1, assistantText = run))
+
+  private fun tap(action: PendingIntent) {
+    action.send()
+    shadowOf(Looper.getMainLooper()).idle()
+  }
+
+  private fun markReadActions(): List<Notification.Action> =
+    notificationManager()
+      .activeNotifications
+      .flatMap { it.notification.actions.toList() }
+      .filter { it.semanticAction == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ }
 
   @Test
   fun swipeAndReplyFeedbackClearPrivateLinesWithoutBreakingRecovery() {

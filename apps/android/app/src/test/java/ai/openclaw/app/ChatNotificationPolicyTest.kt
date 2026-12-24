@@ -64,6 +64,54 @@ class ChatNotificationPolicyTest {
   }
 
   @Test
+  fun outsideMessagingChatsAlertOnlyWhenChosen() {
+    val outside =
+      listOf(
+        "agent:arlona:telegram:direct:42",
+        "agent:arlona:whatsapp:default:direct:+15550001",
+        "agent:arlona:discord:channel:99",
+        "agent:arlona:Slack:channel:C1:thread:171.2",
+        "agent:arlona:signal:group:abc",
+        "agent:arlona:imessage:dm:someone",
+        "agent:arlona:mattermost:channel:town",
+        "agent:arlona:matrix:group:!room:example.org",
+        "telegram:group:-100:topic:5",
+      )
+    val everywhere = everyChat.copy(outsideAppAlertsEnabled = true)
+    ChatNotificationCategory.entries.forEach { category ->
+      outside.forEach { key ->
+        val event = reply.copy(category = category, sessionKey = key)
+        assertFalse(key, notifies(everyChat, event))
+        assertTrue(key, notifies(everywhere, event))
+        assertFalse(key, notifies(everywhere.copy(enabled = false), event))
+        assertFalse(key, notifies(everywhere.copy(allowedAgentIds = setOf("tim")), event))
+        assertFalse(key, notifies(everywhere.copy(mutedSessionKeys = setOf(chatNotificationSessionKey("arlona", key))), event))
+      }
+    }
+    assertFalse(shouldNotifyChatEvent(ChatNotificationPreferences(outsideAppAlertsEnabled = true), reply.copy(sessionKey = outside.first()), ChatNotificationInvolvement.Unverified))
+  }
+
+  @Test
+  fun ordinaryChatsIgnoreTheOutsideAppChoice() {
+    listOf(
+      "main",
+      "global",
+      "agent:arlona:main",
+      "agent:arlona:main:thread:7",
+      "agent:arlona:dashboard:290082d9",
+      "agent:arlona:webchat:direct:adam",
+      "agent:arlona:direct:adam",
+      "agent:arlona:node-0123456789ab",
+      "agent:arlona:cron:job:run:1",
+      "agent:arlona:subagent:78fd8a87",
+      "agent:arlona:acp:direct:1",
+      "agent:arlona:telegram",
+      "agent:arlona:telegram:group:",
+      "agent:arlona:release:notes:direct",
+    ).forEach { key -> assertTrue(key, notifies(everyChat, reply.copy(sessionKey = key))) }
+  }
+
+  @Test
   fun involvingMeStaysSilentUnlessInvolvementIsProven() {
     val involvingMe = ChatNotificationPreferences()
     assertFalse(shouldNotifyChatEvent(involvingMe, reply, ChatNotificationInvolvement.Unverified))
@@ -266,6 +314,8 @@ class ChatNotificationPolicyTest {
         sessionScope = ChatNotificationSessionScope.All,
         allowedAgentIds = setOf("arlona"),
         mutedSessionKeys = setOf("agent:arlona:main"),
+        outsideAppAlertsEnabled = true,
+        compactPreviewsEnabled = false,
       )
     prefs(store).saveChatNotificationPreferences(adam, chosen)
 

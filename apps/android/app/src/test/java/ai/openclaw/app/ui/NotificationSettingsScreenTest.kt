@@ -278,6 +278,26 @@ class NotificationSettingsScreenTest {
   }
 
   @Test
+  fun outsideAppAlertsStartOffAndCompactPreviewsStartOn() {
+    showNotificationSettings()
+
+    composeRule.onNodeWithText("Telegram, WhatsApp, and similar chats alert only in those apps.").performScrollTo().assertExists()
+    composeRule
+      .onNodeWithText("Alert for outside messaging apps")
+      .assertIsOff()
+      .performClick()
+      .assertIsOn()
+    composeRule.onNodeWithText("Telegram, WhatsApp, and similar chats also alert in OpenClaw.").assertExists()
+    composeRule
+      .onNodeWithText("Compact notification previews")
+      .performScrollTo()
+      .assertIsOn()
+      .performClick()
+      .assertIsOff()
+    assertEquals(ChatNotificationPreferences(outsideAppAlertsEnabled = true, compactPreviewsEnabled = false), savedChatPreferences())
+  }
+
+  @Test
   fun chatAlertScopeDefaultsToInvolvingMe() {
     showNotificationSettings()
 

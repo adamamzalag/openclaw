@@ -2188,6 +2188,9 @@ class NodeRuntime internal constructor(
     text: String,
   ) {
     val category = ChatNotificationCategory.Reply
+    val notifier = ConversationReplyNotifier(appContext)
+    // The earlier notice no longer covers everything unread, even if this reply stays silent.
+    notifier.invalidateMark(owner)
     if (_isForeground.value) {
       category.skip(NotificationSkip.FOREGROUND)
       return
@@ -2199,9 +2202,6 @@ class NodeRuntime internal constructor(
     }
     val revision = foregroundRevision.get()
     val session = conversationSession(owner)
-    val notifier = ConversationReplyNotifier(appContext)
-    // The earlier notice no longer covers everything unread, even if this reply stays silent.
-    notifier.invalidateMark(owner)
     // Starting undispatched joins the fair queue in arrival order.
     scope.launch(start = CoroutineStart.UNDISPATCHED) {
       try {
@@ -2245,11 +2245,17 @@ class NodeRuntime internal constructor(
       return
     }
     val connection = source.takeIf { facts != null }
+    val preview =
+      if (allowed?.preferences?.compactPreviewsEnabled == false) {
+        text
+      } else {
+        NotificationBriefFormatter.format(text, facts?.runSummary?.takeIf { it.runId == runId }?.text)
+      }
     val live = isChatNotificationOriginCurrent(origin)
     val event = ChatNotificationEvent(category, owner.agentId, owner.sessionKey)
     var blocked: NotificationSkip? = null
     val posted =
-      notifier.show(owner, runId, text, session, conversationAgentName(owner), connection, facts) {
+      notifier.show(owner, runId, preview, session, conversationAgentName(owner), connection, facts) {
         // Runs under the notifier's publication lock, so nothing here may take another lock.
         blocked =
           when {

@@ -21,6 +21,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
@@ -31,6 +32,8 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
 import java.util.UUID
@@ -453,7 +456,8 @@ internal class ConversationReplyNotifier(
             .addPerson(assistant)
             .addAction(replyAction(target, generation))
             .apply {
-              if (connection?.supportsMarkRead == true && facts?.owner == owner && facts.unread == true && facts.updatedAt != null) {
+              // The Gateway publishes a final reply before it stores the activity that makes the chat unread.
+              if (connection?.supportsMarkRead == true && facts?.owner == owner) {
                 addAction(
                   NotificationCompat.Action
                     .Builder(0, nativeString("Mark as read"), publicationIntent(publication))
@@ -585,7 +589,8 @@ internal class ConversationReplyNotifier(
         .setIdentifier(publication.nonce)
         .putConversationTarget(publication.target)
         .putExtra(extraPublicationGeneration, publication.generation)
-    return PendingIntent.getBroadcast(context, if (dismiss) 4 else 3, intent, PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE)
+    val flags = if (dismiss) PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE else PendingIntent.FLAG_IMMUTABLE
+    return PendingIntent.getBroadcast(context, if (dismiss) 4 else 3, intent, flags)
   }
 
   fun invalidateMark(owner: ChatComposerOwner) {
@@ -630,9 +635,22 @@ internal class ConversationReplyNotifier(
         }
         return null
       }
-      if (publication.retired || publication.claimed || publication.session == null || publication.connection?.supportsMarkRead != true) return null
+      if (publication.claimed || publication.session == null || publication.connection?.supportsMarkRead != true) return null
       publication.claimed = true
       publication
+    }
+
+  fun isMarkingRead(intent: Intent): Boolean =
+    synchronized(publicationLock) {
+      val target = intent.readConversationTarget() ?: return false
+      histories[target.conversationDigest]?.publication?.let { it.claimed && it.nonce == intent.identifier } == true
+    }
+
+  /** Returns whether the failed action still belongs to the notice on screen. */
+  fun releaseMark(publication: ConversationPublication): Boolean =
+    synchronized(publicationLock) {
+      publication.claimed = false
+      histories[publication.target.conversationDigest]?.publication === publication
     }
 
   suspend fun markRead(publication: ConversationPublication): Boolean {
@@ -855,14 +873,23 @@ class ConversationMarkReadReceiver : BroadcastReceiver() {
     intent: Intent,
   ) {
     val notifier = ConversationReplyNotifier(context.applicationContext)
-    val publication = runCatching { notifier.claim(intent) }.getOrNull() ?: return
+    val publication = runCatching { notifier.claim(intent) }.getOrNull()
+    if (publication == null) {
+      if (intent.action == actionMarkRead && !notifier.isMarkingRead(intent)) reportMarkReadFailure(context)
+      return
+    }
     val app = context.applicationContext as? NodeApp ?: return
     val pending = goAsync()
     app
       .launchRuntimeTask {
-        runCatching { withTimeoutOrNull(5_000) { notifier.markRead(publication) } }
+        val marked = runCatching { withTimeoutOrNull(5_000) { notifier.markRead(publication) } }.getOrNull() == true
+        if (!marked && notifier.releaseMark(publication)) {
+          withContext(Dispatchers.Main) { reportMarkReadFailure(app) }
+        }
       }.invokeOnCompletion { pending.finish() }
   }
+
+  private fun reportMarkReadFailure(context: Context) = Toast.makeText(context, nativeString("Could not mark as read. Open the chat instead."), Toast.LENGTH_LONG).show()
 }
 
 class ConversationReplyReceiver : BroadcastReceiver() {
