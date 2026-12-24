@@ -389,6 +389,7 @@ internal fun SidebarSessionRow(
   attention: SidebarAttention? = null,
   depth: Int = 0,
   children: SidebarSessionChildren? = null,
+  trailingAction: (@Composable () -> Unit)? = null,
 ) {
   val activity =
     sidebarSessionActivity(
@@ -408,7 +409,8 @@ internal fun SidebarSessionRow(
     dragKey = session.key,
     onDragCommit = onDragCommit,
     onDragActiveChange = onDragActiveChange,
-    contentPadding = PaddingValues(start = 12.dp + sidebarChildIndent * depth, end = 12.dp, top = 8.dp, bottom = 8.dp),
+    contentPadding = PaddingValues(start = 12.dp + sidebarChildIndent * depth, end = if (trailingAction == null) 12.dp else 4.dp, top = 8.dp, bottom = 8.dp),
+    trailingAction = trailingAction,
   ) {
     Column(modifier = Modifier.weight(1f)) {
       Text(
@@ -490,6 +492,8 @@ internal fun SidebarRowSurface(
   onDragCommit: ((Int) -> Unit)? = null,
   onDragActiveChange: (Boolean) -> Unit = {},
   contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+  /** Shares the row's highlight but not its selection or drag target. */
+  trailingAction: (@Composable () -> Unit)? = null,
   content: @Composable RowScope.() -> Unit,
 ) {
   SidebarRowDrag(
@@ -512,25 +516,34 @@ internal fun SidebarRowSurface(
             } else {
               Color.Transparent
             },
-          ).sessionColorStripe(stripeColor)
-          .then(
-            if (selected == null) {
-              Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            } else {
-              Modifier.selectable(enabled = enabled, selected = selected, role = Role.Button, onClick = onClick)
-            },
-          ).then(
-            if (stateDescription == null) {
-              Modifier
-            } else {
-              Modifier.semantics { this.stateDescription = stateDescription }
-            },
-          ).then(dragModifier)
-          .padding(contentPadding),
+          ).sessionColorStripe(stripeColor),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-      content = content,
-    )
+    ) {
+      Row(
+        modifier =
+          Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .then(
+              if (selected == null) {
+                Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+              } else {
+                Modifier.selectable(enabled = enabled, selected = selected, role = Role.Button, onClick = onClick)
+              },
+            ).then(
+              if (stateDescription == null) {
+                Modifier
+              } else {
+                Modifier.semantics { this.stateDescription = stateDescription }
+              },
+            ).then(dragModifier)
+            .padding(contentPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        content = content,
+      )
+      trailingAction?.invoke()
+    }
   }
 }
 

@@ -1,0 +1,412 @@
+package ai.openclaw.app.ui
+
+import ai.openclaw.app.GatewayConnectionDisplay
+import ai.openclaw.app.GatewayConnectionHandoff
+import ai.openclaw.app.MainViewModel
+import ai.openclaw.app.NodeApp
+import ai.openclaw.app.NodeRuntime
+import ai.openclaw.app.NodeRuntimeMode
+import ai.openclaw.app.PersonalSessionPinAccess
+import ai.openclaw.app.SecurePrefs
+import ai.openclaw.app.SessionCatalog
+import ai.openclaw.app.SessionCatalogEntry
+import ai.openclaw.app.SessionCatalogHost
+import ai.openclaw.app.SessionCatalogState
+import ai.openclaw.app.chat.ChatCacheScope
+import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.closeNodeRuntimeTestFixture
+import ai.openclaw.app.drainWithMainLooper
+import ai.openclaw.app.gateway.GatewaySession
+import ai.openclaw.app.ui.design.ClawDesignTheme
+import android.content.Context
+import android.os.Looper
+import android.provider.Settings
+import android.view.KeyEvent
+import android.view.WindowManager
+import android.view.inspector.WindowInspector
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
+import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
+
+/** Manages sessions from the production sidebar and checks the exact Gateway requests. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "en-rUS-w320dp-h800dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SidebarSessionActionsTest {
+  @get:Rule val composeRule = createComposeRule()
+  private val models = ViewModelStore()
+  private val mounted = mutableStateOf(true)
+  private val visible = mutableStateOf(true)
+  private val release = ChatSessionEntry(key = "agent:main:dashboard:release", displayName = "Release planning", updatedAtMs = 50, lastActivityAt = 50, sessionId = "release-1", ownerAgentId = "main")
+  private val notes = ChatSessionEntry(key = "agent:main:dashboard:notes", displayName = "Product notes", updatedAtMs = 40, lastActivityAt = 40, sessionId = "notes-1", ownerAgentId = "main")
+  private val sessions = mutableStateOf(listOf(release, notes))
+  private val selected = mutableListOf<String>()
+  private val drags = mutableListOf<Boolean>()
+  private val requests = ConcurrentLinkedQueue<Pair<String, JsonObject>>()
+  private lateinit var app: NodeApp
+  private lateinit var runtime: NodeRuntime
+  private var previousScale: String? = null
+
+  @Before
+  fun setUp() {
+    app = RuntimeEnvironment.getApplication() as NodeApp
+    previousScale = Settings.Global.getString(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
+    Settings.Global.putFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+    val prefs = SecurePrefs(app, app.getSharedPreferences("sidebar-actions-${UUID.randomUUID()}", Context.MODE_PRIVATE))
+    runtime = NodeRuntime(app, prefs, NodeRuntimeMode.ScreenshotFixture)
+    drainWithMainLooper { runtime.chat.sessions.first { it.isNotEmpty() } }
+    val original = ReflectionHelpers.getField<suspend (String, String?) -> String>(runtime.chat, "requestGateway")
+    val request: suspend (String, String?) -> String = { method, params ->
+      if (method == "sessions.patch" || method == "sessions.delete") {
+        requests.add(method to Json.parseToJsonElement(requireNotNull(params)).jsonObject)
+        """{"deleted":true}"""
+      } else {
+        original(method, params)
+      }
+    }
+    val scopedRequest: suspend (String, String, String?) -> String = { _, method, params -> request(method, params) }
+    val lease: (ChatCacheScope?) -> GatewaySession.RequestLease = {
+      GatewaySession.RequestLease("fixture", advertisedCapabilities = setOf("personal-session-pins")) { method, params, _, enqueue ->
+        enqueue {}
+        request(method, params)
+      }
+    }
+    ReflectionHelpers.setField(runtime.chat, "requestGateway", request)
+    ReflectionHelpers.setField(runtime.chat, "requestGatewayForGateway", scopedRequest)
+    ReflectionHelpers.setField(runtime.chat, "captureRequestLease", lease)
+    runtimeFlow<PersonalSessionPinAccess>("personalSessionPinAccessState").value = PersonalSessionPinAccess.Verified(ownSessionsOnly = false)
+    val model = MainViewModel(app, prefs, SavedStateHandle()).also { models.put("sidebar", it) }
+    ReflectionHelpers.getField<MutableStateFlow<NodeRuntime?>>(model, "runtimeRef").value = runtime
+    composeRule.setContent {
+      if (mounted.value) {
+        ClawDesignTheme {
+          OpenClawSidebar(
+            viewModel = model,
+            agents = emptyList(),
+            selectedAgentId = "main",
+            sessions = sessions.value,
+            activeSessionKey = notes.key,
+            activeDestination = SidebarDestination.Home,
+            connection = GatewayConnectionDisplay(true, "Connected", null),
+            visible = visible.value,
+            showCloseButton = false,
+            onClose = {},
+            onDragActiveChange = { drags += it },
+            onNewSession = {},
+            onSelectAgent = {},
+            onSelectSession = { selected += it.key },
+            onSelectCatalogSession = {},
+            onCreateCatalogSession = {},
+            onSelectDestination = {},
+          )
+        }
+      }
+    }
+    composeRule.onNodeWithText("Recent").performScrollTo().performClick()
+  }
+
+  @After
+  fun tearDown() {
+    composeRule.runOnIdle { mounted.value = false }
+    models.clear()
+    try {
+      closeNodeRuntimeTestFixture(runtime)
+    } finally {
+      Settings.Global.putString(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, previousScale)
+    }
+  }
+
+  @Test
+  fun directActionsPatchTheRowWithoutOpeningIt() {
+    openMenu()
+    composeRule.onNodeWithText("Delete…").assertDoesNotExist()
+    choose("Mark as unread")
+    assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","unread":true}""")
+    openMenu()
+    choose("Pin")
+    assertRequest("""{"key":"${release.key}","agentId":"main","pinned":true}""")
+    openMenu()
+    choose("Archive")
+    assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","archived":true}""")
+    composeRule.runOnIdle { assertTrue("Managing a row must not open it", selected.isEmpty()) }
+  }
+
+  @Test
+  fun renameAndSnoozeOpenAfterTheMenuCloses() {
+    openMenu()
+    choose("Rename…")
+    composeRule.onNode(isDialog()).assertIsDisplayed()
+    composeRule.onNode(hasSetTextAction()).performTextReplacement("  Launch plan ")
+    composeRule.onNodeWithText("Rename").performClick()
+    assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","label":"Launch plan"}""")
+
+    openMenu()
+    choose("Snooze")
+    val before = System.currentTimeMillis()
+    composeRule.onNodeWithText("In 1 hour", substring = true).performClick()
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+    composeRule.waitUntil(10_000) { requests.isNotEmpty() }
+    val snooze = requests.single().second
+    assertEquals(setOf("key", "agentId", "expectedSessionId", "snoozedUntil"), snooze.keys)
+    assertTrue(snooze.getValue("snoozedUntil").toString().toLong() <= before + 3_600_000)
+    composeRule.runOnIdle { assertTrue(selected.isEmpty()) }
+  }
+
+  @Test
+  fun archivedRowDeletesOnlyAfterConfirmation() {
+    // The active session stays listed after it is archived.
+    composeRule.runOnIdle { sessions.value = listOf(release, notes.copy(archived = true)) }
+    openMenu("Product notes")
+    composeRule.onNodeWithText("Archive").assertDoesNotExist()
+    choose("Delete…")
+    assertTrue(requests.isEmpty())
+    composeRule.onNodeWithText("Delete").performClick()
+    composeRule.waitUntil(10_000) { requests.isNotEmpty() }
+    assertEquals("sessions.delete", requests.single().first)
+    assertEquals(JsonPrimitive(true), requests.single().second["archivedOnly"])
+  }
+
+  @Test
+  fun anUnarchivedSessionRejectsAnOpenDeleteConfirmation() {
+    composeRule.runOnIdle { sessions.value = listOf(release, notes.copy(archived = true)) }
+    openMenu("Product notes")
+    choose("Delete…")
+    composeRule.runOnIdle { sessions.value = listOf(release, notes) }
+    composeRule.onNodeWithText("Delete").performClick()
+    composeRule.waitForIdle()
+    assertTrue(requests.isEmpty())
+  }
+
+  @Test
+  fun staleTargetsCloseTheMenu() {
+    val changes =
+      listOf<Pair<String, () -> Unit>>(
+        "replaced session" to { sessions.value = listOf(release.copy(sessionId = "release-2"), notes) },
+        "removed session" to { sessions.value = listOf(notes) },
+        "new connection" to { runtimeFlow<Long>("gatewayMethodsEpoch").value += 1 },
+        "gateway handoff" to { runtimeFlow<GatewayConnectionHandoff>("gatewayConnectionHandoffState").value = GatewayConnectionHandoff(pending = true) },
+        "hidden drawer" to { visible.value = false },
+      )
+    for ((name, change) in changes) {
+      openMenu()
+      composeRule.runOnIdle { change() }
+      composeRule.waitForIdle()
+      assertEquals("$name must close the menu", 0, composeRule.onAllNodes(isPopup()).fetchSemanticsNodes().size)
+      composeRule.runOnIdle {
+        sessions.value = listOf(release, notes)
+        runtimeFlow<GatewayConnectionHandoff>("gatewayConnectionHandoffState").value = GatewayConnectionHandoff()
+        visible.value = true
+      }
+    }
+  }
+
+  @Test
+  fun aTapBeforeTheNextFrameCannotReachAnotherConnection() {
+    val changes =
+      listOf<() -> Unit>(
+        { runtimeFlow<Long>("gatewayMethodsEpoch").value += 1 },
+        { runtimeFlow<GatewayConnectionHandoff>("gatewayConnectionHandoffState").value = GatewayConnectionHandoff(pending = true) },
+      )
+    for (change in changes) {
+      openMenu()
+      val archive =
+        requireNotNull(
+          composeRule
+            .onNodeWithText("Archive")
+            .fetchSemanticsNode()
+            .config[SemanticsActions.OnClick]
+            .action,
+        )
+      composeRule.mainClock.autoAdvance = false
+      composeRule.runOnUiThread { change() }
+      shadowOf(Looper.getMainLooper()).idle()
+      composeRule.runOnUiThread { archive() }
+      composeRule.mainClock.autoAdvance = true
+      composeRule.waitForIdle()
+      assertTrue(requests.isEmpty())
+      composeRule.onNode(isPopup()).assertDoesNotExist()
+    }
+  }
+
+  @Test
+  fun backDismissesOnlyTheMenu() {
+    openMenu()
+    composeRule.runOnIdle {
+      val popup =
+        WindowInspector.getGlobalWindowViews().single {
+          it.isAttachedToWindow && (it.layoutParams as? WindowManager.LayoutParams)?.type == WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL
+        }
+      popup.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE))
+      popup.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE))
+    }
+    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.onNodeWithText("Release planning").assertIsDisplayed()
+    assertTrue(requests.isEmpty())
+  }
+
+  @Test
+  fun actionsButtonAndRowKeepSeparateTouchTargets() {
+    val button = composeRule.onNodeWithContentDescription("Actions for Release planning").performScrollTo()
+    val bounds = button.fetchSemanticsNode().boundsInRoot
+    composeRule.runOnIdle { assertTrue(bounds.width >= 48f && bounds.height >= 48f) }
+    composeRule.onRoot().performTouchInput { click(Offset(bounds.left - 2.dp.toPx(), bounds.center.y)) }
+    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(listOf(release.key), selected) }
+    composeRule.onRoot().performTouchInput { click(Offset(bounds.left + 2.dp.toPx(), bounds.center.y)) }
+    composeRule.onNode(isPopup()).assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(listOf(release.key), selected) }
+  }
+
+  @Test
+  fun longPressStillDragsToPinAndNeverOpensTheMenu() {
+    composeRule.onNodeWithText("Release planning").performScrollTo().performTouchInput {
+      down(center)
+      advanceEventTime(viewConfiguration.longPressTimeoutMillis + 1L)
+      moveBy(Offset(0f, -1f))
+      moveBy(Offset(0f, -60f))
+    }
+    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.onRoot().performTouchInput { up() }
+    assertRequest("""{"key":"${release.key}","agentId":"main","pinned":true}""")
+    composeRule.onNode(isPopup()).assertDoesNotExist()
+
+    // Holding the button must not start the row's drag.
+    drags.clear()
+    composeRule.onNodeWithContentDescription("Actions for Release planning").performTouchInput {
+      down(center)
+      advanceEventTime(viewConfiguration.longPressTimeoutMillis + 1L)
+      moveBy(Offset(0f, -60f))
+      up()
+    }
+    composeRule.runOnIdle { assertTrue(drags.isEmpty()) }
+    assertTrue(requests.isEmpty())
+  }
+
+  @Test
+  fun childDisclosureStaysSeparateFromItsParentsActions() {
+    val child = ChatSessionEntry(key = "agent:main:subagent:changelog", displayName = "Draft changelog", updatedAtMs = 90, sessionId = "changelog-1", ownerAgentId = "main", parentSessionKey = release.key)
+    composeRule.runOnIdle { sessions.value = listOf(release, child, notes) }
+    composeRule.onNodeWithTag("sidebar-session-children-toggle").performScrollTo().performClick()
+    composeRule.onNode(isPopup()).assertDoesNotExist()
+    openMenu("Draft changelog")
+    choose("Mark as unread")
+    assertRequest("""{"key":"${child.key}","agentId":"main","expectedSessionId":"changelog-1","unread":true}""")
+    composeRule.runOnIdle { assertTrue(selected.isEmpty()) }
+  }
+
+  @Test
+  fun onlyDurableRowsOfferActionsAndReadOnlyAccessDisablesThem() {
+    composeRule.runOnIdle { sessions.value = listOf(release.copy(sessionId = null), notes) }
+    composeRule.onNodeWithText("Release planning").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Actions for Release planning").assertDoesNotExist()
+    composeRule.runOnIdle { runtimeFlow<List<String>>("_operatorScopes").value = listOf("operator.read") }
+    composeRule.onNodeWithContentDescription("Actions for Product notes").assertIsNotEnabled()
+  }
+
+  @Test
+  fun catalogRowsOfferActionsOnlyForTheirLiveSession() {
+    fun catalogEntry(
+      threadId: String,
+      sessionKey: String?,
+    ) = SessionCatalogEntry(
+      catalogId = "codex",
+      hostId = "desktop",
+      threadId = threadId,
+      name = threadId,
+      cwd = "/work/project",
+      status = "idle",
+      recencyAt = 1.0,
+      archived = false,
+      sessionKey = sessionKey,
+      canContinue = true,
+    )
+    composeRule.runOnIdle {
+      runtimeFlow<Boolean>("_sessionCatalogAvailable").value = true
+      runtimeFlow<SessionCatalogState>("_sessionCatalogState").value =
+        SessionCatalogState(
+          agentId = "main",
+          catalogs =
+            listOf(
+              SessionCatalog(
+                id = "codex",
+                label = "Codex",
+                hosts =
+                  listOf(
+                    SessionCatalogHost(
+                      hostId = "desktop",
+                      label = "Desktop",
+                      connected = true,
+                      sessions = listOf(catalogEntry("adopted", release.key), catalogEntry("Locator only", null)),
+                      nextCursor = null,
+                      errorText = null,
+                    ),
+                  ),
+              ),
+            ),
+        )
+    }
+    composeRule.onNodeWithText("Codex").performScrollTo().performClick()
+    composeRule.onNodeWithText("Locator only").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Actions for Locator only").assertDoesNotExist()
+    openMenu()
+    choose("Archive")
+    assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","archived":true}""")
+  }
+
+  private fun <T> runtimeFlow(name: String): MutableStateFlow<T> = ReflectionHelpers.getField(runtime, name)
+
+  private fun openMenu(title: String = "Release planning") {
+    composeRule.onNodeWithContentDescription("Actions for $title").performScrollTo().performClick()
+    composeRule.onNode(isPopup()).assertIsDisplayed()
+  }
+
+  private fun choose(label: String) {
+    composeRule.onNodeWithText(label).performClick()
+    composeRule.onNode(isPopup()).assertDoesNotExist()
+  }
+
+  private fun assertRequest(expected: String) {
+    composeRule.waitUntil(10_000) { requests.isNotEmpty() }
+    assertEquals(Json.parseToJsonElement(expected).jsonObject, requests.single().second)
+    requests.clear()
+  }
+}

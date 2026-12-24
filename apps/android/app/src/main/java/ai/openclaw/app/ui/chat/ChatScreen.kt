@@ -66,6 +66,7 @@ import ai.openclaw.app.i18n.resolveNativeTextResource
 import ai.openclaw.app.i18n.verbatimText
 import ai.openclaw.app.operatorScopesAllowAdmin
 import ai.openclaw.app.operatorScopesAllowRead
+import ai.openclaw.app.operatorScopesAllowSessionWrite
 import ai.openclaw.app.operatorScopesAllowWrite
 import ai.openclaw.app.providerDisplayName
 import ai.openclaw.app.providerQualifiedRef
@@ -77,6 +78,7 @@ import ai.openclaw.app.ui.ChatExecApprovalCard
 import ai.openclaw.app.ui.FoldAwareDropdownMenu
 import ai.openclaw.app.ui.FoldAwareMenuItem
 import ai.openclaw.app.ui.ProviderSignInDialog
+import ai.openclaw.app.ui.SessionManagementDialogs
 import ai.openclaw.app.ui.TabletopPaneBounds
 import ai.openclaw.app.ui.copyGatewayDiagnosticsReport
 import ai.openclaw.app.ui.design.ClawAgentAvatar
@@ -92,6 +94,7 @@ import ai.openclaw.app.ui.foldAwareSheet
 import ai.openclaw.app.ui.gatewayDiagnosticsEndpoint
 import ai.openclaw.app.ui.localizedUppercase
 import ai.openclaw.app.ui.relativeSessionTime
+import ai.openclaw.app.ui.rememberSessionManagement
 import ai.openclaw.app.ui.rememberWindowDisplayFeatureState
 import ai.openclaw.app.ui.sessionPresentationTitle
 import ai.openclaw.app.ui.sidebarAttentionSessionKey
@@ -183,6 +186,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -993,6 +997,15 @@ internal fun ChatScreen(
     }
   }
 
+  // A new chat has no durable row until the Gateway stores it.
+  val managedSession =
+    activeSession?.takeIf {
+      composerOwnerReady && !sessionCreating && !gatewayOffline && !it.sessionId.isNullOrBlank() &&
+        operatorScopesAllowSessionWrite(operatorScopes, it.sharingRole)
+    }
+  val sessionManagement = rememberSessionManagement(viewModel, listOfNotNull(managedSession))
+  SessionManagementDialogs(sessionManagement)
+
   val headerContent: @Composable ((() -> Unit)?, () -> Unit) -> Unit = { onJumpToLatest, dismissDetails ->
     ChatHeader(
       sessionOwner = composerOwner,
@@ -1063,6 +1076,13 @@ internal fun ChatScreen(
           }
         }
       },
+      onManageChat =
+        managedSession?.let { session ->
+          {
+            dismissDetails()
+            if (viewModel.isCurrentChatSelection(composerOwner, selectionGeneration)) sessionManagement.openManage(session)
+          }
+        },
     )
   }
   val conversationStatus: @Composable () -> Unit = {
@@ -1696,6 +1716,7 @@ private fun ChatHeader(
   onOpenBrowser: (() -> Unit)?,
   onOpenReviewDiff: () -> Unit,
   onOpenBranchSwitcher: () -> Unit,
+  onManageChat: (() -> Unit)?,
 ) {
   var actionsMenuExpanded by remember(sessionOwner) { mutableStateOf(false) }
   val newChatInWorktreeLabel = stringResource(R.string.new_chat_in_worktree)
@@ -1871,6 +1892,7 @@ private fun ChatHeader(
               if (workspaceGit) {
                 add(FoldAwareMenuItem("worktree", newChatInWorktreeLabel, onNewChatInWorktree, Icons.Default.CreateNewFolder, enabled = newChatEnabled))
               }
+              add(FoldAwareMenuItem("manage", nativeString("Manage chat…"), { onManageChat?.invoke() }, Icons.Default.Tune, enabled = onManageChat != null))
             },
         )
       }
