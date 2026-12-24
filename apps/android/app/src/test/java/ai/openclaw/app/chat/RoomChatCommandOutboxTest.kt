@@ -881,6 +881,19 @@ class RoomChatCommandOutboxTest {
       assertTrue(store.wasAdmitted("other-owner-admission"))
     }
 
+  @Test
+  fun deleteForSessionCanKeepReceiptsWhileItsRowsGo() =
+    runTest {
+      store.enqueueQueued(text = "for main", nowMs = 10, idempotencyKey = "main-admission")
+
+      store.deleteForSession("gateway-a", "main", "main", retainReceipts = true)
+      assertEquals(emptyList<String>(), store.load("gateway-a").map { it.text })
+      assertTrue(store.wasAdmitted("main-admission"))
+
+      store.deleteForSession("gateway-a", "main", "main")
+      assertFalse(store.wasAdmitted("main-admission"))
+    }
+
   private fun payload(
     bytes: ByteArray,
     fileName: String = "a.jpg",

@@ -5,19 +5,22 @@ import ai.openclaw.app.ChatDraftPlacement
 import ai.openclaw.app.ChatShareDraft
 import ai.openclaw.app.SharedAttachment
 import ai.openclaw.app.chat.CHAT_COMPOSER_MAX_IMAGE_DECODED_BYTES
+import ai.openclaw.app.chat.CHAT_DRAFT_STORE_MAX_DRAFTS
 import ai.openclaw.app.chat.ChatComposerOwner
+import ai.openclaw.app.chat.ChatDraftKey
 import ai.openclaw.app.chat.OUTBOX_MAX_COMMAND_ATTACHMENT_BYTES
 import ai.openclaw.app.chat.OUTBOX_MAX_VIDEO_COMMAND_ATTACHMENT_BYTES
+import ai.openclaw.app.chat.StoredChatDraft
 import ai.openclaw.app.chat.VoiceNoteRecorderState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.saveable.listSaver
-import kotlinx.coroutines.CancellationException
 import java.util.WeakHashMap
 
-internal const val CHAT_COMPOSER_MAX_DRAFT_OWNERS = 16
+internal const val CHAT_COMPOSER_MAX_DRAFT_OWNERS = CHAT_DRAFT_STORE_MAX_DRAFTS
 internal const val CHAT_COMPOSER_DRAFT_SNAPSHOT_MAX_CHARS = 64 * 1024
 internal const val CHAT_COMPOSER_MAX_SEND_CHARS = 20_000
 private const val CHAT_COMPOSER_DRAFT_SNAPSHOT_FIELDS = 8
+private const val CHAT_DRAFT_KEY_CHECKPOINT_FIELDS = 6
 private const val CHAT_COMPOSER_DRAFT_RECORD = "draft"
 private const val CHAT_COMPOSER_PENDING_SEND_RECORD = "pending-send"
 private const val CHAT_COMPOSER_PENDING_SEND_WITHOUT_INPUT_RECORD = "pending-send-without-input"
@@ -31,20 +34,34 @@ internal data class PendingChatComposerSend(
 internal data class ChatComposerDraftSnapshot(
   val drafts: Map<ChatComposerOwner, String> = emptyMap(),
   val pendingSends: List<PendingChatComposerSend> = emptyList(),
-)
+) {
+  companion object {
+    fun fromStored(stored: List<StoredChatDraft>): ChatComposerDraftSnapshot {
+      val (pending, drafts) = stored.partition { it.pendingCommandId != null }
+      return ChatComposerDraftSnapshot(
+        drafts = drafts.associate { it.owner to it.text },
+        pendingSends = pending.map { PendingChatComposerSend(checkNotNull(it.pendingCommandId), it.owner, it.text.takeIf(String::isNotEmpty)) },
+      )
+    }
+  }
 
-internal class ChatDraftTextGuard(
-  val text: String,
-)
+  fun toStored(): List<StoredChatDraft> =
+    pendingSends.map { StoredChatDraft(it.owner, it.inputSnapshot.orEmpty(), it.commandId) } +
+      drafts.map { (owner, text) -> StoredChatDraft(owner, text) }
+}
+
+/** Follows one composer through alias changes until a rewind or fork answers; retirement voids it. */
+internal class ChatDraftRestoreTicket
 
 internal class ChatComposerTextDraftStore(
   initial: ChatComposerDraftSnapshot = ChatComposerDraftSnapshot(),
   private val onSnapshotChanged: (ArrayList<String>) -> Unit = {},
+  private val onDraftsChanged: (read: () -> List<StoredChatDraft>) -> Unit = {},
 ) {
   private val drafts = mutableStateListOf<Pair<ChatComposerOwner, String>>()
 
-  // Only in-flight rewind/fork requests retain a guard.
-  private val restoreGuards = WeakHashMap<ChatDraftTextGuard, ChatComposerOwner>()
+  // Only in-flight rewind/fork requests retain a ticket.
+  private val restoreTickets = WeakHashMap<ChatDraftRestoreTicket, ChatComposerOwner>()
   private val pendingSends = LinkedHashMap<String, PendingChatComposerSend>()
 
   init {
@@ -56,16 +73,15 @@ internal class ChatComposerTextDraftStore(
 
   operator fun get(owner: ChatComposerOwner): String = draftText(owner).orEmpty()
 
-  fun captureForRestore(owner: ChatComposerOwner): ChatDraftTextGuard =
-    synchronized(restoreGuards) {
-      ChatDraftTextGuard(this[owner]).also { restoreGuards[it] = owner }
-    }
+  fun captureForRestore(owner: ChatComposerOwner): ChatDraftRestoreTicket = synchronized(restoreTickets) { ChatDraftRestoreTicket().also { restoreTickets[it] = owner } }
 
-  fun takeRestoreOwner(guard: ChatDraftTextGuard): ChatComposerOwner? = synchronized(restoreGuards) { restoreGuards.remove(guard)?.takeIf { this[it] == guard.text } }
+  fun isRestorable(ticket: ChatDraftRestoreTicket): Boolean = synchronized(restoreTickets) { ticket in restoreTickets }
+
+  fun takeRestoreOwner(ticket: ChatDraftRestoreTicket): ChatComposerOwner? = synchronized(restoreTickets) { restoreTickets.remove(ticket) }
 
   private fun publishSnapshot() {
-    synchronized(restoreGuards) { restoreGuards.entries.removeAll { (guard, owner) -> this[owner] != guard.text } }
     onSnapshotChanged(snapshot())
+    onDraftsChanged { ChatComposerDraftSnapshot(drafts.toMap(), pendingSends.values.toList()).toStored() }
   }
 
   private fun draftText(owner: ChatComposerOwner): String? = drafts.firstOrNull { it.first == owner }?.second
@@ -93,7 +109,7 @@ internal class ChatComposerTextDraftStore(
     to: ChatComposerOwner,
   ) {
     if (from == to) return
-    synchronized(restoreGuards) { restoreGuards.replaceAll { _, owner -> if (owner == from) to else owner } }
+    synchronized(restoreTickets) { restoreTickets.replaceAll { _, owner -> if (owner == from) to else owner } }
     val draft = draftText(from)
     drafts.removeAll { it.first == from }
     val existing = draftText(to)
@@ -117,9 +133,9 @@ internal class ChatComposerTextDraftStore(
     to: ChatComposerOwner,
     mainSessionKey: String,
   ): Set<ChatComposerOwner> {
-    val guardedOwners = synchronized(restoreGuards) { restoreGuards.values.toList() }
+    val restoringOwners = synchronized(restoreTickets) { restoreTickets.values.toList() }
     val sources =
-      (drafts.map { it.first } + pendingSends.values.map(PendingChatComposerSend::owner) + guardedOwners)
+      (drafts.map { it.first } + pendingSends.values.map(PendingChatComposerSend::owner) + restoringOwners)
         .filterTo(linkedSetOf()) { source -> shouldMigrateComposerDraft(source, to, mainSessionKey) }
     sources.forEach { source -> migrate(from = source, to = to) }
     return sources
@@ -168,7 +184,7 @@ internal class ChatComposerTextDraftStore(
   fun pendingAdmission(commandId: String): PendingChatComposerSend? = pendingSends[commandId]
 
   fun removeOwners(matches: (ChatComposerOwner) -> Boolean) {
-    synchronized(restoreGuards) { restoreGuards.values.removeAll(matches) }
+    synchronized(restoreTickets) { restoreTickets.values.removeAll(matches) }
     val owners = drafts.map { it.first }.filterTo(linkedSetOf(), matches)
     val removedPending = pendingSends.entries.removeAll { matches(it.value.owner) }
     if (owners.isEmpty() && !removedPending) return
@@ -238,7 +254,18 @@ internal fun chatComposerTextDraftsFromSnapshot(values: List<String>?): ChatComp
   return ChatComposerDraftSnapshot(drafts = restored, pendingSends = pending)
 }
 
-private fun mergeChatComposerDraftText(
+internal fun Set<ChatDraftKey>.toCheckpointValues(): ArrayList<String> = flatMapTo(ArrayList()) { it.owner.toCheckpointValues() + it.pendingCommandId.orEmpty() }
+
+internal fun chatDraftKeysFromCheckpointValues(values: List<String>?): Set<ChatDraftKey> =
+  values
+    .orEmpty()
+    .chunked(CHAT_DRAFT_KEY_CHECKPOINT_FIELDS)
+    .filter { it.size == CHAT_DRAFT_KEY_CHECKPOINT_FIELDS }
+    .mapNotNullTo(linkedSetOf()) { entry ->
+      chatComposerOwnerFromCheckpointValues(entry.dropLast(1))?.let { ChatDraftKey(it, entry.last().takeIf(String::isNotEmpty)) }
+    }
+
+internal fun mergeChatComposerDraftText(
   existing: String?,
   incoming: String?,
 ): String? =
@@ -247,19 +274,6 @@ private fun mergeChatComposerDraftText(
     incoming.isNullOrEmpty() || incoming == existing -> existing
     else -> "$existing\n\n$incoming"
   }
-
-internal fun ChatComposerOwner.matchesSession(
-  gatewayStableId: String,
-  agentId: String,
-  sessionKey: String,
-  mainSessionKey: String,
-): Boolean {
-  if (this.gatewayStableId != gatewayStableId) return false
-  val canonicalMain = mainSessionKey.trim().ifEmpty { "main" }
-  val ownerKey = this.sessionKey.trim().let { if (it == "main") canonicalMain else it }
-  val deletedKey = sessionKey.trim().let { if (it == "main") canonicalMain else it }
-  return ownerKey == deletedKey && (this.agentId == agentId || !routingVerified)
-}
 
 /** One-shot owner lease for picker and voice results; requestId distinguishes recordings. */
 internal class ChatComposerMediaCheckpoint(
@@ -394,7 +408,7 @@ internal fun mergeSharedChatText(
 internal data class StagedChatShare(
   val text: String?,
   val attachments: List<PendingAttachment>,
-  val failedAttachmentCount: Int,
+  val rejections: List<ChatAttachmentRejection>,
   val droppedAttachmentCount: Int,
 )
 
@@ -417,8 +431,10 @@ private fun base64Budget(
 
 internal data class ChatAttachmentAdmission(
   val accepted: List<PendingAttachment>,
-  val omittedCount: Int,
-)
+  val rejections: List<ChatAttachmentRejection>,
+) {
+  val omittedCount: Int get() = rejections.size
+}
 
 internal fun admitChatAttachments(
   currentAttachments: List<PendingAttachment>,
@@ -437,6 +453,7 @@ internal fun admitChatAttachments(
       maxNonVideoDecodedBytes >= 0,
   )
   val accepted = mutableListOf<PendingAttachment>()
+  val rejections = mutableListOf<ChatAttachmentRejection>()
   var base64Chars = currentAttachments.sumOf { it.base64.length.toLong() }
   var decodedBytes = currentAttachments.sumOf { decodedBase64ByteCount(it.base64) }
   val nonVideoAttachments = currentAttachments.filterNot { it.mimeType.startsWith("video/", ignoreCase = true) }
@@ -460,9 +477,34 @@ internal fun admitChatAttachments(
         nonVideoBase64Chars += candidateBase64Chars
         nonVideoDecodedBytes += candidateDecodedBytes
       }
+      continue
     }
+    // Callers narrow the count and byte arguments when other chats' drafts hold the shared budget.
+    val messageBytesLeft =
+      minOf(
+        CHAT_COMPOSER_MAX_DECODED_ATTACHMENT_BYTES - decodedBytes,
+        if (candidateIsVideo) Long.MAX_VALUE else OUTBOX_MAX_COMMAND_ATTACHMENT_BYTES - nonVideoDecodedBytes,
+      ).coerceAtLeast(0)
+    rejections +=
+      when {
+        !withinKind -> {
+          ChatAttachmentRejection.FileTooLarge(candidate.fileName, chatComposerAttachmentDecodedByteLimit(candidate.mimeType), candidateIsVideo)
+        }
+
+        currentAttachments.size + accepted.size >= CHAT_COMPOSER_MAX_ATTACHMENTS -> {
+          ChatAttachmentRejection.MessageFull(candidate.fileName)
+        }
+
+        candidateDecodedBytes > messageBytesLeft -> {
+          ChatAttachmentRejection.MessageSpaceExceeded(candidate.fileName, messageBytesLeft)
+        }
+
+        else -> {
+          ChatAttachmentRejection.OtherDraftsFull(candidate.fileName)
+        }
+      }
   }
-  return ChatAttachmentAdmission(accepted = accepted, omittedCount = candidates.size - accepted.size)
+  return ChatAttachmentAdmission(accepted = accepted, rejections = rejections)
 }
 
 internal fun chatComposerAttachmentDecodedByteLimit(mimeType: String): Long =
@@ -486,29 +528,16 @@ internal fun decodedBase64ByteCount(base64: String): Long {
 /** Loads a complete queue head before any part of it becomes visible in the composer. */
 internal suspend fun stageChatShareDraft(
   draft: ChatShareDraft,
+  nameOf: (SharedAttachment) -> String,
   loadAttachment: suspend (SharedAttachment) -> PendingAttachment,
 ): StagedChatShare {
-  val attachments = mutableListOf<PendingAttachment>()
-  var failedAttachmentCount = 0
-  var droppedAttachmentCount = draft.droppedAttachmentCount
-  for (sharedAttachment in draft.attachments) {
-    try {
-      val candidate = loadAttachment(sharedAttachment)
-      val admission = admitChatAttachments(attachments, listOf(candidate))
-      attachments += admission.accepted
-      droppedAttachmentCount += admission.omittedCount
-    } catch (error: CancellationException) {
-      // Screen disposal must leave the queue head unacknowledged for the next ChatScreen.
-      throw error
-    } catch (_: Exception) {
-      failedAttachmentCount += 1
-    }
-  }
+  // Cancellation on screen disposal leaves the queue head unacknowledged for the next ChatScreen.
+  val loaded = loadChatAttachments(draft.attachments, current = emptyList(), nameOf = nameOf, load = loadAttachment)
   return StagedChatShare(
     text = draft.text,
-    attachments = attachments,
-    failedAttachmentCount = failedAttachmentCount,
-    droppedAttachmentCount = droppedAttachmentCount,
+    attachments = loaded.attachments,
+    rejections = loaded.rejections,
+    droppedAttachmentCount = draft.droppedAttachmentCount,
   )
 }
 

@@ -4,13 +4,20 @@ import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NodeApp
 import ai.openclaw.app.NodeRuntime
 import ai.openclaw.app.SecurePrefs
+import ai.openclaw.app.chat.ChatCommandOutbox
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatController
+import ai.openclaw.app.chat.ChatDraftStore
 import ai.openclaw.app.chat.ChatFullMessageState
 import ai.openclaw.app.chat.ChatFullMessageUnavailable
+import ai.openclaw.app.chat.ChatOutboxEnqueueResult
+import ai.openclaw.app.chat.OutboxAttachmentPayload
+import ai.openclaw.app.chat.StoredChatDraft
+import ai.openclaw.app.chat.chatOutboxQueueFailureText
 import ai.openclaw.app.closeNodeRuntimeTestFixture
 import ai.openclaw.app.gateway.GatewayEndpoint
 import ai.openclaw.app.gateway.GatewaySession
+import ai.openclaw.app.i18n.resolveNativeText
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.wear.shared.WearMessage
@@ -68,9 +75,11 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,6 +120,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.config.ConfigurationRegistry
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.net.InetAddress
 import java.util.UUID
@@ -216,7 +226,179 @@ class ChatFullMessageOwnershipLayoutTest {
     gateway.releaseFullResponses()
     awaitRewind { rewind.isCompleted }
     assertFalse(rewind.isCancelled)
-    assertEquals(draft, input.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+    // The transcript no longer has the earlier prompt, so neither text may be dropped.
+    assertEquals("$earlier\n\n$draft", input.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+  }
+
+  @Test
+  fun retryWithMissingFilesReturnsThePromptInsteadOfSendingIt() {
+    val earlier = "Compare both photos."
+    val draft = "Check the planting dates."
+    gateway.historyRole = "user"
+    gateway.historyTruncated = false
+    gateway.historyTextOverride = earlier
+    gateway.rewindAttachments = Json.parseToJsonElement("""[{"mimeType":"image/png","data":"YQ==","fileName":"first.png"}]""") as JsonArray
+    gateway.rewindAttachmentsIncomplete = true
+    refreshSelectedChat()
+    val input = composeRule.onNode(hasSetTextAction())
+    input.performTextInput(draft)
+    composeRule.onNodeWithText(earlier).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+    val retry = clickRewindAndAwaitRequest(action = "Retry")
+    gateway.releaseFullResponses()
+    awaitRewind { retry.isCompleted }
+
+    assertEquals(emptyList<String>(), gateway.sentMessages.value)
+    assertEquals("$earlier\n\n$draft", input.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+    val owner = model.captureChatShareOwner()
+    assertEquals(
+      listOf("first.png"),
+      model.chatComposerState.attachments.value[owner]
+        ?.map { it.fileName },
+    )
+    assertEquals(
+      listOf(ChatAttachmentRejection.OriginalFilesMissing),
+      model.chatComposerState.attachmentNotices.value[owner]
+        ?.rejections,
+    )
+  }
+
+  @Test
+  fun sendReachesTheOutboxOnlyAfterItsCommandIsOnDisk() {
+    val prompt = "Order the seeds."
+    val file = File(app.noBackupFilesDir, "chat-drafts.json")
+    val atAdmission = AtomicReference<Pair<String, String?>>()
+    stopBackgroundDraftWrites()
+    val owner = model.captureChatShareOwner()
+    observingAdmissions({ _, id -> atAdmission.set((if (file.exists()) file.readText() else "") to id) }) {
+      startSend(owner, prompt)
+      awaitRewind { gateway.sentMessages.value == listOf(prompt) }
+    }
+
+    // A crash at that instant leaves exactly this file and no saved state.
+    val (disk, commandId) = checkNotNull(atAdmission.get())
+    val crashed = File(app.cacheDir, "crashed-drafts-${UUID.randomUUID()}.json").apply { writeText(disk) }
+    val scope = CoroutineScope(Dispatchers.IO)
+    try {
+      val restored = ChatDraftStore(crashed, scope).openSession().restored
+      assertEquals(listOf(StoredChatDraft(owner, prompt, commandId)), restored)
+      for (admitted in listOf(true, false)) {
+        val composer = ChatComposerStateStore(ChatComposerDraftSnapshot.fromStored(restored))
+        assertEquals("Hidden until the outbox answers", "", composer.textDrafts[owner])
+        composer.resolveRecoveredSend(checkNotNull(commandId), owner, admitted)
+        assertEquals(if (admitted) "" else prompt, composer.textDrafts[owner])
+      }
+    } finally {
+      scope.cancel()
+      crashed.delete()
+    }
+  }
+
+  @Test
+  fun sendStaysInTheComposerWhenItsCheckpointCannotBeWritten() {
+    val prompt = "Order the seeds."
+    val owner = model.captureChatShareOwner()
+    val photo = PendingAttachment("photo", "photo.png", "image/png", "YQ==")
+    val blocker = File(app.noBackupFilesDir, "chat-drafts.json.new")
+    val admitted = CopyOnWriteArrayList<String>()
+    stopBackgroundDraftWrites()
+    observingAdmissions({ text, _ -> admitted += text }) {
+      assertTrue(blocker.mkdirs())
+      model.chatComposerState.addAttachments(owner, listOf(photo))
+      startSend(owner, prompt)
+      awaitRewind { model.chatComposerState.textDrafts[owner] == prompt && owner !in model.chatComposerState.sendStates.value }
+      assertEquals(emptyList<String>(), admitted)
+      assertEquals(listOf(photo), model.chatComposerState.attachments.value[owner])
+      assertEquals(chatOutboxQueueFailureText().resolveNativeText(), runtime.chat.errorText.value)
+
+      assertTrue(blocker.delete())
+      model.chatComposerState.removeAttachments(owner, setOf(photo.id))
+      startSend(owner, prompt)
+      awaitRewind { gateway.sentMessages.value == listOf(prompt) }
+    }
+    assertEquals(listOf(prompt), admitted)
+  }
+
+  @Test
+  fun sendWaitingForTheDiskIsVoidedWhenItsChatIsRetired() {
+    val owner = model.captureChatShareOwner()
+    val admitted = CopyOnWriteArrayList<String>()
+    val writes = ReflectionHelpers.getField<Mutex>(app.chatDraftStore, "writeMutex")
+    awaitRewind { writes.tryLock() }
+    observingAdmissions({ text, _ -> admitted += text }) {
+      startSend(owner, "old account")
+      app.chatDraftStore.retire { it == owner }
+      writes.unlock()
+      awaitRewind { owner !in model.chatComposerState.sendStates.value }
+
+      // The first send resumes before this one, so its admission would be recorded first.
+      startSend(owner, "new account")
+      awaitRewind { gateway.sentMessages.value.isNotEmpty() }
+    }
+    assertEquals(listOf("new account"), admitted)
+    assertEquals(listOf("new account"), gateway.sentMessages.value)
+    assertEquals("", model.chatComposerState.textDrafts[owner])
+  }
+
+  @Test
+  fun deletedChatHasNoDraftOnDiskOnceDeletionReturns() {
+    val owner = model.captureChatShareOwner()
+    val file = File(app.noBackupFilesDir, "chat-drafts.json")
+    composeRule.runOnIdle { model.chatComposerState.textDrafts[owner] = "secret plan" }
+    runBlocking { app.chatDraftStore.flush() }
+    assertTrue("secret plan" in file.readText())
+    stopBackgroundDraftWrites()
+
+    val scope = CoroutineScope(Dispatchers.IO)
+    try {
+      val left = scope.async { runtime.chat.deleteSession(owner.sessionKey, owner.agentId)?.let { file.readText() } }
+      awaitRewind { left.isCompleted }
+      assertFalse("secret plan" in checkNotNull(runBlocking { left.await() }))
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  private fun startSend(
+    owner: ChatComposerOwner,
+    prompt: String,
+  ) = composeRule.runOnIdle {
+    model.chatComposerState.textDrafts[owner] = prompt
+    assertEquals(ChatComposerSendStartResult.Started, model.beginChatComposerSend(owner, "off"))
+  }
+
+  /** Leaves only the writes that the code under test awaits itself. */
+  private fun stopBackgroundDraftWrites() = ReflectionHelpers.setField(app.chatDraftStore, "scope", CoroutineScope(Job().apply { cancel() }))
+
+  private fun observingAdmissions(
+    onEnqueue: (text: String, idempotencyKey: String?) -> Unit,
+    block: () -> Unit,
+  ) {
+    val field = ChatController::class.java.getDeclaredField("commandOutbox").apply { isAccessible = true }
+    val original = field.get(runtime.chat) as ChatCommandOutbox
+    field.set(
+      runtime.chat,
+      object : ChatCommandOutbox by original {
+        override suspend fun enqueue(
+          gatewayId: String,
+          sessionKey: String,
+          text: String,
+          thinkingLevel: String,
+          nowMs: Long,
+          attachments: List<OutboxAttachmentPayload>,
+          gatedEpoch: Long?,
+          ownerAgentId: String,
+          idempotencyKey: String?,
+        ): ChatOutboxEnqueueResult {
+          onEnqueue(text, idempotencyKey)
+          return original.enqueue(gatewayId, sessionKey, text, thinkingLevel, nowMs, attachments, gatedEpoch, ownerAgentId, idempotencyKey)
+        }
+      },
+    )
+    try {
+      block()
+    } finally {
+      field.set(runtime.chat, original)
+    }
   }
 
   @Test
@@ -265,7 +447,26 @@ class ChatFullMessageOwnershipLayoutTest {
     assertEquals("Rewound chat's composer after returning", earlier, inputText())
   }
 
-  private fun clickRewindAndAwaitRequest(): Job {
+  @Test
+  fun retryResendsTheEarlierPromptAndLeavesTheOpenDraft() {
+    val earlier = "Plan the garden beds."
+    val draft = "Check the planting dates."
+    gateway.historyRole = "user"
+    gateway.historyTruncated = false
+    gateway.historyTextOverride = earlier
+    refreshSelectedChat()
+    val input = composeRule.onNode(hasSetTextAction())
+    input.performTextInput(draft)
+    composeRule.onNodeWithText(earlier).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+    clickRewindAndAwaitRequest(action = "Retry")
+    assertEquals("Nothing is sent before the rewind lands", emptyList<String>(), gateway.sentMessages.value)
+    gateway.releaseFullResponses()
+    awaitRewind { gateway.sentMessages.value.isNotEmpty() }
+    assertEquals(listOf(earlier), gateway.sentMessages.value)
+    assertEquals(draft, input.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+  }
+
+  private fun clickRewindAndAwaitRequest(action: String = "Rewind to here"): Job {
     // Capture the caller at the real RPC: its lifetime includes applying the result after history returns.
     val field = ChatController::class.java.getDeclaredField("requestGatewayForGateway").apply { isAccessible = true }
 
@@ -278,7 +479,7 @@ class ChatFullMessageOwnershipLayoutTest {
     }
     field.set(runtime.chat, observe)
     try {
-      composeRule.onNodeWithText("Rewind to here").performClick()
+      composeRule.onNodeWithText(action).performClick()
       awaitRewind { gateway.heldResponses.value.isNotEmpty() }
       return checkNotNull(rewind.get())
     } finally {
@@ -2100,6 +2301,12 @@ internal class FullMessageGateway : AutoCloseable {
 
   @Volatile var historyMessagesOverride: JsonArray? = null
 
+  val sentMessages = MutableStateFlow<List<String>>(emptyList())
+
+  @Volatile var rewindAttachments: JsonArray? = null
+
+  @Volatile var rewindAttachmentsIncomplete = false
+
   @Volatile var historyRole = "assistant"
 
   @Volatile var historyTruncated = true
@@ -2241,6 +2448,10 @@ internal class FullMessageGateway : AutoCloseable {
               )
             }
 
+            "sessions.delete" -> {
+              buildJsonObject { put("deleted", JsonPrimitive(true)) }
+            }
+
             "chat.history" -> {
               historyReads.update { it + (connection to session) }
               historyAgentReads.update { it + (session to params["agentId"]?.jsonPrimitive?.content.orEmpty()) }
@@ -2271,7 +2482,19 @@ internal class FullMessageGateway : AutoCloseable {
             }
 
             "sessions.rewind" -> {
-              buildJsonObject { put("editorText", JsonPrimitive(historyText(session))) }
+              buildJsonObject {
+                put("editorText", JsonPrimitive(historyText(session)))
+                rewindAttachments?.let { put("editorAttachments", it) }
+                if (rewindAttachmentsIncomplete) put("editorAttachmentsIncomplete", JsonPrimitive(true))
+              }
+            }
+
+            "chat.send" -> {
+              sentMessages.update { it + params.getValue("message").jsonPrimitive.content }
+              buildJsonObject {
+                put("runId", params.getValue("idempotencyKey"))
+                put("status", JsonPrimitive("started"))
+              }
             }
 
             "sessions.branches.list" -> {

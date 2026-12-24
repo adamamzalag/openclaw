@@ -1,9 +1,13 @@
 package ai.openclaw.app.chat
 
+import ai.openclaw.app.ui.chat.ChatComposerDraftSnapshot
+import ai.openclaw.app.ui.chat.ChatComposerStateStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -12,13 +16,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class ChatControllerTranscriptCacheTest {
+  @get:Rule
+  val folder = TemporaryFolder()
+
   private val gatewayScope = ChatCacheScope(gatewayId = "gateway-a", connectionGeneration = 1)
 
   private fun CoroutineScope.createCachedController(
@@ -636,6 +646,125 @@ class ChatControllerTranscriptCacheTest {
         listOf(ChatSessionDeletion("gateway-a", "old", "agent:old:main", "main")),
         deletions,
       )
+    }
+
+  @Test
+  fun deletingAChatWaitsForItsDraftsBeforeItsRowsAndReportsAFailedErase() =
+    runTest {
+      val cache = FakeTranscriptCache()
+      val deletions = mutableListOf<ChatSessionDeletion>()
+      val erased = CompletableDeferred<Boolean>()
+      val controller =
+        createChatController(
+          transcriptCache = cache,
+          cacheScope = { gatewayScope },
+          onSessionDeleted = deletions::add,
+          awaitDraftErasure = erased::await,
+        ) { method, _ -> if (method == "sessions.delete") """{"deleted":true}""" else emptyChatGatewayResponse(method) }
+
+      val deleting = async { controller.deleteSession("agent:old:main") }
+      advanceUntilIdle()
+      assertEquals("Drafts are fenced at once", listOf("agent:old:main"), deletions.map { it.sessionKey })
+      assertFalse(deleting.isCompleted)
+      assertTrue("Receipts must outlive the drafts that depend on them", cache.deletedSessions.isEmpty())
+
+      erased.complete(false)
+      advanceUntilIdle()
+      assertEquals("agent:old:main", deleting.await()?.sessionKey)
+      assertEquals(listOf(Triple("gateway-a", "old", "agent:old:main")), cache.deletedSessions)
+      assertEquals("The chat was deleted, but its unsent draft is still stored on this device.", controller.errorText.value)
+    }
+
+  @Test
+  fun sentTextStaysSentAfterARestartWhenDeletionCouldNotEraseItsDraft() =
+    runTest {
+      val owner = ChatComposerOwner("gateway-a", "main", "agent:main:thread")
+      val outbox = createChatCommandOutbox()
+      for (id in listOf("sent", "queued")) {
+        outbox.enqueue("gateway-a", owner.sessionKey, "$id text", "off", nowMs = 1, ownerAgentId = "main", idempotencyKey = id)
+      }
+      // History already confirmed this one, so only its receipt is left.
+      outbox.delete("sent")
+      val file = File(folder.root, "chat-drafts.json")
+      val drafts = ChatDraftStore(file, this)
+      drafts.openSession().publish { listOf("sent", "queued").map { StoredChatDraft(owner, "$it text", pendingCommandId = it) } }
+      drafts.flush()
+      val controller =
+        createChatController(
+          cacheScope = { gatewayScope },
+          commandOutbox = outbox,
+          onSessionDeleted = { deletion -> drafts.retire { it.sessionKey == deletion.sessionKey } },
+          awaitDraftErasure = drafts::checkpoint,
+        ) { method, _ -> if (method == "sessions.delete") """{"deleted":true}""" else emptyChatGatewayResponse(method) }
+
+      // AtomicFile cannot open its replacement copy, so the old file stays.
+      assertTrue(File(folder.root, "chat-drafts.json.new").mkdirs())
+      assertEquals(owner.sessionKey, controller.deleteSession(owner.sessionKey)?.sessionKey)
+      while (outbox.load("gateway-a").isNotEmpty()) {
+        runCurrent()
+        Thread.sleep(5)
+      }
+
+      // The next process has only the file and the outbox database.
+      val restored = ChatDraftStore(file, this).openSession().restored
+      assertEquals(listOf("sent", "queued"), restored.map { it.pendingCommandId })
+      val composer = ChatComposerStateStore(ChatComposerDraftSnapshot.fromStored(restored))
+      for (pending in composer.recoveredSends()) {
+        composer.resolveRecoveredSend(pending.commandId, pending.owner, outbox.wasAdmitted(pending.commandId))
+      }
+      assertEquals("", composer.textDrafts[owner])
+    }
+
+  @Test
+  fun aSendAlreadyBeingQueuedIsDeletedWithItsChat() =
+    runTest {
+      val stored = createChatCommandOutbox()
+      val steps = mutableListOf<String>()
+      val enqueueStarted = CompletableDeferred<Unit>()
+      val finishEnqueue = CompletableDeferred<Unit>()
+      val outbox =
+        object : ChatCommandOutbox by stored {
+          override suspend fun enqueue(
+            gatewayId: String,
+            sessionKey: String,
+            text: String,
+            thinkingLevel: String,
+            nowMs: Long,
+            attachments: List<OutboxAttachmentPayload>,
+            gatedEpoch: Long?,
+            ownerAgentId: String,
+            idempotencyKey: String?,
+          ): ChatOutboxEnqueueResult {
+            enqueueStarted.complete(Unit)
+            finishEnqueue.await()
+            return stored.enqueue(gatewayId, sessionKey, text, thinkingLevel, nowMs, attachments, gatedEpoch, ownerAgentId, idempotencyKey).also { steps += "queued" }
+          }
+
+          override suspend fun deleteForSession(
+            gatewayId: String,
+            sessionKey: String,
+            ownerAgentId: String,
+            retainReceipts: Boolean,
+          ) {
+            stored.deleteForSession(gatewayId, sessionKey, ownerAgentId, retainReceipts)
+            steps += "deleted"
+          }
+        }
+      val controller = createChatController(cacheScope = { gatewayScope }, commandOutbox = outbox)
+      controller.outboxPresentationRestored.first { it }
+      controller.load("agent:main:thread")
+      advanceUntilIdle()
+
+      val sending = async { controller.sendMessageAwaitAcceptance("hello", "off", emptyList(), idempotencyKey = "command-1") }
+      enqueueStarted.await()
+      controller.handleGatewayEvent("sessions.changed", """{"reason":"delete","sessionKey":"agent:main:thread"}""")
+      advanceUntilIdle()
+      finishEnqueue.complete(Unit)
+      sending.await()
+      advanceUntilIdle()
+
+      assertEquals(listOf("queued", "deleted"), steps)
+      assertFalse(stored.wasAdmitted("command-1"))
     }
 
   @Test

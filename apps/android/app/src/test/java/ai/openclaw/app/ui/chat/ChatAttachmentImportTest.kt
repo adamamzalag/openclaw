@@ -4,6 +4,7 @@ import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NodeApp
 import ai.openclaw.app.SecurePrefs
 import ai.openclaw.app.chat.ChatComposerOwner
+import ai.openclaw.app.i18n.resolveNativeText
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -95,35 +96,132 @@ class ChatAttachmentImportTest {
   }
 
   @Test
-  fun oversizedPickerDocumentFinishesImportWithOmissionNotice() =
+  fun oversizedFileAfterAValidOneIsNamedWhileDraftAndStagedFilesStay() =
     runBlocking {
       val app = RuntimeEnvironment.getApplication() as NodeApp
       val prefs = SecurePrefs(app, securePrefsOverride = app.getSharedPreferences("attachment-import-test", Context.MODE_PRIVATE))
       val model = MainViewModel(app, prefs, SavedStateHandle())
       val models = ViewModelStore().apply { put("attachment-import", model) }
       val owner = ChatComposerOwner("gateway-a", "main", "main")
-      val document = registerDocument(ReadCase("omitted", 144L * 1024 * 1024, 144L * 1024 * 1024))
+      val valid = registerDocument(ReadCase("valid", 32, 32))
+      val oversized = registerDocument(ReadCase("omitted", 144L * 1024 * 1024, 144L * 1024 * 1024))
+      val last = registerDocument(ReadCase("last", 64, 64))
+      val staged = PendingAttachment("staged", "staged.txt", "text/plain", "YQ==")
       try {
         model.chatComposerState.textDrafts[owner] = "Keep this draft"
+        model.chatComposerState.addAttachments(owner, listOf(staged))
         val authorization = requireNotNull(model.chatComposerState.beginMediaAcquisition(owner))
         requireNotNull(
-          model.importChatComposerAttachments(owner, authorization, "main", 1) {
-            listOf(loadPickedMediaOrDocumentAttachment(app.contentResolver, document.uri))
+          model.importChatComposerAttachments(owner, authorization, "main") { current ->
+            loadChatAttachments(listOf(valid, oversized, last), current, { sharedAttachmentFileName(app.contentResolver, it.uri) }) {
+              loadPickedMediaOrDocumentAttachment(app.contentResolver, it.uri)
+            }
           },
         ).join()
 
-        assertEquals(0L, document.stream.bytesRead)
+        assertEquals(0L, oversized.stream.bytesRead)
         assertFalse(model.chatComposerState.hasPendingImport(owner))
-        assertTrue(
-          model.chatComposerState.attachments.value[owner]
-            .isNullOrEmpty(),
-        )
-        assertEquals(ChatComposerAttachmentNotice.Attachment, model.chatComposerState.attachmentNotices.value[owner])
+        val attachments = requireNotNull(model.chatComposerState.attachments.value[owner])
+        assertEquals(listOf("staged.txt", "document.pdf", "document.pdf"), attachments.map { it.fileName })
+        assertEquals(listOf(1, 32, 64), attachments.map { Base64.decode(it.base64, Base64.NO_WRAP).size })
+        val notice = requireNotNull(model.chatComposerState.attachmentNotices.value[owner])
+        assertEquals(listOf(ChatAttachmentRejection.FileTooLarge("document.pdf", 8L * 1024 * 1024, video = false)), notice.rejections)
+        assertEquals("“document.pdf” is over the 8 MiB file limit. Choose a smaller file.", notice.text().resolveNativeText())
         assertEquals("Keep this draft", model.chatComposerState.textDrafts[owner])
       } finally {
         models.clear()
       }
     }
+
+  @Test
+  fun filesBeyondTheRemainingSlotsAreSkippedByNameWithoutBeingRead() =
+    runBlocking {
+      val current = List(CHAT_COMPOSER_MAX_ATTACHMENTS - 2) { attachment("staged-$it") }
+      val read = mutableListOf<String>()
+
+      val loaded =
+        loadChatAttachments(listOf("a", "b", "c", "d"), current, { it }) {
+          read += it
+          attachment(it)
+        }
+
+      assertEquals(listOf("a", "b"), read)
+      assertEquals(listOf("a", "b"), loaded.attachments.map { it.fileName })
+      assertEquals(listOf(ChatAttachmentRejection.MessageFull("c"), ChatAttachmentRejection.MessageFull("d")), loaded.rejections)
+      assertEquals(
+        "2 files were skipped, starting with “c”. A message can hold 8 attachments.",
+        ChatComposerAttachmentNotice(loaded.rejections).text().resolveNativeText(),
+      )
+      assertEquals(
+        "“c” was skipped. A message can hold 8 attachments.",
+        ChatComposerAttachmentNotice(loaded.rejections.take(1)).text().resolveNativeText(),
+      )
+    }
+
+  @Test
+  fun oneUnreadableFileDoesNotStopTheRest() =
+    runBlocking {
+      val loaded =
+        loadChatAttachments(listOf("a", "broken", "c"), emptyList(), { it }) {
+          if (it == "broken") throw java.io.IOException("offline")
+          attachment(it)
+        }
+
+      assertEquals(listOf("a", "c"), loaded.attachments.map { it.fileName })
+      assertEquals(listOf(ChatAttachmentRejection.Unreadable("broken")), loaded.rejections)
+    }
+
+  @Test
+  fun oneFileThatExhaustsMemoryDoesNotStopTheRest() =
+    runBlocking {
+      val loaded =
+        loadChatAttachments(listOf("a", "huge", "c"), emptyList(), { it }) {
+          if (it == "huge") throw OutOfMemoryError("synthetic")
+          attachment(it)
+        }
+
+      assertEquals(listOf("a", "c"), loaded.attachments.map { it.fileName })
+      assertEquals(listOf(ChatAttachmentRejection.NotEnoughMemory("huge")), loaded.rejections)
+    }
+
+  @Test
+  fun emptyFilesAreNamedAndSkipped() =
+    runBlocking {
+      val resolver = RuntimeEnvironment.getApplication().contentResolver
+      val valid = registerDocument(ReadCase("beside-empty", 32, 32))
+      val empty = registerDocument(ReadCase("empty", 0, 0))
+      val emptyWithoutSize = registerDocument(ReadCase("empty-unknown", 0, null))
+
+      val loaded =
+        loadChatAttachments(listOf(empty, valid, emptyWithoutSize), emptyList(), { "unused" }) {
+          loadPickedMediaOrDocumentAttachment(resolver, it.uri)
+        }
+
+      assertEquals(listOf(32L), loaded.attachments.map { decodedBase64ByteCount(it.base64) })
+      assertEquals(List(2) { ChatAttachmentRejection.FileEmpty("document.pdf") }, loaded.rejections)
+      assertEquals("“document.pdf” is empty. Choose another file.", noticeText(loaded.rejections.first()))
+    }
+
+  @Test
+  fun noticesStateTheEnforcedLimitsWithoutRoundingUp() {
+    val video = ChatAttachmentRejection.FileTooLarge("clip.mp4", chatComposerAttachmentDecodedByteLimit("video/mp4"), video = true)
+    assertEquals("“clip.mp4” is over the 11.8 MiB video limit. Choose a shorter or smaller video.", noticeText(video))
+    assertEquals("“notes.pdf” doesn’t fit. This message has 1.9 MiB of attachment space left.", noticeText(ChatAttachmentRejection.MessageSpaceExceeded("notes.pdf", 2L * 1024 * 1024 - 1)))
+    assertEquals("“notes.pdf” doesn’t fit. This message has 0 KiB of attachment space left.", noticeText(ChatAttachmentRejection.MessageSpaceExceeded("notes.pdf", 1)))
+    assertEquals("This message already has 8 attachments. Remove one to add another.", noticeText(ChatAttachmentRejection.NoSlotsLeft))
+  }
+
+  @Test
+  fun longNoticesStayBoundedAndCountWhatTheyHide() {
+    val text = ChatComposerAttachmentNotice(List(6) { ChatAttachmentRejection.Unreadable("file-$it") }).text().resolveNativeText()
+
+    assertEquals(4, text.lines().size)
+    assertEquals("More files not attached: 3", text.lines().last())
+  }
+
+  private fun noticeText(rejection: ChatAttachmentRejection) = ChatComposerAttachmentNotice(listOf(rejection)).text().resolveNativeText()
+
+  private fun attachment(name: String) = PendingAttachment(name, name, "text/plain", "YQ==")
 
   private fun registerDocument(fixture: ReadCase): DocumentInput {
     val authority = "ai.openclaw.app.document-import-" + fixture.name

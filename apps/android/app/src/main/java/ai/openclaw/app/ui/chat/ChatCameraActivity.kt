@@ -62,9 +62,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
 
@@ -76,7 +77,11 @@ class ChatCameraActivity : ComponentActivity() {
 
   private enum class Mode { Photo, Video }
 
-  private lateinit var directory: File
+  private lateinit var captureId: String
+  private val files by lazy { ChatCameraCaptureFiles(applicationContext) }
+
+  // Never cancelled: CameraX can finish a file after this Activity is gone, and it must still be removed.
+  private val captureScope = MainScope()
   private val preview = Preview.Builder().build()
   private val imageCapture = ImageCapture.Builder().build()
   private val videoCapture =
@@ -109,19 +114,14 @@ class ChatCameraActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     setResult(RESULT_CANCELED)
-    val captureId = intent.getStringExtra(EXTRA_CAPTURE_ID)
-    val validId = captureId != null && runCatching { UUID.fromString(captureId).toString() == captureId }.getOrDefault(false)
-    val root = File(cacheDir, "chat-camera")
-    val requestedDirectory = captureId?.let { File(root, it) }
-    if (
-      savedInstanceState != null || !validId || requestedDirectory == null || !requestedDirectory.isDirectory ||
-      requestedDirectory.canonicalFile.parentFile != root.canonicalFile
-    ) {
+    val requestedId = intent.getStringExtra(EXTRA_CAPTURE_ID)
+    val validId = requestedId != null && runCatching { UUID.fromString(requestedId).toString() == requestedId }.getOrDefault(false)
+    if (savedInstanceState != null || requestedId == null || !validId) {
       retired = true
       finish()
       return
     }
-    directory = requestedDirectory
+    captureId = requestedId
     WindowCompat.setDecorFitsSystemWindows(window, false)
     setContent {
       OpenClawTheme {
@@ -130,6 +130,16 @@ class ChatCameraActivity : ComponentActivity() {
         }
       }
     }
+    captureScope.launch {
+      if (files.isPrepared(requestedId)) {
+        if (!retired) startCamera()
+      } else {
+        cancelCapture()
+      }
+    }
+  }
+
+  private fun startCamera() {
     val future = ProcessCameraProvider.getInstance(this)
     future.addListener(
       {
@@ -196,12 +206,33 @@ class ChatCameraActivity : ComponentActivity() {
     }
   }
 
+  /** Holds the controls while the output file is created, then hands it to CameraX. */
+  private fun captureTo(
+    prefix: String,
+    suffix: String,
+    start: (File) -> Unit,
+  ) {
+    busy = true
+    error = null
+    captureScope.launch {
+      val file = files.createOutput(captureId, prefix, suffix)
+      if (file != null && isCurrent()) {
+        capturePending = true
+        start(file)
+        return@launch
+      }
+      busy = false
+      if (!retired) error = nativeString("Could not capture media. Try again.")
+      file?.let { files.discard(it) }
+    }
+  }
+
   private fun takePhoto() {
     if (!isCurrent() || !ready || busy) return
-    val file = createOutput("photo-", ".jpg") ?: return
-    busy = true
-    capturePending = true
-    error = null
+    captureTo("photo-", ".jpg", ::startPhoto)
+  }
+
+  private fun startPhoto(file: File) {
     try {
       imageCapture.targetRotation = display?.rotation ?: Surface.ROTATION_0
       imageCapture.takePicture(
@@ -237,18 +268,18 @@ class ChatCameraActivity : ComponentActivity() {
     }
   }
 
-  @SuppressLint("MissingPermission")
   private fun startVideo() {
     if (!isCurrent() || !ready || busy || mode != Mode.Video) return
     if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
       error = nativeString("Microphone permission is required.")
       return
     }
-    val file = createOutput("video-", ".mp4") ?: return
-    busy = true
-    capturePending = true
     stoppingVideo = false
-    error = null
+    captureTo("video-", ".mp4", ::startRecording)
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun startRecording(file: File) {
     try {
       videoCapture.targetRotation = display?.rotation ?: Surface.ROTATION_0
       val output = FileOutputOptions.Builder(file).setFileSizeLimit(OUTBOX_MAX_VIDEO_COMMAND_ATTACHMENT_BYTES).build()
@@ -261,7 +292,7 @@ class ChatCameraActivity : ComponentActivity() {
               recording = null
               stoppingVideo = false
               val usable = !event.hasError() || event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED
-              completeCapture(file, usable && file.length() <= OUTBOX_MAX_VIDEO_COMMAND_ATTACHMENT_BYTES)
+              completeCapture(file, usable, maxBytes = OUTBOX_MAX_VIDEO_COMMAND_ATTACHMENT_BYTES)
             }
           }
     } catch (_: Exception) {
@@ -270,32 +301,25 @@ class ChatCameraActivity : ComponentActivity() {
     }
   }
 
-  private fun createOutput(
-    prefix: String,
-    suffix: String,
-  ): File? =
-    try {
-      File.createTempFile(prefix, suffix, directory)
-    } catch (_: Exception) {
-      error = nativeString("Could not capture media. Try again.")
-      null
-    }
-
   private fun completeCapture(
     file: File,
     success: Boolean,
+    maxBytes: Long = Long.MAX_VALUE,
   ) {
     capturePending = false
-    busy = false
-    if (!isCurrent() || !success || file.length() == 0L) {
-      file.delete()
-      if (retired) releaseCamera() else error = nativeString("Could not capture media. Try again.")
-      return
+    if (retired) releaseCamera()
+    captureScope.launch {
+      val uri = if (success && !retired) files.outputUri(file, maxBytes) else null
+      busy = false
+      if (uri != null && isCurrent()) {
+        setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        retire()
+        finish()
+        return@launch
+      }
+      if (!retired) error = nativeString("Could not capture media. Try again.")
+      files.discard(file)
     }
-    val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-    setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-    retire()
-    finish()
   }
 
   private fun cancelCapture() {

@@ -165,12 +165,27 @@ data class SessionBranch(
 data class SessionRewindResult(
   val editorText: String?,
   val editorAttachments: List<SessionEditorAttachment>,
+  /** Not every file the original message carried came back usable. */
+  val editorAttachmentsIncomplete: Boolean = false,
 )
+
+internal sealed interface SessionCompactResult {
+  data object Compacted : SessionCompactResult
+
+  data class NotNeeded(
+    val reason: String?,
+  ) : SessionCompactResult
+
+  data class Failed(
+    val reason: String?,
+  ) : SessionCompactResult
+}
 
 data class SessionForkResult(
   val sessionKey: String,
   val editorText: String?,
   val editorAttachments: List<SessionEditorAttachment>,
+  val editorAttachmentsIncomplete: Boolean = false,
 )
 
 data class SessionEditorAttachment(

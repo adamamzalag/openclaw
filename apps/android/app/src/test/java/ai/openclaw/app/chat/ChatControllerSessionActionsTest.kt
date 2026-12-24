@@ -96,6 +96,88 @@ class ChatControllerSessionActionsTest {
     }
 
   @Test
+  fun compactionRunsOncePerSessionWithoutATimeoutAndReportsItsOutcome() =
+    runTest {
+      val gateway = ScriptedGateway(json)
+      gateway.respondWithBranchHistory()
+      gateway.respondWith("sessions.list", """{"sessions":[]}""")
+      val replies = ArrayDeque<CompletableDeferred<String>>()
+      gateway.respond("sessions.compact") { replies.first().await() }
+      val timeouts = mutableListOf<Long>()
+      var methods = setOf("sessions.compact")
+      var catalogRevision = 1L
+      var beforeEnqueue = {}
+      val admin = ChatReactionAccess(role = "operator", scopes = setOf("operator.admin"))
+      val controller =
+        ChatController(
+          scope = this,
+          json = json,
+          commandOutbox = createChatCommandOutbox(),
+          cacheScope = { ChatCacheScope("gateway-test", 1L) },
+          currentGatewayCatalogRevision = { catalogRevision },
+          requestGateway = gateway::request,
+          captureRequestLease = {
+            GatewaySession.RequestLease("gateway-test", advertisedMethods = methods) { method, params, timeoutMs, enqueue ->
+              if (method == "sessions.compact") {
+                beforeEnqueue()
+                timeouts += timeoutMs
+              }
+              enqueue {}
+              gateway.request(method, params)
+            }
+          },
+        )
+      controller.outboxPresentationRestored.first { it }
+      controller.setReactionAccess(admin)
+      controller.load("agent:main:thread")
+      runCurrent()
+      val owner = ChatComposerOwner("gateway-test", "main", "agent:main:thread")
+
+      suspend fun compact(reply: String): SessionCompactResult? {
+        replies.clear()
+        replies += CompletableDeferred()
+        val result = async { controller.compactSession(owner) }
+        runCurrent()
+        assertEquals(setOf(owner), controller.compactingSessions.value)
+        assertNull("A second request must not join the first", controller.compactSession(owner))
+        replies.first().complete(reply)
+        return result.await().also { assertEquals(emptySet<ChatComposerOwner>(), controller.compactingSessions.value) }
+      }
+
+      val before = gateway.callCount("chat.history")
+      assertEquals(SessionCompactResult.NotNeeded("No chat history to compact."), compact("""{"ok":true,"compacted":false,"reason":"No chat history to compact."}"""))
+      runCurrent()
+      assertEquals(before, gateway.callCount("chat.history"))
+      assertEquals(SessionCompactResult.Failed("bound to an ACP harness"), compact("""{"ok":false,"compacted":false,"reason":"bound to an ACP harness"}"""))
+      assertEquals(SessionCompactResult.Compacted, compact("""{"ok":true,"compacted":true}"""))
+      runCurrent()
+      assertTrue("The shortened transcript must be read again", gateway.callCount("chat.history") > before)
+
+      assertEquals(listOf(0L, 0L, 0L), timeouts)
+      val params = json.parseToJsonElement(gateway.calls.last { it.method == "sessions.compact" }.paramsJson!!).jsonObject
+      assertEquals(mapOf("key" to JsonPrimitive("agent:main:thread"), "agentId" to JsonPrimitive("main")), params.toMap())
+      assertNull("Another chat's menu cannot compact this one", controller.compactSession(owner.copy(sessionKey = "agent:main:other")))
+
+      // Each change lands after the tap but before the frame is queued.
+      val sent = gateway.callCount("sessions.compact")
+      val lateChanges =
+        listOf(
+          { methods = emptySet() } to { methods = setOf("sessions.compact") },
+          { beforeEnqueue = { controller.setReactionAccess(ChatReactionAccess(role = "operator", scopes = setOf("operator.write"))) } } to { controller.setReactionAccess(admin) },
+          { beforeEnqueue = { catalogRevision += 1 } } to {},
+          { beforeEnqueue = { controller.switchSession("agent:main:other") } } to {},
+        )
+      for ((change, undo) in lateChanges) {
+        change()
+        assertEquals(SessionCompactResult.Failed(reason = null), controller.compactSession(owner))
+        beforeEnqueue = {}
+        undo()
+      }
+      assertEquals(sent, gateway.callCount("sessions.compact"))
+      assertEquals(emptySet<ChatComposerOwner>(), controller.compactingSessions.value)
+    }
+
+  @Test
   fun personalPinWriteNeedsSupportOnItsOwnSocketAndCannotCarrySharedSettings() =
     runTest {
       val gateway = ScriptedGateway(json)
@@ -769,6 +851,8 @@ class ChatControllerSessionActionsTest {
         SessionRewindResult(
           editorText = "restore me",
           editorAttachments = listOf(SessionEditorAttachment(mimeType = "image/png", data = "aW1hZ2U=")),
+          // The second file is not valid base64, which Android alone can see.
+          editorAttachmentsIncomplete = true,
         ),
         controller.rewindSessionAtEntryResult("main", "entry-user"),
       )
@@ -777,6 +861,34 @@ class ChatControllerSessionActionsTest {
       assertEquals("main", params.getValue("sessionKey").jsonPrimitive.content)
       assertEquals("main", params.getValue("agentId").jsonPrimitive.content)
       assertEquals("entry-user", params.getValue("entryId").jsonPrimitive.content)
+    }
+
+  @Test
+  fun rewindReportsFilesTheGatewayDidNotReturnEvenWithoutItsWarning() =
+    runTest {
+      val image = """{"mimeType":"image/png","data":"aW1hZ2U="}"""
+      val cases =
+        listOf(
+          """{"editorText":"look","editorAttachments":[$image,$image]}""" to false,
+          """{"editorText":"look","editorAttachments":[$image,$image],"editorAttachmentsIncomplete":true}""" to true,
+          // A Gateway without the warning says nothing, but the message visibly had two files.
+          """{"editorText":"look","editorAttachments":[$image]}""" to true,
+          """{"editorText":"look"}""" to true,
+        )
+      for ((reply, incomplete) in cases) {
+        val gateway = ScriptedGateway(json)
+        gateway.respondWith("sessions.rewind", reply)
+        gateway.respondWithBranchHistory()
+        gateway.respondWith(
+          "chat.history",
+          """{"sessionId":"session-main","messages":[{"role":"user","content":[{"type":"text","text":"look"},{"type":"image","mimeType":"image/png","fileName":"a.png","omitted":true},{"type":"file","mimeType":"application/pdf","fileName":"b.pdf"}],"timestamp":1,"__openclaw":{"id":"entry-user"}}]}""",
+        )
+        val controller = controller(this, gateway)
+        controller.load("main")
+        controller.messages.first { messages -> messages.any { it.entryId == "entry-user" } }
+
+        assertEquals(reply, incomplete, controller.rewindSessionAtEntryResult("main", "entry-user")?.editorAttachmentsIncomplete)
+      }
     }
 
   @Test

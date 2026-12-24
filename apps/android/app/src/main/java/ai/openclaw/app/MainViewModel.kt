@@ -23,13 +23,17 @@ import ai.openclaw.app.chat.ChatTranscriptAnchorState
 import ai.openclaw.app.chat.ChatWidgetResource
 import ai.openclaw.app.chat.GatewayDefaultAgentOwner
 import ai.openclaw.app.chat.MessageSpeechState
+import ai.openclaw.app.chat.SavedChatDrafts
 import ai.openclaw.app.chat.SelectedTalkTarget
 import ai.openclaw.app.chat.SessionBranch
 import ai.openclaw.app.chat.SessionBrowserPage
+import ai.openclaw.app.chat.SessionCompactResult
 import ai.openclaw.app.chat.SessionDiffSnapshot
 import ai.openclaw.app.chat.SessionGroupCatalogSnapshot
 import ai.openclaw.app.chat.SessionWakeDeadline
 import ai.openclaw.app.chat.defaultChatThinkingLevelSelection
+import ai.openclaw.app.chat.keepsDraftOnDisk
+import ai.openclaw.app.chat.matchesSession
 import ai.openclaw.app.chat.resolveChatComposerOwner
 import ai.openclaw.app.chat.runCatchingCancellable
 import ai.openclaw.app.gateway.BrowserProfilesUnavailableException
@@ -51,13 +55,19 @@ import ai.openclaw.app.ui.GatewayProxyAuthAction
 import ai.openclaw.app.ui.GatewaySavedAuthAction
 import ai.openclaw.app.ui.LaunchBrowserSignIn
 import ai.openclaw.app.ui.SettingsRoute
+import ai.openclaw.app.ui.chat.ChatComposerAttachmentNotice
+import ai.openclaw.app.ui.chat.ChatComposerDraftSnapshot
 import ai.openclaw.app.ui.chat.ChatComposerSendStartResult
 import ai.openclaw.app.ui.chat.ChatComposerStateStore
+import ai.openclaw.app.ui.chat.LoadedChatAttachments
 import ai.openclaw.app.ui.chat.PendingAttachment
+import ai.openclaw.app.ui.chat.admitChatAttachments
 import ai.openclaw.app.ui.chat.chatComposerTextDraftsFromSnapshot
-import ai.openclaw.app.ui.chat.matchesSession
+import ai.openclaw.app.ui.chat.chatDraftKeysFromCheckpointValues
 import ai.openclaw.app.ui.chat.shouldMigrateComposerDraft
+import ai.openclaw.app.ui.chat.toCheckpointValues
 import ai.openclaw.app.ui.chat.toOutgoingAttachment
+import ai.openclaw.app.ui.chat.toPendingAttachments
 import ai.openclaw.app.ui.gatewayProxyAccountLockedMessage
 import ai.openclaw.app.voice.AndroidAudioInputSession
 import ai.openclaw.app.voice.AudioInputDeviceOption
@@ -160,6 +170,8 @@ data class ChatShareDraft(
 
 internal const val MAX_PENDING_CHAT_SHARES = 16
 private const val CHAT_COMPOSER_DRAFTS_STATE_KEY = "chat-composer-text-drafts"
+private const val CHAT_COMPOSER_DRAFTS_REVISION_STATE_KEY = "chat-composer-text-drafts-revision"
+private const val CHAT_COMPOSER_DRAFTS_DROPPED_STATE_KEY = "chat-composer-text-drafts-dropped"
 
 /** Bounded process-local queue whose stable head survives Activity recreation with the ViewModel. */
 internal class ChatShareDraftQueue(
@@ -291,7 +303,7 @@ internal class CronEditorDraftMemory {
 class MainViewModel internal constructor(
   app: Application,
   private val prefs: SecurePrefs,
-  savedStateHandle: SavedStateHandle,
+  private val savedStateHandle: SavedStateHandle,
   private val resolveShareMimeType: (Uri) -> String? = app.contentResolver::getType,
   shareLaunchCapacity: Int = MAX_PENDING_CHAT_SHARES,
 ) : AndroidViewModel(app) {
@@ -375,13 +387,31 @@ class MainViewModel internal constructor(
   private var attachedComposerRuntime: NodeRuntime? = null
   private var removeChatSessionDeletionListener: (() -> Unit)? = null
 
-  // SavedStateHandle preserves a bounded set of complete owner-scoped drafts through process
-  // recreation. Durable admission clears only the accepted snapshot, so later edits survive.
+  // The disk copy also survives force-stop; the store decides which of the two copies is newer.
+  private val chatDraftSession =
+    nodeApp.chatDraftStore.openSession(
+      saved =
+        SavedChatDrafts(
+          drafts = chatComposerTextDraftsFromSnapshot(savedStateHandle[CHAT_COMPOSER_DRAFTS_STATE_KEY]).toStored(),
+          revision = savedStateHandle[CHAT_COMPOSER_DRAFTS_REVISION_STATE_KEY] ?: 0L,
+          dropped = chatDraftKeysFromCheckpointValues(savedStateHandle[CHAT_COMPOSER_DRAFTS_DROPPED_STATE_KEY]),
+        ),
+      onRetired = ::purgeRetiredChatComposerOwners,
+    )
+
+  // Durable admission clears only the accepted snapshot, so later edits survive.
   internal val chatComposerState =
     ChatComposerStateStore(
-      initialDrafts = chatComposerTextDraftsFromSnapshot(savedStateHandle[CHAT_COMPOSER_DRAFTS_STATE_KEY]),
+      initialDrafts = ChatComposerDraftSnapshot.fromStored(chatDraftSession.restored),
       onDraftSnapshotChanged = { snapshot -> savedStateHandle[CHAT_COMPOSER_DRAFTS_STATE_KEY] = snapshot },
+      onDraftsChanged = { read -> saveChatDraftRevision(chatDraftSession.publish(read)) },
     )
+
+  private fun saveChatDraftRevision(revision: Long) {
+    savedStateHandle[CHAT_COMPOSER_DRAFTS_REVISION_STATE_KEY] = revision
+    savedStateHandle[CHAT_COMPOSER_DRAFTS_DROPPED_STATE_KEY] = chatDraftSession.droppedKeys().toCheckpointValues()
+  }
+
   private val assistantAutoSendLock = Any()
 
   init {
@@ -458,6 +488,7 @@ class MainViewModel internal constructor(
     removeChatSessionDeletionListener?.invoke()
     removeChatSessionDeletionListener = null
     attachedComposerRuntime = null
+    chatDraftSession.close()
   }
 
   internal fun claimInitialIntentRouting(): Boolean = initialIntentGate.claim()
@@ -624,6 +655,10 @@ class MainViewModel internal constructor(
   internal val personalSessionPinAccess = runtimeState(initial = PersonalSessionPinAccess.Unsupported) { it.personalSessionPinAccess }
   internal val sessionDiffAvailable: StateFlow<Boolean> =
     runtimeState(initial = false) { it.sessionDiffAvailable }
+  internal val sessionCompactAvailable: StateFlow<Boolean> =
+    runtimeState(initial = false) { it.sessionCompactAvailable }
+  internal val chatCompactingSessions: StateFlow<Set<ChatComposerOwner>> =
+    runtimeState(initial = emptySet()) { it.chat.compactingSessions }
   val sessionCatalogState: StateFlow<SessionCatalogState> =
     runtimeState(initial = SessionCatalogState()) { it.sessionCatalogState }
   val talkSetupReadiness: StateFlow<GatewayTalkSetupReadiness> =
@@ -867,6 +902,14 @@ class MainViewModel internal constructor(
         sessionKey = key,
         mainSessionKey = mainSessionKey,
       )
+    }
+  }
+
+  /** Another task or the runtime signed out this Gateway or deleted this chat. */
+  private fun purgeRetiredChatComposerOwners(matches: (ChatComposerOwner) -> Boolean) {
+    viewModelScope.launch {
+      clearChatComposerOwners(matches)
+      saveChatDraftRevision(chatDraftSession.acknowledgeRetirement(matches))
     }
   }
 
@@ -1937,10 +1980,55 @@ class MainViewModel internal constructor(
     entryId: String,
     owner: ChatComposerOwner,
   ) {
-    val guard = chatComposerState.textDrafts.captureForRestore(owner)
+    val ticket = chatComposerState.textDrafts.captureForRestore(owner)
     viewModelScope.launch {
       val result = ensureRuntime().rewindChatAtEntry(entryId) ?: return@launch
-      chatComposerState.restoreSessionEditor(guard, result.editorText, result.editorAttachments)
+      chatComposerState.restoreSessionEditor(ticket, result.editorText, result.editorAttachments, result.editorAttachmentsIncomplete)
+    }
+  }
+
+  /** Sends one earlier prompt again from its place in the transcript, leaving the open draft alone. */
+  internal fun retryChatAtEntry(
+    entryId: String,
+    owner: ChatComposerOwner,
+    thinking: String,
+  ) {
+    val composerSendId = chatComposerState.tryBeginTrackedSend(owner) ?: return
+    val ticket = chatComposerState.textDrafts.captureForRestore(owner)
+    viewModelScope.launch {
+      try {
+        val result = ensureRuntime().rewindChatAtEntry(entryId) ?: return@launch
+        val prompt = result.editorText.orEmpty()
+        val attachments = result.editorAttachments.toPendingAttachments()
+        val complete = !result.editorAttachmentsIncomplete && admitChatAttachments(emptyList(), attachments).omittedCount == 0
+        val accepted =
+          complete &&
+            (prompt.isNotBlank() || attachments.isNotEmpty()) &&
+            ensureRuntime().sendChatForOwnerAwaitAcceptance(
+              owner = owner,
+              message = prompt.trim(),
+              thinking = thinking,
+              attachments = attachments.map { it.toOutgoingAttachment() },
+              idempotencyKey = UUID.randomUUID().toString(),
+              canAdmit = { chatComposerState.textDrafts.isRestorable(ticket) && !chatDraftSession.isRetired(owner) },
+            )
+        if (accepted) return@launch
+        chatComposerState.restoreSessionEditor(ticket, prompt, result.editorAttachments, result.editorAttachmentsIncomplete)
+      } finally {
+        chatComposerState.finishTrackedSend(composerSendId)
+      }
+    }
+  }
+
+  internal fun compactChatContext(owner: ChatComposerOwner) {
+    viewModelScope.launch {
+      val message =
+        when (val result = ensureRuntime().chat.compactSession(owner) ?: return@launch) {
+          SessionCompactResult.Compacted -> nativeString("Context compacted")
+          is SessionCompactResult.NotNeeded -> result.reason ?: nativeString("Nothing to compact in this chat yet.")
+          is SessionCompactResult.Failed -> result.reason ?: nativeString("Couldn’t compact this chat.")
+        }
+      Toast.makeText(nodeApp, message, Toast.LENGTH_LONG).show()
     }
   }
 
@@ -1952,7 +2040,7 @@ class MainViewModel internal constructor(
     if (!isCurrentChatSelection(owner, selectionGeneration)) return
     viewModelScope.launch {
       val result = ensureRuntime().forkChatAtEntry(entryId, owner, selectionGeneration) ?: return@launch
-      chatComposerState.seedForkDraft(owner.copy(sessionKey = result.sessionKey), result.editorText, result.editorAttachments)
+      chatComposerState.seedForkDraft(owner.copy(sessionKey = result.sessionKey), result.editorText, result.editorAttachments, result.editorAttachmentsIncomplete)
     }
   }
 
@@ -2148,18 +2236,20 @@ class MainViewModel internal constructor(
     owner: ChatComposerOwner,
     mediaAuthorizationId: String,
     mainSessionKey: String,
-    expectedCount: Int,
-    load: suspend () -> List<PendingAttachment>,
+    load: suspend (current: List<PendingAttachment>) -> LoadedChatAttachments,
   ): Job? {
     val importId =
       chatComposerState.beginMediaImport(owner, mediaAuthorizationId, mainSessionKey) ?: return null
     return viewModelScope.launch(Dispatchers.IO) {
       try {
-        val loaded = runCatchingCancellable { load() }.getOrDefault(emptyList())
+        val current =
+          chatComposerState.attachments.value[owner]
+            .orEmpty()
+        val loaded = runCatchingCancellable { load(current) }.getOrNull()
         chatComposerState.completeMediaImport(
           importId = importId,
-          candidates = loaded,
-          failedCount = expectedCount - loaded.size,
+          candidates = loaded?.attachments.orEmpty(),
+          notice = ChatComposerAttachmentNotice(rejections = loaded?.rejections.orEmpty(), unidentified = loaded == null),
         )
       } catch (err: CancellationException) {
         chatComposerState.cancelMediaImport(importId)
@@ -2237,6 +2327,13 @@ class MainViewModel internal constructor(
     viewModelScope.launch {
       var accepted: Boolean? = null
       try {
+        // Until the disk knows this command ID, a crash after admission would offer sent text again.
+        // Chats that never reach the disk have no copy there to offer.
+        if (!nodeApp.chatDraftStore.checkpoint() && request.owner.keepsDraftOnDisk()) {
+          accepted = false
+          runtimeRef.value?.chat?.reportSendNotQueued(request.owner)
+          return@launch
+        }
         accepted =
           runCatchingCancellable {
             ensureRuntime().sendChatForOwnerAwaitAcceptance(
@@ -2245,6 +2342,7 @@ class MainViewModel internal constructor(
               thinking = thinking,
               attachments = outgoing,
               idempotencyKey = request.commandId,
+              canAdmit = { canAdmitChatComposerSend(request.commandId) },
             )
           }.getOrDefault(false)
       } finally {
@@ -2252,6 +2350,12 @@ class MainViewModel internal constructor(
       }
     }
     return ChatComposerSendStartResult.Started
+  }
+
+  /** Signing out or deleting the chat voids a send that was still waiting for the disk or the outbox. */
+  private fun canAdmitChatComposerSend(commandId: String): Boolean {
+    val pending = chatComposerState.textDrafts.pendingAdmission(commandId) ?: return false
+    return !chatDraftSession.isRetired(pending.owner)
   }
 
   internal fun acknowledgeChatComposerSendAdmission(

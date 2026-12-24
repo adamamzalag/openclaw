@@ -67,9 +67,9 @@ class ChatComposerFeedbackTest {
           scenario.onActivity {
             model.chatComposerState.textDrafts[owner] = caption
             val authorization = checkNotNull(model.chatComposerState.beginMediaAcquisition(owner))
-            model.importChatComposerAttachments(owner, authorization, model.mainSessionKey.value, expectedCount = 1) {
+            model.importChatComposerAttachments(owner, authorization, model.mainSessionKey.value) {
               entered.complete(Unit)
-              release.await()
+              LoadedChatAttachments(release.await())
             }
           }
           withTimeout(5000) { entered.await() }

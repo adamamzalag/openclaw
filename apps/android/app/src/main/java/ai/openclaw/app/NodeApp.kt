@@ -1,5 +1,6 @@
 package ai.openclaw.app
 
+import ai.openclaw.app.chat.ChatDraftStore
 import ai.openclaw.app.chat.ToolDisplayConfig
 import ai.openclaw.app.gateway.ReverseProxyBrowserSessions
 import ai.openclaw.app.i18n.NativeStringResources
@@ -15,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -32,6 +34,7 @@ class NodeApp : Application() {
   // System share senders can create overlapping Activity tasks; keep one bounded process queue.
   internal val chatShareDraftSeq = AtomicLong()
   internal val chatShareDraftQueue = ChatShareDraftQueue()
+  internal val chatDraftStore by lazy { ChatDraftStore(File(noBackupFilesDir, "chat-drafts.json"), runtimeScope) }
   internal val conversationNotificationLaunchStore = ConversationNotificationLaunchStore()
   internal val permissionRequester by lazy { PermissionRequester(this) }
 

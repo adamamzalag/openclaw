@@ -1,9 +1,11 @@
 package ai.openclaw.app
 
 import ai.openclaw.app.chat.ChatComposerOwner
+import ai.openclaw.app.chat.ChatDraftStore
 import ai.openclaw.app.gateway.GatewayRegistryEntry
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.ui.chat.ChatComposerStateStore
+import ai.openclaw.app.ui.chat.LoadedChatAttachments
 import ai.openclaw.app.ui.chat.PendingAttachment
 import android.content.Context
 import android.content.Intent
@@ -11,6 +13,8 @@ import android.net.Uri
 import android.os.Looper
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -26,6 +30,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -365,6 +370,78 @@ class MainViewModelTest {
     }
 
   @Test
+  fun typedDraftSurvivesForceStopWhileSentTextDoesNotReturn() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication() as NodeApp
+      val owner = ChatComposerOwner("gateway-a", "main", "agent:main:main")
+      val sentOwner = owner.copy(sessionKey = "agent:main:sent")
+      val (first, _) = createViewModel()
+      first.chatComposerState.textDrafts[owner] = "half-typed message"
+      first.chatComposerState.textDrafts[sentOwner] = "already sent"
+      val request = requireNotNull(first.chatComposerState.beginSend(sentOwner).request)
+      first.chatComposerState.completeSend(request, accepted = true)
+      app.chatDraftStore.flush()
+
+      // Force-stop never clears the ViewModel and drops saved state; only the file remains.
+      ReflectionHelpers.setField(app, "chatDraftStore\$delegate", lazyOf(ChatDraftStore(File(app.noBackupFilesDir, "chat-drafts.json"), this)))
+      val (relaunched, _) = createViewModel()
+
+      assertEquals("half-typed message", relaunched.chatComposerState.textDrafts[owner])
+      assertEquals("", relaunched.chatComposerState.textDrafts[sentOwner])
+    }
+
+  @Test
+  fun clearedDraftStaysClearedWhenOnlySavedStateLearnedAboutIt() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication() as NodeApp
+      val file = File(app.noBackupFilesDir, "chat-drafts.json")
+      val owner = ChatComposerOwner("gateway-a", "main", "agent:main:main")
+      val prefs = createViewModel().second
+      val savedState = SavedStateHandle()
+      val first = MainViewModel(app, prefs, savedState)
+      first.chatComposerState.textDrafts[owner] = "secret plan"
+      app.chatDraftStore.flush()
+
+      // From here on nothing reaches the disk, as when the process is killed right after an edit.
+      ReflectionHelpers.setField(app.chatDraftStore, "scope", CoroutineScope(Job().apply { cancel() }))
+      first.chatComposerState.textDrafts[owner] = ""
+      assertTrue("secret plan" in file.readText())
+
+      ReflectionHelpers.setField(app, "chatDraftStore\$delegate", lazyOf(ChatDraftStore(file, this)))
+      assertEquals("", MainViewModel(app, prefs, savedState).chatComposerState.textDrafts[owner])
+      app.chatDraftStore.flush()
+      assertFalse("secret plan" in file.readText())
+    }
+
+  @Test
+  fun signingOutInOneTaskPurgesEveryOtherTask() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication() as NodeApp
+      val retired = ChatComposerOwner("gateway-a", "main", "agent:main:main")
+      val kept = ChatComposerOwner("gateway-b", "main", "agent:main:main")
+      val (other, _) = createViewModel()
+      other.chatComposerState.textDrafts[retired] = "old account"
+      other.chatComposerState.addAttachments(retired, listOf(PendingAttachment("a", "a.txt", "text/plain", "YQ==")))
+      other.chatComposerState.textDrafts[kept] = "keep"
+
+      // This task never touched the other task's composer, and that one never attached a runtime.
+      app.chatDraftStore.removeGateway("gateway-a")
+      assertTrue(
+        waitUntil {
+          other.chatComposerState.textDrafts[retired]
+            .isEmpty()
+        },
+      )
+      assertNull(other.chatComposerState.attachments.value[retired])
+
+      other.chatComposerState.textDrafts[kept] = "keep this"
+      app.chatDraftStore.flush()
+      val stored = File(app.noBackupFilesDir, "chat-drafts.json").readText()
+      assertFalse("old account" in stored)
+      assertTrue("keep this" in stored)
+    }
+
+  @Test
   fun gatewayAuthResetRejectsMediaCompletionsCapturedByRetiredCredentials() =
     runBlocking {
       val (viewModel, _) = createViewModel()
@@ -382,9 +459,9 @@ class MainViewModelTest {
           candidates = listOf(PendingAttachment("late", "late.txt", "text/plain", "YQ==")),
         ),
       )
-      viewModel.importChatComposerAttachments(owner, authorizationId, mainSessionKey = "main", expectedCount = 1) {
+      viewModel.importChatComposerAttachments(owner, authorizationId, mainSessionKey = "main") {
         imageLoaderCalled = true
-        listOf(PendingAttachment("late-image", "late.jpg", "image/jpeg", "YQ=="))
+        LoadedChatAttachments(listOf(PendingAttachment("late-image", "late.jpg", "image/jpeg", "YQ==")))
       }
       assertFalse(imageLoaderCalled)
       assertNull(viewModel.chatComposerState.attachments.value[owner])

@@ -23,6 +23,7 @@ import ai.openclaw.app.chat.SelectedTalkTarget
 import ai.openclaw.app.chat.SessionDiffSnapshot
 import ai.openclaw.app.chat.SessionForkResult
 import ai.openclaw.app.chat.SessionRewindResult
+import ai.openclaw.app.chat.matchesSession
 import ai.openclaw.app.gateway.DeviceAuthEntry
 import ai.openclaw.app.gateway.DeviceAuthStore
 import ai.openclaw.app.gateway.DeviceIdentityStore
@@ -1342,6 +1343,8 @@ class NodeRuntime internal constructor(
   internal val personalSessionPinAccess = personalSessionPinAccessState.asStateFlow()
   private val _sessionDiffAvailable = MutableStateFlow(false)
   val sessionDiffAvailable: StateFlow<Boolean> = _sessionDiffAvailable.asStateFlow()
+  private val _sessionCompactAvailable = MutableStateFlow(false)
+  val sessionCompactAvailable: StateFlow<Boolean> = _sessionCompactAvailable.asStateFlow()
   private val chatPermissionSettingsAvailableState = MutableStateFlow(false)
   internal val chatPermissionSettingsAvailable: StateFlow<Boolean> = chatPermissionSettingsAvailableState.asStateFlow()
   private val _sessionCatalogState = MutableStateFlow(SessionCatalogState())
@@ -2090,6 +2093,12 @@ class NodeRuntime internal constructor(
 
   private fun publishChatSessionDeletion(deletion: ChatSessionDeletion) {
     synchronized(gatewayDataScopeLock) { chatSelectionSeq.incrementAndGet() }
+    deletion.gatewayId?.let { gatewayId ->
+      // Listeners cover composers attached to this runtime; the store also holds unopened drafts.
+      (appContext as? NodeApp)?.chatDraftStore?.retire { owner ->
+        owner.matchesSession(gatewayId, deletion.agentId, deletion.sessionKey, deletion.mainSessionKey)
+      }
+    }
     chatSessionDeletionListeners.values.forEach { listener -> listener(deletion) }
   }
 
@@ -2394,6 +2403,7 @@ class NodeRuntime internal constructor(
           commandOutbox = chatCommandOutbox,
           recordModelRecent = prefs::recordModelRecent,
           onSessionDeleted = ::publishChatSessionDeletion,
+          awaitDraftErasure = { (appContext as? NodeApp)?.chatDraftStore?.checkpoint() ?: true },
           onOfflineDefaultAgentRestored = { prepareMainSessionKey(it, MainSessionUpdate.Sync) },
           onAssistantReplyFinalized = ::notifyAssistantReply,
         )
@@ -6017,6 +6027,7 @@ class NodeRuntime internal constructor(
     synchronized(gatewayDataScopeLock) {
       if (notificationGatewayId == stableId) retireNotifications()
     }
+    (appContext as? NodeApp)?.chatDraftStore?.removeGateway(stableId)
     chat.clearGatewayCache(stableId) {
       clientDatabases.commitGatewayRemoval(stableId, requireCacheRemoval = true)
       externalTranscriptCache?.clearGateway(stableId)
@@ -9496,6 +9507,7 @@ class NodeRuntime internal constructor(
       _clawHubSkillMethodsAvailable.value = supportsClawHubSkillManagement(advertisedMethods)
       _sessionCatalogAvailable.value = sessionCatalogAvailableFor(advertisedMethods, _operatorScopes.value)
       _sessionDiffAvailable.value = GatewayMethod.SessionsDiff.rawValue in advertisedMethods
+      _sessionCompactAvailable.value = GatewayMethod.SessionsCompact.rawValue in advertisedMethods
       _desktopObserveAvailable.value = GatewayMethod.DesktopObserve.rawValue in advertisedMethods
       systemAgentChatSupported.value = GatewayMethod.OpenclawChat.rawValue in advertisedMethods
       gatewayMethodsEpoch.update { it + 1 }

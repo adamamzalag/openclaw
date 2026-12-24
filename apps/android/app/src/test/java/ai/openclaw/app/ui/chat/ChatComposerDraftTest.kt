@@ -119,16 +119,20 @@ class ChatComposerDraftTest {
   }
 
   @Test
-  fun restoredAttachmentsReplaceTheCurrentComposerSet() {
+  fun restoredAttachmentsJoinFilesAddedWhileTheRequestWasInFlight() {
     val owner = ChatComposerOwner(gatewayStableId = "gateway-a", agentId = "main", sessionKey = "agent:main:first")
     val state = ChatComposerStateStore()
     val existing = PendingAttachment("existing", "existing.jpg", "image/jpeg", "YQ==")
-    val guard = state.textDrafts.captureForRestore(owner)
+    val ticket = state.textDrafts.captureForRestore(owner)
+    // No text changes here, so nothing but the attachment list shows that the composer is in use.
     state.addAttachments(owner, listOf(existing))
 
-    state.restoreSessionEditor(guard, "", listOf(SessionEditorAttachment("application/pdf", "Yg==", "report.pdf")))
+    state.restoreSessionEditor(ticket, "", listOf(SessionEditorAttachment("application/pdf", "Yg==", "report.pdf")), attachmentsIncomplete = true)
 
-    val restored = requireNotNull(state.attachments.value[owner]).single()
+    val attachments = requireNotNull(state.attachments.value[owner])
+    assertEquals(existing, attachments.first())
+    assertEquals(ChatComposerAttachmentNotice(listOf(ChatAttachmentRejection.OriginalFilesMissing)), state.attachmentNotices.value[owner])
+    val restored = attachments.last()
     assertEquals("application/pdf", restored.mimeType)
     assertEquals("report.pdf", restored.fileName)
     assertEquals("Yg==", restored.base64)
@@ -146,7 +150,8 @@ class ChatComposerDraftTest {
 
     val restored = requireNotNull(state.attachments.value[owner]).single()
     assertEquals("6.pdf", restored.fileName)
-    assertEquals(ChatComposerAttachmentNotice.Attachment, state.attachmentNotices.value[owner])
+    val refused = ChatAttachmentRejection.MessageSpaceExceeded("3.pdf", remainingBytes = 2L * 1024 * 1024)
+    assertEquals(ChatComposerAttachmentNotice(listOf(refused)), state.attachmentNotices.value[owner])
   }
 
   @Test
@@ -607,26 +612,41 @@ class ChatComposerDraftTest {
   }
 
   @Test
-  fun guardedReplacementPreservesComposerEditsMadeWhileActionWasInFlight() {
+  fun rewoundPromptGoesAheadOfTheDraftInsteadOfReplacingIt() {
     val owner = ChatComposerOwner("gateway", "main", "first")
     val state = ChatComposerStateStore()
     state.textDrafts[owner] = "before"
-    val guard = state.textDrafts.captureForRestore(owner)
+    val untouched = state.textDrafts.captureForRestore(owner)
+    state.restoreSessionEditor(untouched, "rewound text", emptyList())
+    assertEquals("rewound text\n\nbefore", state.textDrafts[owner])
+
+    val edited = state.textDrafts.captureForRestore(owner)
     state.textDrafts[owner] = "typed while waiting"
-    state.restoreSessionEditor(guard, "rewound text", emptyList())
-    assertEquals("typed while waiting", state.textDrafts[owner])
+    state.restoreSessionEditor(edited, "earlier text", emptyList())
+    assertEquals("earlier text\n\ntyped while waiting", state.textDrafts[owner])
   }
 
   @Test
-  fun rewindReplacementCanIntentionallyClearTheComposer() {
+  fun rewindCannotRefillAComposerWhoseGatewaySignedOut() {
+    val owner = ChatComposerOwner("gateway", "main", "first")
+    val state = ChatComposerStateStore()
+    val ticket = state.textDrafts.captureForRestore(owner)
+    state.removeOwners({ it.gatewayStableId == "gateway" })
+    state.restoreSessionEditor(ticket, "old account's prompt", listOf(SessionEditorAttachment("image/png", "YQ==")))
+    assertEquals("", state.textDrafts[owner])
+    assertEquals(null, state.attachments.value[owner])
+  }
+
+  @Test
+  fun rewindToAMessageWithoutTextKeepsTheDraft() {
     val owner = ChatComposerOwner("gateway", "main", "first")
     val state = ChatComposerStateStore()
     state.textDrafts[owner] = "before"
-    val guard = state.textDrafts.captureForRestore(owner)
+    val ticket = state.textDrafts.captureForRestore(owner)
     state.textDrafts[owner.copy(sessionKey = "second")] = "another draft"
-    state.textDrafts[owner] = "before"
-    state.restoreSessionEditor(guard, null, emptyList())
-    assertEquals("", state.textDrafts[owner])
+    state.restoreSessionEditor(ticket, null, emptyList())
+    assertEquals("before", state.textDrafts[owner])
+    assertEquals("another draft", state.textDrafts[owner.copy(sessionKey = "second")])
   }
 
   @Test
@@ -681,14 +701,14 @@ class ChatComposerDraftTest {
         )
 
       val staged =
-        stageChatShareDraft(draft) { attachment ->
+        stageChatShareDraft(draft, nameOf = { it.uri.lastPathSegment.orEmpty() }) { attachment ->
           if (attachment.uri == unreadable) error("provider read failed")
           pendingAttachment(attachment.uri.toString())
         }
 
       assertEquals("caption", staged.text)
       assertEquals(listOf(readable.toString()), staged.attachments.map { it.id })
-      assertEquals(1, staged.failedAttachmentCount)
+      assertEquals(listOf(ChatAttachmentRejection.Unreadable("unreadable")), staged.rejections)
       assertEquals(0, staged.droppedAttachmentCount)
     }
 
@@ -704,7 +724,7 @@ class ChatComposerDraftTest {
 
     assertThrows(CancellationException::class.java) {
       runBlocking {
-        stageChatShareDraft(draft) { throw CancellationException("screen disposed") }
+        stageChatShareDraft(draft, nameOf = { "slow" }) { throw CancellationException("screen disposed") }
       }
     }
   }
@@ -725,7 +745,7 @@ class ChatComposerDraftTest {
         )
 
       val staged =
-        stageChatShareDraft(draft) { attachment ->
+        stageChatShareDraft(draft, nameOf = { it.uri.toString() }) { attachment ->
           pendingAttachment(attachment.uri.toString())
         }
 
@@ -734,7 +754,7 @@ class ChatComposerDraftTest {
       store.add(owner, current)
       val omitted = store.add(owner, staged.attachments)
       assertEquals(CHAT_COMPOSER_MAX_ATTACHMENTS, store.get(owner).size)
-      assertEquals(2, staged.droppedAttachmentCount + omitted)
+      assertEquals(uris.drop(1).map { ChatAttachmentRejection.MessageFull(pendingAttachment(it.toString()).fileName) }, omitted)
     }
 
   @Test
@@ -749,7 +769,7 @@ class ChatComposerDraftTest {
     val importId = requireNotNull(state.beginMediaImport(owner, authorization, owner.sessionKey))
 
     state.addAttachments(owner, listOf(shared))
-    state.completeMediaImport(importId, listOf(picker), failedCount = 0)
+    state.completeMediaImport(importId, listOf(picker))
 
     assertEquals(listOf(existing, shared, picker), state.attachments.value[owner])
     assertFalse(state.hasPendingImport(owner))
@@ -910,7 +930,7 @@ class ChatComposerDraftTest {
     attachments.completeImport(importId, listOf(late))
 
     assertEquals(setOf(provisional), migration.sources)
-    assertEquals(0, migration.omittedCount)
+    assertEquals(emptyList<ChatAttachmentRejection>(), migration.rejections)
     assertEquals("parked draft", drafts[resolved])
     assertEquals("other draft", drafts[unrelated])
     assertEquals(listOf(parked, late), attachments.get(resolved))
@@ -930,8 +950,8 @@ class ChatComposerDraftTest {
     val first = pendingAttachment("first", base64 = "AAAA")
     val second = pendingAttachment("second", base64 = "BBBB")
 
-    assertEquals(0, store.add(ownerA, listOf(first)))
-    assertEquals(1, store.add(ownerB, listOf(second)))
+    assertEquals(emptyList<ChatAttachmentRejection>(), store.add(ownerA, listOf(first)))
+    assertEquals(listOf(ChatAttachmentRejection.OtherDraftsFull(second.fileName)), store.add(ownerB, listOf(second)))
     assertEquals(listOf(first), store.attachments.value[ownerA])
     assertEquals(null, store.attachments.value[ownerB])
   }
@@ -946,11 +966,11 @@ class ChatComposerDraftTest {
     store.add(to, destination)
     store.add(from, source)
 
-    assertEquals(1, store.migrateMatching(to, to.sessionKey).omittedCount)
+    assertEquals(listOf(ChatAttachmentRejection.MessageFull(source.last().fileName)), store.migrateMatching(to, to.sessionKey).rejections)
     assertEquals(CHAT_COMPOSER_MAX_ATTACHMENTS, store.attachments.value[to]?.size)
     assertEquals(null, store.attachments.value[from])
     store.remove(to, store.get(to).mapTo(mutableSetOf()) { it.id })
-    assertEquals(0, store.migrateMatching(to, to.sessionKey).omittedCount)
+    assertEquals(emptyList<ChatAttachmentRejection>(), store.migrateMatching(to, to.sessionKey).rejections)
     assertEquals(null, store.attachments.value[to])
   }
 

@@ -17,14 +17,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.core.net.toUri
-import java.io.File
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 @Composable
@@ -41,39 +44,37 @@ internal fun rememberChatCameraCapture(
   val checkpoint = rememberSaveable(saver = ChatComposerMediaCheckpoint.Saver) { ChatComposerMediaCheckpoint() }
   var captureId by rememberSaveable { mutableStateOf<String?>(null) }
   var failure by remember { mutableStateOf<String?>(null) }
-  val directory = remember(app) { File(app.cacheDir, "chat-camera") }
-
-  fun cancelCapture() {
-    captureId?.let { File(directory, it).deleteRecursively() }
-    captureId = null
-    checkpoint.clear()?.let { composer.cancelMediaAcquisition(it.authorizationId) }
-  }
+  var preparing by remember { mutableStateOf(false) }
+  val files = remember(app) { ChatCameraCaptureFiles(app) }
+  val scope = rememberCoroutineScope()
 
   val camera =
     rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-      val captureDirectory = captureId?.let { File(directory, it) }
+      val id = captureId
       captureId = null
       val lease = checkpoint.consume()
-      val uri = result.data?.data
-      val file = uri?.lastPathSegment?.let { name -> captureDirectory?.let { File(it, name) } }
-      val validResult =
-        result.resultCode == Activity.RESULT_OK &&
-          file != null && file.isFile && file.length() > 0 &&
-          file.parentFile == captureDirectory &&
-          FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file) == uri
-      if (!validResult || lease == null) {
-        captureDirectory?.deleteRecursively()
-        lease?.let { composer.cancelMediaAcquisition(it.authorizationId) }
-        if (result.resultCode == Activity.RESULT_OK) failure = nativeString("Could not stage an attachment for sending.")
-      } else {
-        val importOwner =
-          if (shouldMigrateComposerDraft(lease.owner, currentOwner, currentMainSessionKey)) currentOwner else lease.owner
-        val importJob =
-          viewModel.importChatComposerAttachments(importOwner, lease.authorizationId, currentMainSessionKey, expectedCount = 1) {
-            listOf(loadPickedMediaOrDocumentAttachment(app.contentResolver, checkNotNull(uri)))
+      val uri = result.data?.data?.takeIf { result.resultCode == Activity.RESULT_OK }
+      // The ViewModel outlives this screen, so a rotation cannot drop an accepted photo.
+      viewModel.viewModelScope.launch {
+        try {
+          if (id == null || uri == null || lease == null || !files.isCaptured(id, uri)) {
+            if (result.resultCode == Activity.RESULT_OK) failure = nativeString("Could not stage an attachment for sending.")
+            return@launch
           }
-        // The originating composer owns admission; the camera never sends or changes the target chat.
-        if (importJob == null) captureDirectory.deleteRecursively() else importJob.invokeOnCompletion { captureDirectory.deleteRecursively() }
+          val importOwner =
+            if (shouldMigrateComposerDraft(lease.owner, currentOwner, currentMainSessionKey)) currentOwner else lease.owner
+          // The originating composer owns admission; the camera never sends or changes the target chat.
+          viewModel
+            .importChatComposerAttachments(importOwner, lease.authorizationId, currentMainSessionKey) { current ->
+              loadChatAttachments(listOf(uri), current, { sharedAttachmentFileName(app.contentResolver, it) }) {
+                loadPickedMediaOrDocumentAttachment(app.contentResolver, it)
+              }
+            }?.join()
+        } finally {
+          // A no-op once the import has claimed the lease.
+          lease?.let { composer.cancelMediaAcquisition(it.authorizationId) }
+          id?.let { files.delete(it) }
+        }
       }
     }
 
@@ -83,16 +84,34 @@ internal fun rememberChatCameraCapture(
       composer.cancelMediaAcquisition(lease.authorizationId)
       return
     }
-    checkpoint.begin(lease.owner, lease.authorizationId)
-    try {
+    preparing = true
+    // Saved state learns about the capture only once the camera really starts. Otherwise a rotation
+    // while the directory is created would leave a capture that never reports back.
+    scope.launch(start = CoroutineStart.UNDISPATCHED) {
       val id = UUID.randomUUID().toString()
-      captureId = id
-      check(File(directory, id).mkdirs())
-      camera.launch(Intent(context, ChatCameraActivity::class.java).putExtra(ChatCameraActivity.EXTRA_CAPTURE_ID, id))
-    } catch (_: Exception) {
-      cancelCapture()
-      failure = nativeString("Could not start the camera.")
+      var launched = false
+      try {
+        check(files.create(id))
+        camera.launch(Intent(context, ChatCameraActivity::class.java).putExtra(ChatCameraActivity.EXTRA_CAPTURE_ID, id))
+        checkpoint.begin(lease.owner, lease.authorizationId)
+        captureId = id
+        launched = true
+      } catch (err: CancellationException) {
+        throw err
+      } catch (_: Exception) {
+        failure = nativeString("Could not start the camera.")
+      } finally {
+        preparing = false
+        if (!launched) {
+          composer.cancelMediaAcquisition(lease.authorizationId)
+          files.delete(id)
+        }
+      }
     }
+  }
+
+  fun cancelPermissionRequest() {
+    checkpoint.clear()?.let { composer.cancelMediaAcquisition(it.authorizationId) }
   }
 
   val permission =
@@ -100,7 +119,7 @@ internal fun rememberChatCameraCapture(
       if (granted) {
         launchCapture()
       } else {
-        cancelCapture()
+        cancelPermissionRequest()
         failure = nativeString("Permission required")
       }
     }
@@ -121,7 +140,7 @@ internal fun rememberChatCameraCapture(
   }
 
   return capture@{
-    if (checkpoint.owner != null || !viewModel.isCurrentChatComposerOwner(currentOwner)) return@capture
+    if (preparing || checkpoint.owner != null || !viewModel.isCurrentChatComposerOwner(currentOwner)) return@capture
     val authorizationId = composer.beginMediaAcquisition(currentOwner) ?: return@capture
     checkpoint.begin(currentOwner, authorizationId)
     failure = null
@@ -131,7 +150,7 @@ internal fun rememberChatCameraCapture(
       try {
         permission.launch(Manifest.permission.CAMERA)
       } catch (_: Exception) {
-        cancelCapture()
+        cancelPermissionRequest()
         failure = nativeString("Could not start the camera.")
       }
     }

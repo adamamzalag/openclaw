@@ -57,6 +57,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -271,6 +272,8 @@ class ChatController internal constructor(
   private val commandOutbox: ChatCommandOutbox,
   private val recordModelRecent: (String) -> Unit = {},
   private val onSessionDeleted: (ChatSessionDeletion) -> Unit = {},
+  /** Waits until drafts retired by [onSessionDeleted] are off the disk; false means they are not. */
+  private val awaitDraftErasure: suspend () -> Boolean = { true },
   private val onOfflineDefaultAgentRestored: (String) -> Unit = {},
   private val onAssistantReplyFinalized: (owner: ChatComposerOwner, runId: String, text: String) -> Unit = { _, _, _ -> },
 ) {
@@ -290,6 +293,7 @@ class ChatController internal constructor(
     commandOutbox: ChatCommandOutbox,
     recordModelRecent: (String) -> Unit = {},
     onSessionDeleted: (ChatSessionDeletion) -> Unit = {},
+    awaitDraftErasure: suspend () -> Boolean = { true },
     onOfflineDefaultAgentRestored: (String) -> Unit = {},
     onAssistantReplyFinalized: (owner: ChatComposerOwner, runId: String, text: String) -> Unit = { _, _, _ -> },
   ) : this(
@@ -322,6 +326,7 @@ class ChatController internal constructor(
     commandOutbox = commandOutbox,
     recordModelRecent = recordModelRecent,
     onSessionDeleted = onSessionDeleted,
+    awaitDraftErasure = awaitDraftErasure,
     onOfflineDefaultAgentRestored = onOfflineDefaultAgentRestored,
     onAssistantReplyFinalized = onAssistantReplyFinalized,
   )
@@ -599,6 +604,8 @@ class ChatController internal constructor(
   private val _isCreatingSession = MutableStateFlow(false)
   val isCreatingSession: StateFlow<Boolean> = _isCreatingSession.asStateFlow()
 
+  private val compactingSessionsState = MutableStateFlow<Set<ChatComposerOwner>>(emptySet())
+  internal val compactingSessions: StateFlow<Set<ChatComposerOwner>> = compactingSessionsState.asStateFlow()
   private val _errorText = MutableStateFlow<NativeText?>(null)
   val errorText: StateFlow<String?> = _errorText.resolveOptionalNativeText()
 
@@ -1770,14 +1777,17 @@ class ChatController internal constructor(
         reportSessionMutationError(err, requestCacheScope, binding)
         return null
       }
+    var draftsErased = true
     try {
       if (deleted) {
         removeSessionEntry(sessionKey, ownerAgentId = capturedOwnerAgentId, cacheScope = requestCacheScope)
+        draftsErased = awaitDraftErasure()
       }
       fetchSessionsForCurrentWindow()
     } catch (err: Throwable) {
       updateErrorText(err.message)
     }
+    if (!draftsErased) updateLocalizedErrorText(nativeText("The chat was deleted, but its unsent draft is still stored on this device."))
     return if (deleted) {
       ChatSessionDeletion(
         gatewayId = requestCacheScope?.gatewayId,
@@ -1863,6 +1873,7 @@ class ChatController internal constructor(
     val entry = entryId.trim().takeIf { it.isNotEmpty() } ?: return null
     val snapshot = currentSessionActionSnapshot(sessionKey) ?: return null
     if (!canPerformMessageSessionAction(snapshot)) return null
+    val original = _messages.value.firstOrNull { it.entryId == entry }
     val mutationLease = beginOutboxSessionMutation(snapshot, expectedEventReason = "rewind") ?: return null
     if (!isCurrentSessionAction(snapshot)) {
       cancelOutboxSessionMutation(snapshot, mutationLease)
@@ -1890,10 +1901,70 @@ class ChatController internal constructor(
             mutationLease = mutationLease,
           )
       if (!branchApplied) recoverOutboxAfterSessionMutationRefreshFailure(snapshot, mutationLease)
+      val editorAttachments = parseSessionEditorAttachments(root?.get("editorAttachments"))
       SessionRewindResult(
         editorText = editorText,
-        editorAttachments = parseSessionEditorAttachments(root?.get("editorAttachments")),
+        editorAttachments = editorAttachments,
+        editorAttachmentsIncomplete = sessionEditorAttachmentsIncomplete(root, editorAttachments, original),
       )
+    }
+  }
+
+  /** Null when the session is no longer idle and selected, or is already compacting. */
+  internal suspend fun compactSession(owner: ChatComposerOwner): SessionCompactResult? {
+    val snapshot = currentSessionActionSnapshot(owner.sessionKey)?.takeIf { isCurrentComposerOwner(owner) } ?: return null
+    if (!canPerformMessageSessionAction(snapshot)) return null
+    val catalogRevision = currentGatewayCatalogRevision()
+    val lease = captureRequestLease(snapshot.gatewayScope) ?: return SessionCompactResult.Failed(reason = null)
+    val method = GatewayMethod.SessionsCompact.rawValue
+
+    // The menu was drawn earlier; the chat, connection or grant can change until the frame is queued.
+    fun canDispatch() =
+      lease.supportsMethod(method) &&
+        catalogRevision == currentGatewayCatalogRevision() &&
+        "operator.admin" in reactionAccess.scopes &&
+        isCurrentSessionAction(snapshot) &&
+        canPerformMessageSessionAction(snapshot)
+
+    if (owner in compactingSessionsState.getAndUpdate { it + owner }) return null
+    return try {
+      val params =
+        buildJsonObject {
+          put("key", JsonPrimitive(snapshot.sessionKey))
+          put("agentId", JsonPrimitive(snapshot.ownerAgentId))
+        }
+      // A model summarizes the transcript, so only the reply or a lost socket ends this wait.
+      val response =
+        lease.request(method, params.toString(), timeoutMs = 0L) { enqueue ->
+          synchronized(gatewayScopeApplyLock) {
+            if (!canDispatch()) throw GatewayRequestNotEnqueued("compaction no longer applies")
+            enqueue()
+          }
+        }
+      val root = json.parseToJsonElement(response).asObjectOrNull()
+      val reason = root.nonBlankString("reason")
+      when {
+        root?.get("ok").asBooleanOrNull() != true -> {
+          SessionCompactResult.Failed(reason)
+        }
+
+        root?.get("compacted").asBooleanOrNull() != true -> {
+          SessionCompactResult.NotNeeded(reason)
+        }
+
+        else -> {
+          if (isCurrentSessionAction(snapshot)) refreshHistoryForRecovery(reopenWindow = true) else refreshSessionsForCurrentWindow()
+          SessionCompactResult.Compacted
+        }
+      }
+    } catch (err: CancellationException) {
+      throw err
+    } catch (_: GatewayRequestNotEnqueued) {
+      SessionCompactResult.Failed(reason = null)
+    } catch (err: Exception) {
+      SessionCompactResult.Failed(err.message)
+    } finally {
+      compactingSessionsState.update { it - owner }
     }
   }
 
@@ -1905,6 +1976,7 @@ class ChatController internal constructor(
     val entry = entryId.trim().takeIf { it.isNotEmpty() } ?: return null
     val snapshot = currentSessionActionSnapshot(sessionKey) ?: return null
     if (!canPerformMessageSessionAction(snapshot)) return null
+    val original = _messages.value.firstOrNull { it.entryId == entry }
     val mutationLease = beginOutboxSessionMutation(snapshot, expectedEventReason = null) ?: return null
     if (!isCurrentSessionAction(snapshot)) {
       cancelOutboxSessionMutation(snapshot, mutationLease)
@@ -1921,10 +1993,12 @@ class ChatController internal constructor(
       val createdKey = root.nonBlankString("sessionKey") ?: return@runOutboxSessionMutation null
       if (snapshot.gatewayScope != currentCacheScope()) return@runOutboxSessionMutation null
       if (!isCurrentSessionAction(snapshot)) refreshSessionsForCurrentWindow()
+      val editorAttachments = parseSessionEditorAttachments(root?.get("editorAttachments"))
       SessionForkResult(
         sessionKey = createdKey,
         editorText = root?.get("editorText").asStringOrNull(),
-        editorAttachments = parseSessionEditorAttachments(root?.get("editorAttachments")),
+        editorAttachments = editorAttachments,
+        editorAttachmentsIncomplete = sessionEditorAttachmentsIncomplete(root, editorAttachments, original),
       )
     }
   }
@@ -3613,6 +3687,11 @@ class ChatController internal constructor(
     val effectiveSessionKey = normalizeRequestedSessionKey(_sessionKey.value)
     if (effectiveSessionKey == "main" && _sessionOwnerAgentId.value == null) return false
     return expectedOwner.matches(cacheScope, effectiveSessionKey)
+  }
+
+  /** The composer keeps the message; this only tells the user why it was not sent. */
+  internal fun reportSendNotQueued(owner: ChatComposerOwner) {
+    if (isCurrentComposerOwner(owner)) updateLocalizedErrorText(chatOutboxQueueFailureText())
   }
 
   internal suspend fun sendMessageAwaitAcceptance(
@@ -9445,9 +9524,14 @@ class ChatController internal constructor(
       ),
     )
     scope.launch {
+      // Without its admission receipt, a sent command that the draft file still names would look
+      // unsent after a restart. The receipts may only go once the file has been rewritten.
+      val draftsErased = awaitDraftErasure()
+      // A send that passed its last check before this deletion finishes its insert under this lock.
+      historyPublicationMutex.withLock {}
       cacheMutationMutex.withLock {
         transcriptCache?.let { runCatching { it.deleteSession(cacheScope.gatewayId, ownerAgentId, sessionKey) } }
-        runCatching { commandOutbox.deleteForSession(cacheScope.gatewayId, sessionKey, ownerAgentId) }
+        runCatching { commandOutbox.deleteForSession(cacheScope.gatewayId, sessionKey, ownerAgentId, retainReceipts = !draftsErased) }
       }
       publishOutbox()
     }
@@ -10313,6 +10397,22 @@ private fun parseSessionEditorAttachments(value: JsonElement?): List<SessionEdit
     if (decoded.isEmpty() || decoded.size.toLong() > OUTBOX_MAX_COMMAND_ATTACHMENT_BYTES) return@mapNotNull null
     SessionEditorAttachment(mimeType = mimeType, data = data, fileName = attachment.nonBlankString("fileName"))
   } ?: emptyList()
+
+/**
+ * True unless every file is accounted for. Gateways that predate the warning say nothing, so the
+ * files shown in the original message count too.
+ */
+private fun sessionEditorAttachmentsIncomplete(
+  root: JsonObject?,
+  restored: List<SessionEditorAttachment>,
+  original: ChatMessage?,
+): Boolean {
+  val offered = root?.get("editorAttachments").asArrayOrNull()?.size ?: 0
+  val shown = original?.content.orEmpty().count { it.type in sentFileContentTypes }
+  return root?.get("editorAttachmentsIncomplete").asBooleanOrNull() == true || restored.size < maxOf(offered, shown)
+}
+
+private val sentFileContentTypes = setOf("image", "audio", "video", "file")
 
 private fun JsonElement?.asJsonNumberOrNull(): Double? =
   (this as? JsonPrimitive)

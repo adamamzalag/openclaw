@@ -53,6 +53,14 @@ class ChatCommandControlsTest {
   }
 
   @Test
+  fun everyMatchingCommandStaysAvailableBeyondTheFirstSix() {
+    val commands = List(12) { ChatCommandEntry(name = "plugin${it + 1}", description = "", textAliases = listOf("/plugin${it + 1}")) }
+
+    assertEquals(commands, matchingSlashCommands(input = "/", commands = commands))
+    assertEquals(commands, matchingSlashCommands(input = "/plugin", commands = commands))
+  }
+
+  @Test
   fun slashCommandSuggestionsStopAtArgumentWhitespace() {
     val command =
       ChatCommandEntry(
