@@ -7,16 +7,24 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Person
+import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutManager
 import android.net.Uri
+import android.os.Bundle
+import android.os.Looper
 import android.os.Parcel
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,6 +44,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadows.ShadowPendingIntent
+import org.robolectric.util.ReflectionHelpers
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
@@ -294,24 +303,12 @@ class ConversationNotificationsTest {
     val notification = notificationFor(travel)
     assertEquals("Trip plans", conversationTitle(notification))
     assertEquals("Arlona", senderName(notification))
-    val public = notification.publicVersion
-    assertEquals("OpenClaw", public.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-    assertEquals("Chat", public.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-    assertNull(public.shortcutId)
-    for (privateText in listOf("Trip plans", "Arlona", "Private itinerary")) {
-      assertFalse(public.extras.keySet().any { key -> publicExtra(public, key).contains(privateText) })
-    }
+    assertRedacted(notification.publicVersion)
 
-    // A Reply outcome has no session metadata, but still belongs to the same named chat.
     assertTrue(notifier.completeReply(replyFrom(notification), "Continue", ConversationNotificationReplyOutcome.Admitted) { true })
     val outcome = notificationFor(travel)
     assertEquals("Trip plans", outcome.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-    assertEquals(
-      "OpenClaw",
-      outcome.publicVersion.extras
-        .getCharSequence(Notification.EXTRA_TITLE)
-        .toString(),
-    )
+    assertRedacted(outcome.publicVersion)
   }
 
   @Test
@@ -395,16 +392,109 @@ class ConversationNotificationsTest {
     notifier.beginReply(target)
     ConversationReplyNotifier(context).cancel(target.toComposerOwner())
     assertTrue(notifier.completeReply(reply, "Keep this submitted reply", ConversationNotificationReplyOutcome.NotAdmitted) { true })
-    notifier.endReply(target)
+    notifier.endReply(reply, ConversationNotificationReplyOutcome.NotAdmitted)
 
-    assertTrue(
-      currentNotification()
-        .extras
-        .getCharSequence(Notification.EXTRA_BIG_TEXT)
-        .toString()
-        .contains("Keep this submitted reply"),
-    )
+    assertTrue(expandedText().contains("Keep this submitted reply"))
     notifier.cancel(target.toComposerOwner())
+    assertFalse(isPosted(target))
+  }
+
+  @Test
+  fun deferredCancelRunsOnceTheLastOverlappingReplyIsAdmitted() {
+    val notifier = ConversationReplyNotifier(context)
+    val reply = replyFrom(postAssistantReply(target, "Synthetic reply"))
+    repeat(2) { notifier.beginReply(target) }
+    notifier.cancel(target.toComposerOwner())
+
+    assertTrue(notifier.completeReply(reply, "Continue", ConversationNotificationReplyOutcome.Admitted) { true })
+    notifier.endReply(reply, ConversationNotificationReplyOutcome.Admitted)
+    assertTrue(isPosted(target))
+    notifier.endReply(reply, ConversationNotificationReplyOutcome.Admitted)
+
+    assertFalse(isPosted(target))
+    assertTrue(shadowOf(requireNotNull(reply.generation)).isCanceled)
+  }
+
+  @Test
+  fun deferredCancelKeepsTheTextOfAnUnsentReply() {
+    val notifier = ConversationReplyNotifier(context)
+    for (outcome in listOf(ConversationNotificationReplyOutcome.NotAdmitted, ConversationNotificationReplyOutcome.Unknown)) {
+      val reply = replyFrom(postAssistantReply(target, "Synthetic reply"))
+      notifier.beginReply(target)
+      notifier.cancel(target.toComposerOwner())
+      assertTrue(notifier.completeReply(reply, "Keep this submitted reply", outcome) { true })
+      notifier.endReply(reply, outcome)
+
+      assertTrue(expandedText().contains("Keep this submitted reply"))
+    }
+  }
+
+  @Test
+  fun deferredCancelSkipsNewerRepliesAndClosedConversations() {
+    val notifier = ConversationReplyNotifier(context)
+    val replaced = replyFrom(postAssistantReply(target, "Earlier assistant reply"))
+    notifier.beginReply(target)
+    notifier.cancel(target.toComposerOwner())
+    val newer = replyFrom(postAssistantReply(target.copy(runId = "run-43"), "Newer assistant reply"))
+    notifier.endReply(replaced, ConversationNotificationReplyOutcome.Admitted)
+    assertEquals("Newer assistant reply", currentNotification().extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+
+    var open = true
+    notifier.beginReply(newer.target)
+    notifier.cancel(target.toComposerOwner()) { open }
+    open = false
+    notifier.endReply(newer, ConversationNotificationReplyOutcome.Admitted)
+    assertTrue(isPosted(target))
+  }
+
+  @Test
+  fun failureOfAnOlderReplyDoesNotKeepTheNewerNoticeThatWasRead() {
+    val notifier = ConversationReplyNotifier(context)
+    val older = replyFrom(postAssistantReply(target, "Earlier assistant reply"))
+    notifier.beginReply(target)
+    postAssistantReply(target.copy(runId = "run-43"), "Newer assistant reply")
+    notifier.cancel(target.toComposerOwner())
+    notifier.endReply(older, ConversationNotificationReplyOutcome.NotAdmitted)
+
+    assertFalse(isPosted(target))
+  }
+
+  @Test
+  fun receiverHoldsTheNoticeBeforeItsReplyIsDispatched() {
+    val app = RuntimeEnvironment.getApplication() as NodeApp
+    val scheduler = TestCoroutineScheduler()
+    val originalScope = ReflectionHelpers.getField<CoroutineScope>(app, "runtimeScope")
+    val notification = postAssistantReply(target, "Synthetic reply")
+    try {
+      ReflectionHelpers.setField(app, "runtimeScope", CoroutineScope(StandardTestDispatcher(scheduler)))
+      sendInlineReply(notification)
+      ConversationReplyNotifier(context).cancel(target.toComposerOwner())
+      assertTrue(isPosted(target))
+
+      NodeForegroundService.stop(app)
+      scheduler.advanceUntilIdle()
+      assertTrue("A Reply that never settled keeps its notice", isPosted(target))
+      ConversationReplyNotifier(context).cancel(target.toComposerOwner())
+      assertFalse(isPosted(target))
+    } finally {
+      ReflectionHelpers.setField(app, "runtimeScope", originalScope)
+    }
+  }
+
+  @Test
+  fun receiverReleasesTheNoticeWhenDispatchFails() {
+    val app = RuntimeEnvironment.getApplication() as NodeApp
+    val originalScope = ReflectionHelpers.getField<CoroutineScope>(app, "runtimeScope")
+    val notification = postAssistantReply(target, "Synthetic reply")
+    try {
+      ReflectionHelpers.setField(app, "runtimeScope", null)
+      assertTrue(runCatching { sendInlineReply(notification) }.isFailure)
+    } finally {
+      ReflectionHelpers.setField(app, "runtimeScope", originalScope)
+    }
+
+    assertTrue(isPosted(target))
+    ConversationReplyNotifier(context).cancel(target.toComposerOwner())
     assertFalse(isPosted(target))
   }
 
@@ -417,7 +507,7 @@ class ConversationNotificationsTest {
   }
 
   @Test
-  fun openConversationClearsItsNotificationInTheForeground() =
+  fun onlyTheVisibleChatClearsItsNotification() =
     runBlocking {
       shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
       val prefs = SecurePrefs(context, context.getSharedPreferences("auto-clear-test", Context.MODE_PRIVATE))
@@ -443,18 +533,27 @@ class ConversationNotificationsTest {
         assertTrue(ConversationReplyNotifier(context).show(foreign.toComposerOwner(), foreign.runId, "Another Gateway"))
         assertEquals("Arlona", senderName(notificationFor(trip)))
 
-        // Selecting in the background, as an inline Reply does, is not reading.
         runtime.switchChatSession(garden.sessionKey, "main")
         runtime.switchChatSession(trip.sessionKey, "main")
         assertTrue(listOf(trip, garden, recipes, foreign).all(::isPosted))
 
         runtime.setForeground(true)
-        gateway.await { !isPosted(trip) }
-        assertTrue(listOf(garden, recipes, foreign).all(::isPosted))
+        runtime.switchChatSession(recipes.sessionKey, "main")
+        delay(200)
+        assertTrue("Another tab is not the chat", listOf(trip, garden, recipes, foreign).all(::isPosted))
+
+        runtime.setChatVisible(true)
+        gateway.await { !isPosted(recipes) }
+        assertTrue(listOf(trip, garden, foreign).all(::isPosted))
 
         runtime.switchChatSession(garden.sessionKey, "main")
         gateway.await { !isPosted(garden) }
-        assertTrue(listOf(recipes, foreign).all(::isPosted))
+        assertTrue(listOf(trip, foreign).all(::isPosted))
+
+        runtime.setChatVisible(false)
+        runtime.switchChatSession(trip.sessionKey, "main")
+        delay(200)
+        assertTrue(listOf(trip, foreign).all(::isPosted))
       } finally {
         gateway.close()
       }
@@ -711,11 +810,30 @@ class ConversationNotificationsTest {
       ?.name
       .toString()
 
+  private fun expandedText(): String = currentNotification().extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+
   @Suppress("DEPRECATION")
-  private fun publicExtra(
-    notification: Notification,
-    key: String,
-  ): String = notification.extras.get(key).toString()
+  private fun assertRedacted(public: Notification) {
+    val extras = public.extras.keySet().associateWith { key -> public.extras.get(key) }
+    assertEquals(
+      mapOf(Notification.EXTRA_TITLE to "OpenClaw", Notification.EXTRA_TEXT to "Chat"),
+      extras.filterValues { it is CharSequence }.mapValues { (_, value) -> value.toString() },
+    )
+    val containers = extras.filterValues { it is Bundle || it is Array<*> || it is Collection<*> || it is Person || it is PendingIntent }
+    assertEquals(emptySet<String>(), containers.keys)
+    assertNull(public.tickerText)
+    assertNull(public.shortcutId)
+    assertNull(public.locusId)
+    assertNull(public.actions)
+  }
+
+  private fun sendInlineReply(notification: Notification) {
+    val action = notification.actions.single()
+    val results = Bundle().apply { putCharSequence(action.remoteInputs.single().resultKey, "Synthetic inline reply") }
+    val fillIn = Intent().also { RemoteInput.addResultsToIntent(action.remoteInputs, it, results) }
+    action.actionIntent.send(context, 0, fillIn)
+    shadowOf(Looper.getMainLooper()).idle()
+  }
 
   private fun notificationManager(): NotificationManager = context.getSystemService(NotificationManager::class.java)
 }

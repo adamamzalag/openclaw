@@ -101,6 +101,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.window.layout.DisplayFeature
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -196,6 +197,16 @@ fun ShellScreen(
           viewModel.setVoiceScreenActive(conversationScreenActive)
         }
         conversationScreenWasActive = conversationScreenActive
+      }
+
+      val pendingConversationNavigations by viewModel.pendingConversationNavigations.collectAsState()
+      val shellUnobstructed =
+        !commandOpen && pendingTrust == null && gatewayAddition == null &&
+          (permanentSidebar || (sidebarDrawerState.currentValue == DrawerValue.Closed && sidebarDrawerState.targetValue == DrawerValue.Closed))
+      // Resume follows onNewIntent, so a tapped notification is already pending before the previous chat counts as read.
+      LifecycleResumeEffect(nav.activeTab, shellUnobstructed, requestedHomeDestination, pendingConversationNavigations, runtimeInitialized) {
+        viewModel.setChatVisible(nav.activeTab == Tab.Chat && shellUnobstructed)
+        onPauseOrDispose { viewModel.setChatVisible(false) }
       }
 
       BackHandler(
@@ -316,9 +327,7 @@ fun ShellScreen(
                 onOpenDashboard = nav::openSessionDashboard,
                 onOpenGatewaySettings = { nav.openSettingsRoute(SettingsRoute.Gateway) },
                 onOpenProvidersModels = { nav.openDetailTab(Tab.ProvidersModels) },
-                allowDesktopHandoffPresentation =
-                  !commandOpen && pendingTrust == null && gatewayAddition == null &&
-                    (permanentSidebar || (sidebarDrawerState.currentValue == DrawerValue.Closed && sidebarDrawerState.targetValue == DrawerValue.Closed)),
+                allowDesktopHandoffPresentation = shellUnobstructed,
               )
             }
 

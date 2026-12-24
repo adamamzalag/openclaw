@@ -401,27 +401,54 @@ internal class ConversationReplyNotifier(
       }
     }
 
-  /** Clears a conversation's notice and retires its publication, unless a Reply still needs it to report its outcome. */
   fun cancel(
     owner: ChatComposerOwner,
     isCurrent: () -> Boolean = { true },
   ) {
     synchronized(publicationLock) {
-      // The run is not part of the conversation identity that owns the notice.
       val target = ConversationNotificationTarget.from(owner, runId = "any") ?: return
-      if (!isCurrent() || target.conversationDigest in repliesInFlight) return
-      publicationGeneration(target, PendingIntent.FLAG_NO_CREATE)?.cancel()
-      notificationManager().cancel(target.notificationTag, conversationNotificationId)
+      if (!isCurrent()) return
+      val generation = publicationGeneration(target, PendingIntent.FLAG_NO_CREATE)
+      val replies = repliesInFlight[target.conversationDigest]
+      if (replies == null) {
+        clear(target, generation)
+      } else {
+        replies.deferredCancel = DeferredCancel(generation, isCurrent)
+      }
     }
   }
 
-  /** Sending a Reply selects its conversation; hold the notice so a failure can still return the typed text. */
   fun beginReply(target: ConversationNotificationTarget) {
-    synchronized(publicationLock) { repliesInFlight += target.conversationDigest }
+    synchronized(publicationLock) { repliesInFlight.getOrPut(target.conversationDigest) { RepliesInFlight() }.count++ }
   }
 
-  fun endReply(target: ConversationNotificationTarget) {
-    synchronized(publicationLock) { repliesInFlight -= target.conversationDigest }
+  /** A null [outcome] means the Reply never settled, so its notice is kept like a failed one. */
+  fun endReply(
+    notificationReply: ConversationNotificationReply,
+    outcome: ConversationNotificationReplyOutcome?,
+  ) {
+    synchronized(publicationLock) {
+      val target = notificationReply.target
+      val replies = repliesInFlight[target.conversationDigest] ?: return
+      val generation = publicationGeneration(target, PendingIntent.FLAG_NO_CREATE)
+      if (outcome != ConversationNotificationReplyOutcome.Admitted && notificationReply.generation == generation) {
+        replies.unsentGeneration = generation
+      }
+      replies.count--
+      if (replies.count > 0) return
+      repliesInFlight.remove(target.conversationDigest)
+      val deferred = replies.deferredCancel ?: return
+      if (deferred.generation != generation || replies.unsentGeneration == generation || !deferred.isCurrent()) return
+      clear(target, generation)
+    }
+  }
+
+  private fun clear(
+    target: ConversationNotificationTarget,
+    generation: PendingIntent?,
+  ) {
+    generation?.cancel()
+    notificationManager().cancel(target.notificationTag, conversationNotificationId)
   }
 
   fun completeReply(
@@ -557,7 +584,6 @@ internal class ConversationReplyNotifier(
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-  /** The shortcut keeps the last known title for replies that arrive without session metadata. */
   private fun conversationTitle(
     target: ConversationNotificationTarget,
     session: ChatSessionEntry? = null,
@@ -629,12 +655,23 @@ internal class ConversationReplyNotifier(
 
   private fun notificationManager(): NotificationManager = context.getSystemService(NotificationManager::class.java)
 
+  private class DeferredCancel(
+    val generation: PendingIntent?,
+    val isCurrent: () -> Boolean,
+  )
+
+  private class RepliesInFlight {
+    var count = 0
+    var unsentGeneration: PendingIntent? = null
+    var deferredCancel: DeferredCancel? = null
+  }
+
   private companion object {
     // Android enqueues notifications asynchronously; rotate and check generations in the same owner as every effect.
     val publicationLock = Any()
 
-    // One entry per Reply, guarded by publicationLock: a conversation can have several.
-    val repliesInFlight = mutableListOf<String>()
+    // Guarded by publicationLock.
+    val repliesInFlight = mutableMapOf<String, RepliesInFlight>()
   }
 }
 
@@ -659,46 +696,64 @@ class ConversationReplyReceiver : BroadcastReceiver() {
       pendingResult.finish()
       return
     }
-    val isCurrent = NodeForegroundService.resume(context, startNow = false)
-    runCatching { NodeForegroundService.start(context) }
     val notifier = ConversationReplyNotifier(context.applicationContext)
-    app.launchRuntimeTask {
-      notifier.beginReply(target)
-      try {
-        val idempotencyKey = conversationNotificationReplyIdempotencyKey(target)
-        var runtime: NodeRuntime? = null
-        val outcome =
-          sendConversationNotificationReplyWithRecovery(
-            timeoutMs = replyTimeoutMs,
-            send = {
-              if (!isCurrent()) {
-                false
-              } else {
-                val resolvedRuntime = app.ensureBackgroundRuntime()
-                runtime = resolvedRuntime
-                resolvedRuntime.sendConversationNotificationReply(
-                  target = target,
-                  reply = reply,
-                  idempotencyKey = idempotencyKey,
-                  isCurrent = isCurrent,
-                )
-              }
-            },
-            wasAdmitted = {
-              runtime?.chat?.wasOutboxCommandAdmitted(idempotencyKey)
-            },
-          )
-        runCatching {
-          if (!notifier.completeReply(notificationReply, reply, outcome, isCurrent)) {
-            Log.i("OpenClaw", "Inline Reply ${outcome.name}: notification update skipped")
-          }
-        }.onFailure {
-          Log.w("OpenClaw", "Inline Reply notification update failed")
+    notifier.beginReply(target)
+    try {
+      val isCurrent = NodeForegroundService.resume(context, startNow = false)
+      runCatching { NodeForegroundService.start(context) }
+      app.launchRuntimeTask { deliver(app, notifier, notificationReply, reply, isCurrent, pendingResult) }
+    } catch (err: Throwable) {
+      notifier.endReply(notificationReply, outcome = null)
+      pendingResult.finish()
+      throw err
+    }
+  }
+
+  private suspend fun deliver(
+    app: NodeApp,
+    notifier: ConversationReplyNotifier,
+    notificationReply: ConversationNotificationReply,
+    reply: String,
+    isCurrent: () -> Boolean,
+    pendingResult: PendingResult,
+  ) {
+    val target = notificationReply.target
+    var settled: ConversationNotificationReplyOutcome? = null
+    try {
+      val idempotencyKey = conversationNotificationReplyIdempotencyKey(target)
+      var runtime: NodeRuntime? = null
+      val outcome =
+        sendConversationNotificationReplyWithRecovery(
+          timeoutMs = replyTimeoutMs,
+          send = {
+            if (!isCurrent()) {
+              false
+            } else {
+              val resolvedRuntime = app.ensureBackgroundRuntime()
+              runtime = resolvedRuntime
+              resolvedRuntime.sendConversationNotificationReply(
+                target = target,
+                reply = reply,
+                idempotencyKey = idempotencyKey,
+                isCurrent = isCurrent,
+              )
+            }
+          },
+          wasAdmitted = {
+            runtime?.chat?.wasOutboxCommandAdmitted(idempotencyKey)
+          },
+        )
+      settled = outcome
+      runCatching {
+        if (!notifier.completeReply(notificationReply, reply, outcome, isCurrent)) {
+          Log.i("OpenClaw", "Inline Reply ${outcome.name}: notification update skipped")
         }
-      } finally {
-        notifier.endReply(target)
-        pendingResult.finish()
+      }.onFailure {
+        Log.w("OpenClaw", "Inline Reply notification update failed")
       }
+    } finally {
+      notifier.endReply(notificationReply, settled)
+      pendingResult.finish()
     }
   }
 }

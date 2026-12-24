@@ -1522,6 +1522,66 @@ class NodeForegroundServiceTest {
       }.joinAll()
   }
 
+  @Test
+  @Config(shadows = [ServiceRuntimePrefsShadow::class])
+  fun openingOneChatNotificationKeepsThePreviouslySelectedChatUnread() {
+    val app = RuntimeEnvironment.getApplication() as NodeApp
+    Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    app.prefs.setManualTls(false)
+    app.prefs.setOnboardingCompleted(false)
+    val runtime = app.ensureBackgroundRuntime()
+    val viewModel = MainViewModel(app, app.prefs, SavedStateHandle())
+    val viewModels = ViewModelStore().apply { put("unread", viewModel) }
+    val controller = Robolectric.buildService(NodeForegroundService::class.java).create()
+    val gateway = lifetimeGateway(hello = ::bootstrapHello)
+    val endpoint = GatewayEndpoint.manual("127.0.0.1", gateway.port)
+    val selected = ConversationNotificationTarget(endpoint.stableId, "main", "agent:main:selected", "run-selected")
+    val tapped = ConversationNotificationTarget(endpoint.stableId, "main", "agent:main:tapped", "run-tapped")
+    val manager = app.getSystemService(NotificationManager::class.java)
+    val configMutex = ReflectionHelpers.getField<Mutex>(viewModel, "gatewayConfigOperationMutex")
+
+    fun isPosted(target: ConversationNotificationTarget) = manager.activeNotifications.any { it.tag == target.notificationTag }
+
+    try {
+      viewModel.connect(endpoint, null, "synthetic-bootstrap-token", null)
+      drainWithMainLooper {
+        withTimeout(10_000) {
+          runtime.gatewayConnectionDisplay.first { it.isConnected && runtime.nodeConnected.value }
+          runtime.gatewayConnectionHandoff.first { !it.pending }
+        }
+      }
+      runtime.switchChatSession(selected.sessionKey, selected.agentId)
+      for (target in listOf(selected, tapped)) {
+        assertTrue(ConversationReplyNotifier(app).show(target.toComposerOwner(), target.runId, "Synthetic reply"))
+      }
+
+      runBlocking { configMutex.lock() }
+      viewModel.setForeground(true)
+      viewModel.openConversationNotification(tapped)
+      viewModel.setChatVisible(true)
+      assertFalse("The previous chat is not read while the tapped one is opening", runtime.chatVisible.value)
+      configMutex.unlock()
+      drainWithMainLooper {
+        withTimeout(10_000) {
+          viewModel.requestedHomeDestination.first { it == HomeDestination.Chat }
+          viewModel.pendingConversationNavigations.first { it == 0 }
+        }
+      }
+      viewModel.setChatVisible(true)
+      assertFalse("The shell has not applied the destination yet", runtime.chatVisible.value)
+      assertTrue(isPosted(selected) && isPosted(tapped))
+
+      viewModel.clearRequestedHomeDestination()
+      viewModel.setChatVisible(true)
+      drainWithMainLooper { withTimeout(10_000) { while (isPosted(tapped)) delay(1) } }
+      assertTrue(isPosted(selected))
+    } finally {
+      if (configMutex.isLocked) runCatching { configMutex.unlock() }
+      listOf(selected, tapped).forEach { manager.cancel(it.notificationTag, 1) }
+      closeNotificationViewModelFixture(viewModels, viewModel, controller, app, gateway)
+    }
+  }
+
   private enum class EstablishedConnectionAction { Onboarding, Notification, Forget }
 
   private fun assertEstablishedConnectionSurvives(action: EstablishedConnectionAction) {

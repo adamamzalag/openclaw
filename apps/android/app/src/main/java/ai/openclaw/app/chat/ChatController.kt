@@ -3668,16 +3668,22 @@ class ChatController internal constructor(
         mainSessionKey = appliedMainSessionKey,
       )
 
-  /** Reads the selected conversation under the owner that its reply notifications use. */
-  internal fun selectedConversationOwner(): ChatComposerOwner? =
-    synchronized(gatewayScopeApplyLock) {
-      resolveChatComposerRoutingOwner(
-        gatewayStableId = currentCacheScope()?.gatewayId,
-        gatewayDefaultAgentId = _sessionOwnerAgentId.value ?: effectiveDefaultAgentId(),
-        sessionKey = normalizeRequestedSessionKey(_sessionKey.value),
-        mainSessionKey = appliedMainSessionKey,
-      )
-    }
+  internal fun selectedConversationOwner(): ChatComposerOwner? = synchronized(gatewayScopeApplyLock) { resolveSelectedConversationOwner() }
+
+  // Lock-free: reply publication takes the notifier's lock under gatewayScopeApplyLock, and the notifier calls this
+  // under its own. Selection advances its generation before its key, so the generation must be read last.
+  internal fun isSelectedConversation(
+    owner: ChatComposerOwner,
+    generation: Long,
+  ): Boolean = resolveSelectedConversationOwner() == owner && chatSelectionGeneration.value == generation
+
+  private fun resolveSelectedConversationOwner(): ChatComposerOwner? =
+    resolveChatComposerRoutingOwner(
+      gatewayStableId = currentCacheScope()?.gatewayId,
+      gatewayDefaultAgentId = _sessionOwnerAgentId.value ?: effectiveDefaultAgentId(),
+      sessionKey = normalizeRequestedSessionKey(_sessionKey.value),
+      mainSessionKey = appliedMainSessionKey,
+    )
 
   private fun currentChatComposerRoutingOwner(): ChatComposerOwner? =
     resolveChatComposerRoutingOwner(

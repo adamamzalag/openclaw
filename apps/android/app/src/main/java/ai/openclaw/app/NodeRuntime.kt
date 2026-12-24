@@ -1363,6 +1363,8 @@ class NodeRuntime internal constructor(
 
   private val _isForeground = MutableStateFlow(initialForeground)
   val isForeground: StateFlow<Boolean> = _isForeground.asStateFlow()
+  private val chatVisibleState = MutableStateFlow(false)
+  internal val chatVisible: StateFlow<Boolean> = chatVisibleState.asStateFlow()
 
   private data class TalkPttOwnership(
     val captureId: String,
@@ -2056,13 +2058,21 @@ class NodeRuntime internal constructor(
 
   private suspend fun clearOpenConversationNotifications() {
     val notifier = ConversationReplyNotifier(appContext)
-    combine(_isForeground, gatewayConnectionHandoff, chat.selectionGeneration, chat.composerDefaultAgentOwner) { foreground, handoff, _, _ ->
-      handoff.takeIf { foreground && !it.pending }
-    }.collect { handoff ->
-      if (handoff == null) return@collect
+    combine(
+      _isForeground,
+      chatVisibleState,
+      gatewayConnectionHandoff,
+      chat.selectionGeneration,
+      chat.composerDefaultAgentOwner,
+    ) { foreground, visible, handoff, generation, _ ->
+      (handoff to generation).takeIf { foreground && visible && !handoff.pending }
+    }.collect { selection ->
+      val (handoff, generation) = selection ?: return@collect
       val owner = chat.selectedConversationOwner() ?: return@collect
-      // Recheck at the notifier: a reply posted after leaving, or for another Gateway, is still unread.
-      notifier.cancel(owner) { _isForeground.value && gatewayConnectionHandoff.value == handoff }
+      notifier.cancel(owner) {
+        chatVisibleState.value && _isForeground.value && gatewayConnectionHandoff.value == handoff &&
+          chat.isSelectedConversation(owner, generation)
+      }
     }
   }
 
@@ -3847,6 +3857,10 @@ class NodeRuntime internal constructor(
         end = normalizedEnd,
       )
     }
+  }
+
+  internal fun setChatVisible(visible: Boolean) {
+    chatVisibleState.value = visible
   }
 
   fun setVoiceScreenActive(active: Boolean) {

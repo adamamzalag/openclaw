@@ -33,7 +33,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -58,6 +60,58 @@ class ShellGatewayNavigationTest {
   @Test
   fun manageGatewaysReturnsToOriginWithHeaderBack() {
     verifyGatewayReturn(gatewayCount = 2, systemBack = false)
+  }
+
+  @Test
+  fun onlyAnUnobstructedChatTabCountsAsVisible() {
+    val app = RuntimeEnvironment.getApplication() as NodeApp
+    val originalRuntime = app.peekRuntime()
+    val prefs = SecurePrefs(app, app.getSharedPreferences("shell-chat-visible-${UUID.randomUUID()}", Context.MODE_PRIVATE))
+    AndroidScreenshotFixture.configure(AndroidScreenshotScene.Settings)
+    val runtime = NodeRuntime(app, prefs, NodeRuntimeMode.ScreenshotFixture)
+    bindNodeRuntimeTestFixture(app, runtime)
+    val model = MainViewModel(app, prefs, SavedStateHandle())
+    val models = ViewModelStore().apply { put("shell-chat-visible", model) }
+    val mounted = mutableStateOf(true)
+
+    val originalAutoAdvance = composeRule.mainClock.autoAdvance
+
+    fun pumpFrames() {
+      composeRule.mainClock.advanceTimeBy(250L)
+      composeRule.waitForIdle()
+    }
+
+    fun open(destination: HomeDestination) {
+      composeRule.runOnUiThread { model.requestHomeDestination(destination) }
+      pumpFrames()
+    }
+
+    try {
+      composeRule.mainClock.autoAdvance = false
+      model.enterScreenshotFixtureMode(AndroidScreenshotScene.Settings)
+      composeRule.setContent { if (mounted.value) ShellScreen(viewModel = model) }
+      pumpFrames()
+      assertFalse(runtime.chatVisible.value)
+
+      open(HomeDestination.Chat)
+      assertTrue(runtime.chatVisible.value)
+      open(HomeDestination.Connect)
+      assertFalse(runtime.chatVisible.value)
+      open(HomeDestination.Chat)
+      assertTrue(runtime.chatVisible.value)
+
+      composeRule.runOnUiThread { mounted.value = false }
+      pumpFrames()
+      assertFalse(runtime.chatVisible.value)
+    } finally {
+      composeRule.runOnUiThread { mounted.value = false }
+      composeRule.mainClock.advanceTimeByFrame()
+      composeRule.mainClock.autoAdvance = originalAutoAdvance
+      models.clear()
+      bindNodeRuntimeTestFixture(app, originalRuntime)
+      closeNodeRuntimeTestFixture(runtime)
+      AndroidScreenshotFixture.configure(AndroidScreenshotScene.Home)
+    }
   }
 
   private fun verifyGatewayReturn(
