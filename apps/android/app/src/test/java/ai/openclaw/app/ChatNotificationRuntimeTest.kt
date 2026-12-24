@@ -354,6 +354,55 @@ class ChatNotificationRuntimeTest {
     }
 
   @Test
+  fun outsideAppChoiceSilencesRepliesButNeverApprovalsOrQuestions() =
+    withRuntime {
+      val alerts = connectForAttention()
+      val outside = "agent:main:telegram:direct:42"
+      val requests = listOf(Alert("approval", "main", outside), Alert("question", "main", outside))
+      choose { ChatNotificationPreferences(sessionScope = ChatNotificationSessionScope.All) }
+      finishReply(outside, "outside-off")
+      finishReply("agent:main:adam", "ordinary")
+      await { postedReplies() == listOf("ordinary") }
+      notifications().cancelAll()
+      assertEquals(requests, alerts.postedFrom(requests))
+
+      choose { it.copy(outsideAppAlertsEnabled = true) }
+      finishReply(outside, "outside-on")
+      await { postedReplies() == listOf("outside-on") }
+    }
+
+  @Test
+  fun previewsUseTheRunSummaryOrABriefUnlessTurnedOff() =
+    withRuntime {
+      connect()
+      awaitViewer("adam")
+      await { runtime.chat.reactionViewerId.value == "adam" }
+      var digest = """{"runId":"run-**One**","headline":"Waiting for your approval","health":"waiting-on-user"}"""
+      val answer = respond
+      respond = { request ->
+        if (request.isFactsLookup()) {
+          """{"sessions":[{"key":"agent:main:adam","agentId":"main","sessionId":"s","hiddenFromInvolvingMe":false,"observerDigest":$digest}]}"""
+        } else {
+          answer(request)
+        }
+      }
+      finishReply("agent:main:adam", "**One**")
+      await { postedReplies() == listOf("Waiting for your approval") }
+
+      digest = """{"runId":"run-**Two**","headline":"Running tests","health":"on-track"}"""
+      finishReply("agent:main:adam", "**Two**")
+      await { postedReplies() == listOf("Two") }
+
+      digest = """{"runId":"run-**Two**","headline":"Older run","health":"done"}"""
+      finishReply("agent:main:adam", "**Three**")
+      await { postedReplies() == listOf("Three") }
+
+      choose { it.copy(compactPreviewsEnabled = false) }
+      finishReply("agent:main:adam", "**Four**")
+      await { postedReplies() == listOf("**Four**") }
+    }
+
+  @Test
   fun disconnectFallbackStaysSilentWhenChatIsMutedDuringFactsLookup() =
     withRuntime {
       connect()

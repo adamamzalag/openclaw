@@ -2,6 +2,7 @@ package ai.openclaw.app
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.util.Locale
 
 internal enum class ChatNotificationCategory {
   Reply,
@@ -37,6 +38,8 @@ internal data class ChatNotificationPreferences(
   val sessionScope: ChatNotificationSessionScope = ChatNotificationSessionScope.InvolvingMe,
   val allowedAgentIds: Set<String> = emptySet(),
   val mutedSessionKeys: Set<String> = emptySet(),
+  val outsideAppAlertsEnabled: Boolean = false,
+  val compactPreviewsEnabled: Boolean = true,
 )
 
 internal data class ChatNotificationSettings(
@@ -68,6 +71,52 @@ private val incognitoSessionKeyPattern =
 
 internal fun isIncognitoChatSessionKey(sessionKey: String): Boolean = incognitoSessionKeyPattern.matches(sessionKey)
 
+private val outsidePeerKinds = setOf("channel", "direct", "dm", "group")
+private val internalSessionRoots =
+  setOf(
+    "a2a",
+    "acp",
+    "agent",
+    "app",
+    "boot",
+    "channel",
+    "cron",
+    "dashboard",
+    "direct",
+    "dm",
+    "explicit",
+    "group",
+    "harness",
+    "heartbeat",
+    "hook",
+    "internal-session-effects",
+    "main",
+    "node",
+    "run",
+    "sessions_send",
+    "subagent",
+    "thread",
+    "topic",
+    "voice",
+    "webchat",
+    "webhook",
+  )
+
+/** Mirrors the Gateway's channel peer key shapes. A stored delivery channel can outlive the outside turn that set it. */
+internal fun isOutsideMessagingSessionKey(sessionKey: String): Boolean {
+  val segments =
+    sessionKey
+      .trim()
+      .lowercase(Locale.ROOT)
+      .substringBeforeLast(":thread:")
+      .split(':')
+  val parts = if (segments.first() == "agent") segments.drop(2) else segments
+  val channel = parts.firstOrNull()
+  if (channel.isNullOrBlank() || channel in internalSessionRoots || channel.startsWith("node-")) return false
+  if (parts.size >= 3 && parts[1] in outsidePeerKinds) return parts[2].isNotBlank()
+  return parts.size >= 4 && parts[1].isNotBlank() && parts[2] in outsidePeerKinds && parts[3].isNotBlank()
+}
+
 private fun ChatNotificationEvent.sessionBelongsToAgent(): Boolean = !sessionKey.trimStart().startsWith("agent:", ignoreCase = true) || resolveAgentIdFromMainSessionKey(sessionKey) == agentId
 
 /** The choices that need no conversation. An event without an agent cannot pass an agent filter. */
@@ -94,6 +143,7 @@ internal fun shouldNotifyChatEvent(
   if (event.agentId.isBlank() || event.sessionKey.isBlank() || isIncognitoChatSessionKey(event.sessionKey) || !event.sessionBelongsToAgent()) return false
   if (!allowsChatNotification(policy, event.category, event.agentId)) return false
   if (chatNotificationSessionKey(event.agentId, event.sessionKey) in policy.mutedSessionKeys) return false
+  if (event.category == ChatNotificationCategory.Reply && !policy.outsideAppAlertsEnabled && isOutsideMessagingSessionKey(event.sessionKey)) return false
   return when (policy.sessionScope) {
     ChatNotificationSessionScope.All -> true
     ChatNotificationSessionScope.InvolvingMe -> involvement != ChatNotificationInvolvement.Unverified
