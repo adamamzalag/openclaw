@@ -278,10 +278,18 @@ class NotificationSettingsScreenTest {
   }
 
   @Test
-  fun outsideAppAlertsStartOffAndCompactPreviewsStartOn() {
+  fun outsideAndWorkerAlertsStartOffAndCompactPreviewsStartOn() {
     showNotificationSettings()
 
     composeRule.onNodeWithText("Telegram, WhatsApp, and similar replies alert only in those apps.").performScrollTo().assertExists()
+    val workers = composeRule.onNodeWithText("Alert for helper and background workers")
+    workers.performScrollTo().assertIsOff()
+    composeRule.onNodeWithText("Subagents, child workers, and background runs stay silent so only main chats alert you.").assertExists()
+    workers.performClick().assertIsOn()
+    composeRule.onNodeWithText("Also alert when individual helper, subagent, or background worker sessions finish.").assertExists()
+    assertTrue(savedChatPreferences().helperWorkerAlertsEnabled)
+    workers.performClick().assertIsOff()
+    assertFalse(savedChatPreferences().helperWorkerAlertsEnabled)
     composeRule
       .onNodeWithText("Alert for outside messaging apps")
       .assertIsOff()

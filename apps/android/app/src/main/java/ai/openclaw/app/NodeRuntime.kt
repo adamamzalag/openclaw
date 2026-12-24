@@ -2181,6 +2181,7 @@ class NodeRuntime internal constructor(
     INVOLVEMENT_UNVERIFIED,
     EXCLUDED_CHAT,
     SESSION_ID_MISMATCH,
+    ALREADY_READ,
     CHECK_TIMEOUT,
     NOTIFY_FAILED,
   }
@@ -2243,7 +2244,22 @@ class NodeRuntime internal constructor(
     val category = ChatNotificationCategory.Reply
     val allowed = chatNotificationSettingsState.value
     val source = notificationConnection
-    val lookup = source?.lookup(owner) ?: NotificationSessionLookup.Unavailable
+    val lookup = source?.lookup(owner, allowed?.preferences) ?: NotificationSessionLookup.Unavailable
+    if (lookup !is NotificationSessionLookup.Resolved && allowed?.preferences?.helperWorkerAlertsEnabled != true &&
+      session != null &&
+      isWorkerSession(
+        isBackground = session.isBackground,
+        subagentRunState = session.subagentRunState,
+        spawnDepth = session.spawnDepth,
+        createdVia = session.createdVia,
+        parentSessionKey = session.parentSessionKey,
+        spawnedBy = session.spawnedBy,
+        sidebarRoot = session.sidebarRoot,
+      )
+    ) {
+      category.skip(NotificationSkip.POLICY_DENIED)
+      return
+    }
     if (excludesAllowedChat(lookup, allowed)) {
       category.skip(NotificationSkip.EXCLUDED_CHAT)
       return
@@ -2251,6 +2267,10 @@ class NodeRuntime internal constructor(
     val facts = (lookup as? NotificationSessionLookup.Resolved)?.facts?.takeIf { source?.isCurrent() == true }
     if (facts != null && session?.sessionId != null && session.sessionId != facts.sessionId) {
       category.skip(NotificationSkip.SESSION_ID_MISMATCH)
+      return
+    }
+    if (facts?.lastRunId == runId && facts.isRead) {
+      category.skip(NotificationSkip.ALREADY_READ)
       return
     }
     val connection = source.takeIf { facts != null }
@@ -2295,6 +2315,7 @@ class NodeRuntime internal constructor(
     val current = chatNotificationSettingsState.value ?: return false
     // Involvement was checked for the scope in force then; a narrower one needs its own check.
     return current.scope == allowed?.scope && current.preferences.sessionScope == allowed.preferences.sessionScope &&
+      current.preferences.helperWorkerAlertsEnabled == allowed.preferences.helperWorkerAlertsEnabled &&
       shouldNotifyChatEvent(current.preferences, event, ChatNotificationInvolvement.Involved)
   }
 
@@ -2304,7 +2325,7 @@ class NodeRuntime internal constructor(
     settings: ChatNotificationSettings?,
   ): Boolean =
     when (lookup) {
-      NotificationSessionLookup.Incognito, NotificationSessionLookup.AgentMismatch -> true
+      NotificationSessionLookup.Incognito, NotificationSessionLookup.AgentMismatch, NotificationSessionLookup.SilencedWorker -> true
       NotificationSessionLookup.ConfirmedHiddenOrExcluded -> settings?.preferences?.sessionScope != ChatNotificationSessionScope.All
       NotificationSessionLookup.Unavailable, is NotificationSessionLookup.Resolved -> false
     }
@@ -6683,6 +6704,13 @@ class NodeRuntime internal constructor(
       }
     }
     if (event == "sessions.changed" || event == "seqGap") chatNotificationViewerOwner?.involvement?.invalidate()
+    if (event == "sessions.changed") {
+      val source = notificationConnection
+      if (source != null) {
+        val update = parseJsonParamsObject(payloadJson)?.notificationSessionChange(source.lease.endpointStableId)
+        if (update != null) ConversationReplyNotifier(appContext).syncRead(source, update) { notificationConnection === source }
+      }
+    }
     if (event == "update.available") {
       _gatewayUpdateAvailable.value = parseGatewayUpdateAvailable(payloadJson)
     }

@@ -95,6 +95,20 @@ class ChatNotificationPolicyTest {
   }
 
   @Test
+  fun workersNeedOptInForRepliesButNotRequests() {
+    val enabled = everyChat.copy(helperWorkerAlertsEnabled = true)
+    listOf("cron:job:run:1", "subagent:child", "heartbeat:run", "main:heartbeat", "hook:mail", "boot:1", "webhook:post", "acp:direct:1", "harness:1", "internal-session-effects:1").forEach { suffix ->
+      for (key in listOf(suffix, "agent:arlona:$suffix")) {
+        val worker = reply.copy(sessionKey = key)
+        assertFalse(key, notifies(everyChat, worker))
+        assertTrue(key, notifies(enabled, worker))
+        assertTrue(key, notifies(everyChat, worker.copy(category = ChatNotificationCategory.Approval)))
+        assertTrue(key, notifies(everyChat, worker.copy(category = ChatNotificationCategory.Question)))
+      }
+    }
+  }
+
+  @Test
   fun ordinaryChatsIgnoreTheOutsideAppChoice() {
     listOf(
       "main",
@@ -109,9 +123,7 @@ class ChatNotificationPolicyTest {
       "agent:arlona:node-0123456789ab",
       "agent:arlona:node-0123456789ab:group:42",
       "agent:arlona:node-0123456789ab:default:channel:42",
-      "agent:arlona:cron:job:run:1",
-      "agent:arlona:subagent:78fd8a87",
-      "agent:arlona:acp:direct:1",
+      "agent:arlona:dashboard:subagent-notes",
       "agent:arlona:telegram",
       "agent:arlona:telegram:group:",
       "agent:arlona:slack:default:channel:",
@@ -324,6 +336,7 @@ class ChatNotificationPolicyTest {
         mutedSessionKeys = setOf("agent:arlona:main"),
         outsideAppAlertsEnabled = true,
         compactPreviewsEnabled = false,
+        helperWorkerAlertsEnabled = true,
       )
     prefs(store).saveChatNotificationPreferences(adam, chosen)
 

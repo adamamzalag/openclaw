@@ -150,6 +150,19 @@ private fun ChatNotificationDeliveryPanel(
           onCheckedChange = { checked -> edit { it.copy(outsideAppAlertsEnabled = checked) } },
         ),
         SettingsToggleRow(
+          title = nativeString("Alert for helper and background workers"),
+          subtitle =
+            if (preferences.helperWorkerAlertsEnabled) {
+              nativeString("Also alert when individual helper, subagent, or background worker sessions finish.")
+            } else {
+              nativeString("Subagents, child workers, and background runs stay silent so only main chats alert you.")
+            },
+          icon = Icons.Default.SmartToy,
+          checked = preferences.helperWorkerAlertsEnabled,
+          wrapText = true,
+          onCheckedChange = { checked -> edit { it.copy(helperWorkerAlertsEnabled = checked) } },
+        ),
+        SettingsToggleRow(
           title = nativeString("Compact notification previews"),
           subtitle = nativeString("Show a short plain-text brief instead of raw reply text."),
           icon = Icons.Default.Description,
