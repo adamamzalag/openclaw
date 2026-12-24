@@ -203,9 +203,10 @@ class ChatControllerOutboxTest {
       gatewayId: String,
       sessionKey: String,
       ownerAgentId: String,
+      retainReceipts: Boolean,
     ) {
       deletedSessions += sessionKey
-      store.deleteForSession(gatewayId, sessionKey, ownerAgentId)
+      store.deleteForSession(gatewayId, sessionKey, ownerAgentId, retainReceipts)
     }
 
     override suspend fun failSendingAfterRestart() {

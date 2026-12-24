@@ -374,11 +374,15 @@ interface ChatCommandOutbox {
     lease: ChatOutboxMutationLease? = null,
   ): Boolean
 
-  /** Drops queued commands for a deleted session so they cannot send into a dead session. */
+  /**
+   * Drops queued commands for a deleted session so they cannot send into a dead session.
+   * [retainReceipts] keeps the proof of admission while a stored draft may still name a command.
+   */
   suspend fun deleteForSession(
     gatewayId: String,
     sessionKey: String,
     ownerAgentId: String,
+    retainReceipts: Boolean = false,
   )
 
   /** Drops every queued command owned by one gateway identity. */
@@ -1166,6 +1170,7 @@ class RoomChatCommandOutbox internal constructor(
     gatewayId: String,
     sessionKey: String,
     ownerAgentId: String,
+    retainReceipts: Boolean,
   ) {
     val database = openDatabase()
     val gateway = scopedGatewayId(gatewayId) ?: return
@@ -1176,7 +1181,7 @@ class RoomChatCommandOutbox internal constructor(
       for (id in dao.commandIdsForSession(gateway, key, owner)) {
         deleteCommandRowLocked(id, dao)
       }
-      dao.deleteAdmissionReceiptsForSession(gateway, key, owner)
+      if (!retainReceipts) dao.deleteAdmissionReceiptsForSession(gateway, key, owner)
       usePrepared(
         "DELETE FROM outbox_branch_scopes WHERE gatewayId = ? AND sessionKey = ? AND ownerAgentId = ?",
       ) { statement ->

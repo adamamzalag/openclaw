@@ -9390,14 +9390,14 @@ class ChatController internal constructor(
       ),
     )
     scope.launch {
-      // The admission receipts go with the rows below. A draft file that still named a sent command
-      // would then look unsent after a restart, so it has to be rewritten first.
-      awaitDraftErasure()
+      // Without its admission receipt, a sent command that the draft file still names would look
+      // unsent after a restart. The receipts may only go once the file has been rewritten.
+      val draftsErased = awaitDraftErasure()
       // A send that passed its last check before this deletion finishes its insert under this lock.
       historyPublicationMutex.withLock {}
       cacheMutationMutex.withLock {
         transcriptCache?.let { runCatching { it.deleteSession(cacheScope.gatewayId, ownerAgentId, sessionKey) } }
-        runCatching { commandOutbox.deleteForSession(cacheScope.gatewayId, sessionKey, ownerAgentId) }
+        runCatching { commandOutbox.deleteForSession(cacheScope.gatewayId, sessionKey, ownerAgentId, retainReceipts = !draftsErased) }
       }
       publishOutbox()
     }

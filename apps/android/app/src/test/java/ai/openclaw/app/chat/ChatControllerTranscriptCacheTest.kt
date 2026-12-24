@@ -1,5 +1,7 @@
 package ai.openclaw.app.chat
 
+import ai.openclaw.app.ui.chat.ChatComposerDraftSnapshot
+import ai.openclaw.app.ui.chat.ChatComposerStateStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -13,13 +15,19 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class ChatControllerTranscriptCacheTest {
+  @get:Rule
+  val folder = TemporaryFolder()
+
   private val gatewayScope = ChatCacheScope(gatewayId = "gateway-a", connectionGeneration = 1)
 
   private fun CoroutineScope.createCachedController(
@@ -640,6 +648,46 @@ class ChatControllerTranscriptCacheTest {
     }
 
   @Test
+  fun sentTextStaysSentAfterARestartWhenDeletionCouldNotEraseItsDraft() =
+    runTest {
+      val owner = ChatComposerOwner("gateway-a", "main", "agent:main:thread")
+      val outbox = createChatCommandOutbox()
+      for (id in listOf("sent", "queued")) {
+        outbox.enqueue("gateway-a", owner.sessionKey, "$id text", "off", nowMs = 1, ownerAgentId = "main", idempotencyKey = id)
+      }
+      // History already confirmed this one, so only its receipt is left.
+      outbox.delete("sent")
+      val file = File(folder.root, "chat-drafts.json")
+      val drafts = ChatDraftStore(file, this)
+      drafts.openSession().publish { listOf("sent", "queued").map { StoredChatDraft(owner, "$it text", pendingCommandId = it) } }
+      drafts.flush()
+      val controller =
+        createChatController(
+          cacheScope = { gatewayScope },
+          commandOutbox = outbox,
+          onSessionDeleted = { deletion -> drafts.retire { it.sessionKey == deletion.sessionKey } },
+          awaitDraftErasure = drafts::checkpoint,
+        ) { method, _ -> if (method == "sessions.delete") """{"deleted":true}""" else emptyChatGatewayResponse(method) }
+
+      // AtomicFile cannot open its replacement copy, so the old file stays.
+      assertTrue(File(folder.root, "chat-drafts.json.new").mkdirs())
+      assertEquals(owner.sessionKey, controller.deleteSession(owner.sessionKey)?.sessionKey)
+      while (outbox.load("gateway-a").isNotEmpty()) {
+        runCurrent()
+        Thread.sleep(5)
+      }
+
+      // The next process has only the file and the outbox database.
+      val restored = ChatDraftStore(file, this).openSession().restored
+      assertEquals(listOf("sent", "queued"), restored.map { it.pendingCommandId })
+      val composer = ChatComposerStateStore(ChatComposerDraftSnapshot.fromStored(restored))
+      for (pending in composer.recoveredSends()) {
+        composer.resolveRecoveredSend(pending.commandId, pending.owner, outbox.wasAdmitted(pending.commandId))
+      }
+      assertEquals("", composer.textDrafts[owner])
+    }
+
+  @Test
   fun aSendAlreadyBeingQueuedIsDeletedWithItsChat() =
     runTest {
       val stored = createChatCommandOutbox()
@@ -668,8 +716,9 @@ class ChatControllerTranscriptCacheTest {
             gatewayId: String,
             sessionKey: String,
             ownerAgentId: String,
+            retainReceipts: Boolean,
           ) {
-            stored.deleteForSession(gatewayId, sessionKey, ownerAgentId)
+            stored.deleteForSession(gatewayId, sessionKey, ownerAgentId, retainReceipts)
             steps += "deleted"
           }
         }
