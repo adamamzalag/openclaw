@@ -2618,7 +2618,7 @@ class TalkModeManager internal constructor(
       }
       val startedAt = System.currentTimeMillis().toDouble() / 1000.0
       // Outside global storage, chat.send redirects the literal global address to main.
-      if (nativeSessionKey.equals("global", true) && session.sessionRouting?.mainSessionKey != "global") {
+      if (nativeSessionKey.equals("global", true) && session.sessionRouting.value?.mainSessionKey != "global") {
         setTurnFailure(nativeText("Chat error"))
         return
       }

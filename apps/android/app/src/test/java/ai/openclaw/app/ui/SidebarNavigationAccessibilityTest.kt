@@ -12,6 +12,7 @@ import ai.openclaw.app.bindNodeRuntimeTestFixture
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.closeNodeRuntimeTestFixture
 import ai.openclaw.app.defaultSidebarPageOrder
+import ai.openclaw.app.gateway.GatewaySessionRouting
 import ai.openclaw.app.i18n.NativeStringResources
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import android.content.Context
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,6 +72,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 
 /** Exercises actions on the production sidebar, including its ViewModel and persisted preferences. */
@@ -280,6 +283,8 @@ class SidebarNavigationAccessibilityTest {
   @Config(qualifiers = "en-rUS-w1000dp-h1000dp-mdpi")
   fun homeSwitchesFromAnotherThreadToTheMainChat() {
     AndroidScreenshotFixture.configure(AndroidScreenshotScene.Home)
+    val routing = MutableStateFlow<GatewaySessionRouting?>(null)
+    ReflectionHelpers.setField(runtime.chat, "sessionRouting", routing)
     model.enterScreenshotFixtureMode(AndroidScreenshotScene.Home)
     composeRule.setContent {
       if (mounted.value) ShellScreen(model)
@@ -296,8 +301,12 @@ class SidebarNavigationAccessibilityTest {
     permanentRow("Threads").assertIsSelected()
     permanentRow(AndroidScreenshotFixture.primarySessionTitle).assertIsNotSelected()
     permanentRow(AndroidScreenshotFixture.primarySessionTitle).performClick()
+    composeRule.runOnIdle {
+      assertTrue(model.chatSessions.value.none { it.key == "agent:main:main" })
+      routing.value = GatewaySessionRouting("agent:main:main", "main")
+    }
     permanentRow("Home").performClick()
-    composeRule.runOnIdle { assertEquals(AndroidScreenshotFixture.mainSessionKey, model.chatSessionKey.value) }
+    composeRule.runOnIdle { assertEquals("agent:main:main", model.chatSessionKey.value) }
     permanentRow("Home").assertIsSelected()
   }
 
@@ -397,7 +406,15 @@ class SidebarNavigationAccessibilityTest {
 
   private fun newPrefs() = SecurePrefs(app, app.getSharedPreferences("sidebar-reorder-secure", Context.MODE_PRIVATE))
 
+  @Test
+  fun emptyPinnedShelfKeepsTheGatewayUpgradeHint() {
+    showSidebar(connected = true)
+    composeRule.onNodeWithText("Pinned").assertIsDisplayed()
+    composeRule.onNodeWithText("Update the Gateway to change personal session pins.").assertIsDisplayed()
+  }
+
   private fun showSidebar(
+    connected: Boolean = false,
     sessions: List<ChatSessionEntry> = emptyList(),
     activeSessionKey: String = "main",
   ) {
@@ -412,7 +429,7 @@ class SidebarNavigationAccessibilityTest {
             sessions = sessions,
             activeSessionKey = activeSessionKey,
             activeDestination = SidebarDestination.Home.takeIf { activeSessionKey == "main" },
-            connection = GatewayConnectionDisplay(false, "Offline", null),
+            connection = GatewayConnectionDisplay(connected, if (connected) "Connected" else "Offline", null),
             visible = true,
             showCloseButton = false,
             onClose = {},

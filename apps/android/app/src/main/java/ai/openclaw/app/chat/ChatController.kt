@@ -221,7 +221,7 @@ class ChatController internal constructor(
   private val gatewayAdvertisesMethod: (method: String) -> Boolean? = { null },
   private val gatewayAdvertisesCapability: (capability: String) -> Boolean? = { null },
   private val currentGatewayCatalogRevision: () -> Long = { 0L },
-  private val sessionRouting: () -> GatewaySessionRouting? = { null },
+  internal val sessionRouting: StateFlow<GatewaySessionRouting?> = MutableStateFlow(null),
   private val captureRequestLease: (gatewayScope: ChatCacheScope?) -> GatewaySession.RequestLease? =
     { gatewayScope ->
       GatewaySession.RequestLease(endpointStableId = gatewayScope?.gatewayId.orEmpty()) { method, paramsJson, _, withEnqueue ->
@@ -295,7 +295,7 @@ class ChatController internal constructor(
     gatewayAdvertisesMethod = gatewayAdvertisesMethod,
     gatewayAdvertisesCapability = gatewayAdvertisesCapability,
     currentGatewayCatalogRevision = currentGatewayCatalogRevision,
-    sessionRouting = { session.sessionRouting },
+    sessionRouting = session.sessionRouting,
     captureRequestLease = { gatewayScope ->
       if (isGatewayReady()) session.captureRequestLease(gatewayScope?.gatewayId) else null
     },
@@ -3471,7 +3471,7 @@ class ChatController internal constructor(
 
   private fun selectedTalkSessionKey(): String {
     val key = _sessionKey.value
-    val routing = sessionRouting()
+    val routing = sessionRouting.value
     if (key.equals("unknown", true) || (key.equals("global", true) && routing?.mainSessionKey != "global")) return key
     if (resolveAgentIdFromMainSessionKey(key) != null) return key
     val owner = _sessionOwnerAgentId.value ?: effectiveDefaultAgentId() ?: return if (key == "main") routing?.mainSessionKey ?: key else key
@@ -7871,7 +7871,7 @@ class ChatController internal constructor(
       val owner = resolveAgentIdForSessionKey(_sessionKey.value) ?: return
       if (
         reactionAccess.role == null || event.sessionId != _sessionId.value ||
-        !reactionEventMatchesSession(_sessionKey.value, owner, event.sessionKey, event.agentId, sessionRouting())
+        !reactionEventMatchesSession(_sessionKey.value, owner, event.sessionKey, event.agentId, sessionRouting.value)
       ) {
         return
       }
@@ -7905,7 +7905,7 @@ class ChatController internal constructor(
       val lease = captureRequestLease(gatewayScope) ?: return@launch
 
       try {
-        val routing = sessionRouting()
+        val routing = sessionRouting.value
         val keyAgent = resolveAgentIdFromMainSessionKey(sessionKey)
         val rest = if (keyAgent == null) sessionKey else sessionKey.split(":", limit = 3).last()
         val isMain = rest == "main" || rest == routing?.mainKey

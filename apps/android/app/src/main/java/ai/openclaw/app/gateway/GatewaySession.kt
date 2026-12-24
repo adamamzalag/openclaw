@@ -26,6 +26,9 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -245,6 +248,7 @@ data class GatewayHelloSummary(
 internal data class GatewaySessionRouting(
   val mainSessionKey: String?,
   val mainKey: String?,
+  val scope: String? = null,
 )
 
 data class GatewayUpdateAvailableSummary(
@@ -462,8 +466,8 @@ class GatewaySession(
 
   @Volatile private var pluginSurfaceUrls: Map<String, String> = emptyMap()
 
-  @Volatile internal var sessionRouting: GatewaySessionRouting? = null
-    private set
+  private val sessionRoutingState = MutableStateFlow<GatewaySessionRouting?>(null)
+  internal val sessionRouting: StateFlow<GatewaySessionRouting?> = sessionRoutingState.asStateFlow()
 
   private class DesiredConnection(
     val endpoint: GatewayEndpoint,
@@ -594,7 +598,7 @@ class GatewaySession(
           synchronized(notificationLock) {
             if (desired == null) {
               pluginSurfaceUrls = emptyMap()
-              sessionRouting = null
+              sessionRoutingState.value = null
               onDisconnected("Offline")
             }
           }
@@ -1050,7 +1054,7 @@ class GatewaySession(
 
   private data class ConnectedGateway(
     val pluginSurfaceUrls: Map<String, String>,
-    val sessionRouting: GatewaySessionRouting,
+    val sessionRouting: GatewaySessionRouting?,
     val hello: GatewayHelloSummary,
   )
 
@@ -2140,7 +2144,10 @@ class GatewaySession(
       val nextMainSessionKey = sessionDefaults?.get("mainSessionKey").asStringOrNull()
       return ConnectedGateway(
         pluginSurfaceUrls = nextPluginSurfaceUrls,
-        sessionRouting = GatewaySessionRouting(nextMainSessionKey, sessionDefaults?.get("mainKey").asStringOrNull()),
+        sessionRouting =
+          sessionDefaults?.let {
+            GatewaySessionRouting(nextMainSessionKey, it["mainKey"].asStringOrNull(), it["scope"].asStringOrNull())
+          },
         hello =
           GatewayHelloSummary(
             serverName = serverName,
@@ -2539,7 +2546,7 @@ class GatewaySession(
           if (currentConnection !== conn || desired !== target || job?.isActive != true || !conn.markReady(connected.hello)) return@withContext 0L
           // Ready metadata precedes callbacks; retries requested by a callback remain queued.
           pluginSurfaceUrls = connected.pluginSurfaceUrls
-          sessionRouting = connected.sessionRouting
+          sessionRoutingState.value = connected.sessionRouting
           drainReconnectSignals()
           onConnected(connected.hello)
           // The callback can replace or disconnect this intent; only its current socket publishes readiness.
@@ -2646,7 +2653,7 @@ class GatewaySession(
           if (currentConnection === conn) {
             currentConnection = null
             pluginSurfaceUrls = emptyMap()
-            sessionRouting = null
+            sessionRoutingState.value = null
           }
         }
       }

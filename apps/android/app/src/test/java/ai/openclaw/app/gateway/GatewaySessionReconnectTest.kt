@@ -1681,12 +1681,12 @@ class GatewaySessionReconnectTest {
           }
         val harness = createReconnectHarness(onHello = hello::complete)
         try {
-          assertNull(harness.session.sessionRouting)
+          assertNull(harness.session.sessionRouting.value)
           connectSession(harness.session, server.port)
           assertEquals(mainSessionKey, withTimeout(LIFECYCLE_TEST_TIMEOUT_MS) { hello.await() }.mainSessionKey)
-          assertEquals(GatewaySessionRouting(mainSessionKey, "conversation"), harness.session.sessionRouting)
+          assertEquals(GatewaySessionRouting(mainSessionKey, "conversation"), harness.session.sessionRouting.value)
           harness.session.disconnectAndJoin()
-          assertNull(harness.session.sessionRouting)
+          assertNull(harness.session.sessionRouting.value)
         } finally {
           shutdownReconnectHarness(harness, server)
         }

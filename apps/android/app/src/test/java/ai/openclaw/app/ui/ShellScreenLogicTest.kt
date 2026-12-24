@@ -11,6 +11,7 @@ import ai.openclaw.app.GatewayNodeSummary
 import ai.openclaw.app.GatewayNodesDevicesSummary
 import ai.openclaw.app.GatewayPendingDeviceSummary
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.gateway.GatewaySessionRouting
 import ai.openclaw.app.gatewayConnectionDisplay
 import ai.openclaw.app.i18n.resolveNativeText
 import ai.openclaw.app.i18n.verbatimText
@@ -697,13 +698,14 @@ class ShellScreenLogicTest {
   }
 
   @Test
-  fun homeUsesTheSelectedAgentsMainChatEvenWhenAnotherAgentOwnsTheDeviceDefault() {
-    val default = "agent:main:node-phone"
-    val ops = ChatSessionEntry(key = "agent:ops:inbox", updatedAtMs = 10, isMain = true)
-    val sessions = listOf(ops.copy(key = "agent:main:inbox"), ops)
-    assertEquals(ops.key, sidebarHomeSessionKey("ops", default, sessions))
-    assertEquals("agent:ops:main", sidebarHomeSessionKey("ops", default, emptyList()))
-    assertEquals(default, sidebarHomeSessionKey("main", default, emptyList()))
+  fun homeUsesGatewayRoutingForTheSelectedAgent() {
+    val device = "agent:main:node-phone"
+    assertEquals("agent:ops:inbox", sidebarHomeSessionKey("ops", device, GatewaySessionRouting("agent:main:inbox", "inbox")))
+    assertEquals("agent:ops:main", sidebarHomeSessionKey("ops", device, GatewaySessionRouting("agent:main:main", null)))
+    assertEquals("global", sidebarHomeSessionKey("ops", device, GatewaySessionRouting(null, "inbox", scope = "global")))
+    assertEquals("global", sidebarHomeSessionKey("ops", device, GatewaySessionRouting("global", "inbox")))
+    assertEquals(device, sidebarHomeSessionKey("main", device, null))
+    assertEquals("agent:ops:main", sidebarHomeSessionKey("ops", device, null))
   }
 
   @Test

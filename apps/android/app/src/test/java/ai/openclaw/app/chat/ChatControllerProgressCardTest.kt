@@ -8,6 +8,7 @@ import ai.openclaw.app.gateway.GatewaySessionRouting
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -85,7 +86,7 @@ class ChatControllerProgressCardTest {
             commandOutbox = backgroundScope.createChatCommandOutbox(),
             cacheScope = { ChatCacheScope("gateway-test", 1) },
             currentDefaultAgentId = { "research" },
-            sessionRouting = { GatewaySessionRouting("agent:research:main", "main") },
+            sessionRouting = MutableStateFlow(GatewaySessionRouting("agent:research:main", "main")),
             requestGateway = { method, _ -> emptyChatGatewayResponse(method) },
             captureRequestLease = { capturedScope ->
               val connection = physicalConnection
@@ -175,7 +176,7 @@ class ChatControllerProgressCardTest {
               commandOutbox = backgroundScope.createChatCommandOutbox(),
               cacheScope = { ChatCacheScope("gateway-test", 1) },
               currentDefaultAgentId = { "main" },
-              sessionRouting = { routing },
+              sessionRouting = MutableStateFlow(routing),
               requestGateway = { method, params ->
                 if (method == "progressCard.get") {
                   val request = chatControllerTestJson.parseToJsonElement(requireNotNull(params)).jsonObject
@@ -205,7 +206,7 @@ class ChatControllerProgressCardTest {
     runTest {
       for (routingKnownAtSelection in listOf(true, false)) {
         val globalRouting = GatewaySessionRouting("global", "workbench")
-        var routing = globalRouting.takeIf { routingKnownAtSelection }
+        val routing = MutableStateFlow(globalRouting.takeIf { routingKnownAtSelection })
         val requestedKeys = mutableListOf<String>()
         var heldResearchFetch: CompletableDeferred<String>? = null
         val controller =
@@ -215,7 +216,7 @@ class ChatControllerProgressCardTest {
             commandOutbox = backgroundScope.createChatCommandOutbox(),
             cacheScope = { ChatCacheScope("gateway-test", 1) },
             currentDefaultAgentId = { "main" },
-            sessionRouting = { routing },
+            sessionRouting = routing,
             gatewayAdvertisesCapability = { it == "progress-card-agent-scope-v1" || it == "session-scoped-model-catalog" },
             requestGateway = { method, params ->
               if (method == "progressCard.get") {
@@ -243,7 +244,7 @@ class ChatControllerProgressCardTest {
             },
           )
         controller.switchSession("global", "research")
-        routing = globalRouting
+        routing.value = globalRouting
         runCurrent()
         assertEquals("research", controller.progressCard.value?.markdown)
         assertEquals(listOf("global"), requestedKeys)
@@ -280,7 +281,7 @@ class ChatControllerProgressCardTest {
           commandOutbox = backgroundScope.createChatCommandOutbox(),
           cacheScope = { ChatCacheScope("gateway-test", 1) },
           currentDefaultAgentId = { "main" },
-          sessionRouting = { GatewaySessionRouting("agent:main:workbench", "workbench") },
+          sessionRouting = MutableStateFlow(GatewaySessionRouting("agent:main:workbench", "workbench")),
           gatewayAdvertisesCapability = { it == "progress-card-agent-scope-v1" || it == "session-scoped-model-catalog" },
           requestGateway = { method, params ->
             if (method == "progressCard.get") {
@@ -321,7 +322,7 @@ class ChatControllerProgressCardTest {
           commandOutbox = backgroundScope.createChatCommandOutbox(),
           cacheScope = { ChatCacheScope("gateway-test", 1) },
           currentDefaultAgentId = { "main" },
-          sessionRouting = { GatewaySessionRouting("agent:main:workbench", "workbench") },
+          sessionRouting = MutableStateFlow(GatewaySessionRouting("agent:main:workbench", "workbench")),
           gatewayAdvertisesCapability = { it == "progress-card-agent-scope-v1" || it == "session-scoped-model-catalog" },
           requestGateway = { method, params ->
             if (method == "progressCard.get") {
@@ -362,7 +363,7 @@ class ChatControllerProgressCardTest {
             commandOutbox = backgroundScope.createChatCommandOutbox(),
             cacheScope = { ChatCacheScope("gateway-test", 1) },
             currentDefaultAgentId = { "main" },
-            sessionRouting = { GatewaySessionRouting("agent:main:workbench", "workbench") },
+            sessionRouting = MutableStateFlow(GatewaySessionRouting("agent:main:workbench", "workbench")),
             gatewayAdvertisesCapability = { if (it == "progress-card-agent-scope-v1") ownerCapability else it == "session-scoped-model-catalog" },
             requestGateway = { method, params ->
               if (method == "progressCard.get") {

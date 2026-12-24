@@ -165,7 +165,7 @@ class TalkModeManagerTest {
       withStartedTalk(
         enable = { manager ->
           setPrivateField(runtime, "talkMode\$delegate", lazyOf(manager))
-          setPrivateField(runtime.chat, "sessionRouting", { GatewaySessionRouting(mainSessionKey, "workbench") })
+          setPrivateField(runtime.chat, "sessionRouting", MutableStateFlow(GatewaySessionRouting(mainSessionKey, "workbench")))
           runtime.switchChatSession(first, "scout")
           runtime.setTalkModeEnabled(true)
           if (finishingPtt) setPrivateField(manager, "finishingPttCaptureId", "finishing")
@@ -707,7 +707,7 @@ class TalkModeManagerTest {
   fun mainRepliesAcceptOnlyTheSelectedAgentsConfiguredAlias() {
     val manager = createManager()
     val session = readPrivateField(manager, "session") as GatewaySession
-    setPrivateField(session, "sessionRouting", GatewaySessionRouting("agent:main:workbench", "workbench"))
+    setPrivateField(session, "sessionRouting", MutableStateFlow(GatewaySessionRouting("agent:main:workbench", "workbench")))
     manager.bindResolvedChat("agent:scout:main", "agent:scout:workbench")
     val final = CompletableDeferred<Boolean>()
     setPrivateField(manager, "pendingRunId", "mine")
@@ -731,7 +731,7 @@ class TalkModeManagerTest {
   private fun checkGlobalMainReply(alias: String) {
     val manager = createManager()
     val session = readPrivateField(manager, "session") as GatewaySession
-    setPrivateField(session, "sessionRouting", GatewaySessionRouting("global", "workbench"))
+    setPrivateField(session, "sessionRouting", MutableStateFlow(GatewaySessionRouting("global", "workbench")))
     manager.bindResolvedChat("agent:scout:$alias", "global")
     val final = CompletableDeferred<Boolean>()
     setPrivateField(manager, "pendingRunId", "mine")
@@ -1283,7 +1283,7 @@ class TalkModeManagerTest {
       withNativeTalk { proof, sends ->
         proof.manager.setMainSessionKey("global")
         val session = readPrivateField(proof.manager, "session") as GatewaySession
-        setPrivateField(session, "sessionRouting", GatewaySessionRouting("agent:main:main", "main"))
+        setPrivateField(session, "sessionRouting", MutableStateFlow(GatewaySessionRouting("agent:main:main", "main")))
         currentRecognizer().triggerOnResults(recognitionResults("Stay in this chat"))
         advanceTalkSilence(proof)
         awaitTalkWork(proof) { proof.manager.failureNotice.value != null || sends.isNotEmpty() }

@@ -13,6 +13,7 @@ import ai.openclaw.app.R
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.currentAppLanguage
 import ai.openclaw.app.firstGraphemeOrNull
+import ai.openclaw.app.gateway.GatewaySessionRouting
 import ai.openclaw.app.gatewayConnectionStatusForDisplay
 import ai.openclaw.app.i18n.NativeText
 import ai.openclaw.app.i18n.joinedNativeText
@@ -20,6 +21,7 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.i18n.resolveNativeTextResource
 import ai.openclaw.app.i18n.verbatimText
+import ai.openclaw.app.normalizeMainKey
 import ai.openclaw.app.resolveAgentIdFromMainSessionKey
 import ai.openclaw.app.ui.design.AgentAvatarSource
 import ai.openclaw.app.ui.design.ClawAgentAvatar
@@ -169,10 +171,8 @@ fun ShellScreen(
       val chatSessionKey by viewModel.chatSessionKey.collectAsState()
       val mainSessionKey by viewModel.mainSessionKey.collectAsState()
       val selectedAgentId = chatSessionOwnerAgentId ?: gatewayDefaultAgentId
-      val homeSessionKey =
-        remember(selectedAgentId, mainSessionKey, chatSessions) {
-          sidebarHomeSessionKey(selectedAgentId, mainSessionKey, chatSessions)
-        }
+      val sessionRouting by viewModel.chatSessionRouting.collectAsState()
+      val homeSessionKey = sidebarHomeSessionKey(selectedAgentId, mainSessionKey, sessionRouting)
       val gatewayConnectionDisplay by viewModel.gatewayConnectionDisplay.collectAsState()
 
       LaunchedEffect(requestedHomeDestination) {
@@ -1052,17 +1052,15 @@ private fun agentInitials(name: String): String =
 internal fun sidebarHomeSessionKey(
   agentId: String?,
   mainSessionKey: String,
-  sessions: List<ChatSessionEntry>,
+  routing: GatewaySessionRouting?,
 ): String {
-  if (agentId == null) return mainSessionKey
-  val declaredMain =
-    sessions.firstOrNull { entry ->
-      entry.isMain == true && (resolveAgentIdFromMainSessionKey(entry.key) ?: entry.ownerAgentId) == agentId
-    }
-  if (declaredMain != null) return declaredMain.key
-  val scopedMain = "agent:$agentId:main"
-  val mainOwner = resolveAgentIdFromMainSessionKey(mainSessionKey)
-  return if ((mainOwner != null && mainOwner != agentId) || sessions.any { it.key == scopedMain }) scopedMain else mainSessionKey
+  if (routing?.scope == "global" || routing?.mainSessionKey == "global") return "global"
+  val deviceOwner = resolveAgentIdFromMainSessionKey(mainSessionKey)
+  if (routing == null) {
+    return if (agentId != null && deviceOwner != null && deviceOwner != agentId) "agent:$agentId:main" else mainSessionKey
+  }
+  val owner = agentId ?: resolveAgentIdFromMainSessionKey(routing.mainSessionKey) ?: deviceOwner
+  return if (owner != null) "agent:$owner:${normalizeMainKey(routing.mainKey)}" else normalizeMainKey(routing.mainSessionKey)
 }
 
 private val sessionSourceLabels =

@@ -688,6 +688,7 @@ class MainViewModel internal constructor(
   val talkModeStatusText: StateFlow<String> = runtimeState(initial = "Off") { it.talkModeStatusText }
   internal val talkFailureNotice: StateFlow<TalkFailureNotice?> = runtimeState(initial = null) { it.talkFailureNotice }
 
+  internal val chatSessionRouting = runtimeState(initial = null) { it.chat.sessionRouting }
   val chatSessionKey: StateFlow<String> = runtimeState(initial = "main") { it.chat.sessionKey }
   internal val chatPermissionSettingsAvailable: StateFlow<Boolean> = runtimeState(initial = false) { it.chatPermissionSettingsAvailable }
   internal val chatSelectionGeneration: StateFlow<Long> = runtimeState(initial = 0L) { it.chat.selectionGeneration }
