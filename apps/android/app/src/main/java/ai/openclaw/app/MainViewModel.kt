@@ -2060,11 +2060,6 @@ class MainViewModel internal constructor(
 
   fun selectChatAgent(agentId: String): Unit = ensureRuntime().selectChatAgent(agentId)
 
-  suspend fun fetchChatSessionList(
-    search: String?,
-    archived: Boolean,
-  ): List<ChatSessionEntry>? = ensureRuntime().chat.fetchSessionList(search = search, archived = archived)
-
   internal suspend fun fetchChatSessionPage(
     search: String?,
     archived: Boolean,

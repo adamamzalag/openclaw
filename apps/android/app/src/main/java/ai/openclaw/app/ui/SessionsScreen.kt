@@ -99,11 +99,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.concurrent.atomic.AtomicLong
 
 @Composable
 internal fun SessionsScreen(
@@ -149,6 +151,13 @@ internal fun SessionsScreen(
       sessions = sessions,
       query = searchText,
       archived = filter == SessionFilter.Archived,
+    )
+  val emptyMode =
+    sessionEmptyMode(
+      query = searchState.query,
+      loading = searchState.loading,
+      unavailable = searchState.unavailable,
+      incomplete = searchState.continuation?.partial == true,
     )
   val pinAccess by viewModel.personalSessionPinAccess.collectAsState()
   val personalPins = pinAccess != PersonalSessionPinAccess.Unsupported
@@ -359,13 +368,15 @@ internal fun SessionsScreen(
         }
       }
 
-      if (visibleSessions.isEmpty()) {
+      if (visibleSessions.isEmpty() && emptyMode != SessionEmptyMode.Incomplete) {
         item {
           Box(
             modifier = Modifier.fillParentMaxHeight(0.56f).fillMaxWidth(),
             contentAlignment = Alignment.Center,
           ) {
-            when (sessionEmptyMode(searchState.query, searchState.loading, searchState.unavailable)) {
+            when (emptyMode) {
+              SessionEmptyMode.Incomplete -> {}
+
               SessionEmptyMode.Loading -> {
                 ClawLoadingState(title = nativeString("Loading threads…"))
               }
@@ -401,7 +412,7 @@ internal fun SessionsScreen(
             }
           }
         }
-      } else {
+      } else if (visibleSessions.isNotEmpty()) {
         sections.forEachIndexed { index, section ->
           section.title?.let { title ->
             item(key = "section:$index:$title") {
@@ -1117,15 +1128,14 @@ internal enum class SessionContinuationStatus {
 
 internal data class SessionBrowserContinuation(
   val status: SessionContinuationStatus,
-  /** The Gateway holds rows beyond the loaded window. */
   val partial: Boolean,
   val onLoad: () -> Unit,
 )
 
-/** A null offset rereads the whole loaded window; otherwise the read appends one page. */
 private data class SessionBrowserRequest(
-  val id: Int,
+  val id: Long,
   val offset: Int?,
+  val userStarted: Boolean,
 )
 
 internal data class SessionBrowserSearchState(
@@ -1134,7 +1144,6 @@ internal data class SessionBrowserSearchState(
   val loading: Boolean,
   /** No Gateway read has succeeded for this query, so an empty list is not an answer. */
   val unavailable: Boolean = false,
-  /** Archived only: the active roster pages through the Drawer. */
   val continuation: SessionBrowserContinuation? = null,
 )
 
@@ -1157,8 +1166,12 @@ internal fun rememberSessionBrowserSearchState(
   return key(gatewayId, requesterConnection, ownerAgentId ?: defaultAgentId, connected, normalizedQuery, archived) {
     var accepted by remember { mutableStateOf<SessionBrowserPage?>(null) }
     var loadedLimit by remember { mutableIntStateOf(SESSION_LIST_FETCH_LIMIT) }
-    // A new revision drops any pending append and rereads the loaded window.
-    var request by remember(revision) { mutableStateOf(SessionBrowserRequest(id = 0, offset = null)) }
+    val nextRequestId = remember { AtomicLong() }
+    var activeRequestId by remember { mutableLongStateOf(0L) }
+    var request by
+      remember(revision) {
+        mutableStateOf(SessionBrowserRequest(nextRequestId.incrementAndGet(), offset = null, userStarted = false))
+      }
     var loading by remember(revision) { mutableStateOf(true) }
     var failed by remember(revision) { mutableStateOf(false) }
 
@@ -1166,14 +1179,17 @@ internal fun rememberSessionBrowserSearchState(
       if (loading) return
       loading = true
       failed = false
-      request = SessionBrowserRequest(request.id + 1, offset)
+      request = SessionBrowserRequest(nextRequestId.incrementAndGet(), offset, userStarted = true)
     }
-    LaunchedEffect(revision, request.id) {
+    LaunchedEffect(request.id) {
+      val requestId = request.id
       val offset = request.offset
+      activeRequestId = requestId
       val limit = if (offset == null) loadedLimit else SESSION_LIST_FETCH_LIMIT
       try {
         if (normalizedQuery.isNotEmpty() && accepted == null) delay(250)
         val page = viewModel.fetchChatSessionPage(search = normalizedQuery, archived = archived, limit = limit, offset = offset)
+        if (!isActive || activeRequestId != requestId) return@LaunchedEffect
         if (page == null) {
           failed = true
         } else {
@@ -1186,14 +1202,13 @@ internal fun rememberSessionBrowserSearchState(
           loadedLimit = maxOf(loadedLimit, (offset ?: 0) + limit)
         }
       } finally {
-        loading = false
+        if (isActive && activeRequestId == requestId) loading = false
       }
     }
 
     val window = accepted
     val continuation =
-      // A user-started reread keeps the footer until it settles, even when the window is complete.
-      if (archived && window != null && (window.isTruncated || failed || (loading && request.id > 0))) {
+      if (archived && window != null && (window.isTruncated || failed || (loading && request.userStarted))) {
         SessionBrowserContinuation(
           status =
             when {
@@ -1680,6 +1695,7 @@ internal enum class SessionEmptyMode {
   Loading,
   SearchLoading,
   Unavailable,
+  Incomplete,
   SearchNoMatches,
 }
 
@@ -1687,10 +1703,12 @@ internal fun sessionEmptyMode(
   query: String,
   loading: Boolean,
   unavailable: Boolean = false,
+  incomplete: Boolean = false,
 ): SessionEmptyMode =
   when {
     loading -> if (query.isBlank()) SessionEmptyMode.Loading else SessionEmptyMode.SearchLoading
     unavailable -> SessionEmptyMode.Unavailable
+    incomplete -> SessionEmptyMode.Incomplete
     query.isBlank() -> SessionEmptyMode.Filter
     else -> SessionEmptyMode.SearchNoMatches
   }

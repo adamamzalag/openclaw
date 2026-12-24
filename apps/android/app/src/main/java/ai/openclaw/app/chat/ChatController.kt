@@ -2444,7 +2444,6 @@ class ChatController internal constructor(
     archived: Boolean,
   ): List<ChatSessionEntry>? = fetchSessionPage(search = search, archived = archived)?.entries
 
-  /** [fetchSessionList] with its continuation. A failed continuation is null, never cached rows. */
   internal suspend fun fetchSessionPage(
     search: String?,
     archived: Boolean,

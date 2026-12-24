@@ -4,7 +4,6 @@ internal const val SIDEBAR_SESSION_ROSTER_LIMIT = 200
 internal const val SIDEBAR_SESSION_PAGE_SIZE = 10
 internal const val SIDEBAR_SESSION_SEE_LESS_THRESHOLD = 30
 
-/** Truncation without a [nextOffset] means the Gateway holds more rows but gave no usable way to reach them. */
 internal data class SessionBrowserPage(
   val entries: List<ChatSessionEntry>,
   val nextOffset: Int?,

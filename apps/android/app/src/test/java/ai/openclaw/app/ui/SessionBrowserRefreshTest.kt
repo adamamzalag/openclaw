@@ -18,6 +18,9 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -27,6 +30,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
@@ -34,11 +38,13 @@ import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -47,6 +53,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -213,7 +220,6 @@ class SessionBrowserRefreshTest {
     }
   }
 
-  /** Pages synthetic archived rows by the request's own offset and limit, as the Gateway does. */
   private class ArchiveGateway(
     count: Int,
   ) {
@@ -224,6 +230,8 @@ class SessionBrowserRefreshTest {
     @Volatile var beforeAnswer: suspend (JsonObject) -> Unit = {}
 
     @Volatile var cursorAdvances = true
+
+    @Volatile var withholdsRows = false
 
     val windows get() = reads.map { it.int("offset") to it.int("limit") }
 
@@ -237,11 +245,13 @@ class SessionBrowserRefreshTest {
         }
       }
       val offset = params.int("offset") ?: 0
-      val page = threads.drop(offset).take(requireNotNull(params.int("limit")))
+      val search = params["search"]?.jsonPrimitive?.content.orEmpty()
+      val matches = threads.filter { "Thread $it".contains(search, ignoreCase = true) || "agent:main:archived-$it".contains(search, ignoreCase = true) }
+      val page = if (withholdsRows) emptyList() else matches.drop(offset).take(requireNotNull(params.int("limit")))
       val end = offset + page.size
-      val hasMore = end < threads.size
+      val hasMore = end < matches.size
       val rows = page.joinToString { """{"key":"agent:main:archived-$it","label":"Thread $it","archived":true,"updatedAt":${1_700_000_000_000 - it}}""" }
-      val response = """{"sessions":[$rows],"totalCount":${threads.size},"hasMore":$hasMore,"nextOffset":${(if (cursorAdvances) end else offset).takeIf { hasMore }}}"""
+      val response = """{"sessions":[$rows],"totalCount":${matches.size},"hasMore":$hasMore,"nextOffset":${(if (cursorAdvances) end else offset).takeIf { hasMore }}}"""
       reads.add(params)
       beforeAnswer(params)
       return response
@@ -323,9 +333,36 @@ class SessionBrowserRefreshTest {
     compose.onNodeWithText(text).assertIsEnabled().performClick()
   }
 
-  /** Scans the whole lazy list, since an offscreen footer has no semantics node. */
+  private fun waitUntilListed(text: String) {
+    compose.waitUntil(5_000) { runCatching { scrollTo(text) }.isSuccess }
+  }
+
+  private fun waitForReads(
+    gateway: ArchiveGateway,
+    count: Int,
+  ) {
+    compose.waitUntil(5_000) {
+      compose.waitForIdle()
+      gateway.reads.size == count
+    }
+  }
+
   private fun assertNotListed(text: String) {
-    assertTrue(text, runCatching { scrollTo(text) }.exceptionOrNull() is AssertionError)
+    val list = compose.onNode(hasScrollToNodeAction()).assertExists()
+    val missing = assertThrows(text, AssertionError::class.java) { list.performScrollToNode(hasText(text)) }
+    assertTrue(missing.message, missing.message.orEmpty().startsWith("No node found that matches"))
+  }
+
+  private fun firstListedThread(): String {
+    fun titleOf(texts: List<CharSequence>?) = texts.orEmpty().map { it.toString() }.firstOrNull(Regex("Thread \\d+")::matches)
+    compose.onNode(hasScrollToNodeAction()).performScrollToIndex(0)
+    val rows = compose.onAllNodes(SemanticsMatcher("has a thread title") { titleOf(it.config.getOrNull(SemanticsProperties.Text)) != null })
+    val first = rows.fetchSemanticsNodes().minBy { it.boundsInRoot.top }
+    return requireNotNull(titleOf(first.config[SemanticsProperties.Text]))
+  }
+
+  private fun refreshArchive(runtime: NodeRuntime) {
+    runtime.chat.handleGatewayEvent("users.prefs.changed", """{"keys":["ui.railShortcuts"]}""")
   }
 
   @Test
@@ -430,6 +467,101 @@ class SessionBrowserRefreshTest {
       assertNotListed("Thread 7")
       assertNotListed("Load more sessions")
       assertEquals(listOf(null to 200, 200 to 200, 400 to 200, null to 400, null to 400), gateway.windows)
+    }
+  }
+
+  @Test
+  fun lateArchivedResultsCannotReplaceTheRefreshedWindow() {
+    val gateway = ArchiveGateway(401)
+    val latePage = CompletableDeferred<Unit>()
+    val lateReread = CompletableDeferred<Unit>()
+    withArchivedThreads(gateway) { runtime, _ ->
+      try {
+        gateway.beforeAnswer = { withContext(NonCancellable) { latePage.await() } }
+        tap("Load more sessions")
+        waitForReads(gateway, 2)
+        gateway.threads.remove(7)
+        gateway.beforeAnswer = {}
+        refreshArchive(runtime)
+        waitUntilListed("Thread 201")
+        latePage.complete(Unit)
+        compose.waitForIdle()
+        assertNotListed("Thread 202")
+        assertNotListed("Thread 7")
+
+        gateway.beforeAnswer = { withContext(NonCancellable) { lateReread.await() } }
+        refreshArchive(runtime)
+        waitForReads(gateway, 4)
+        gateway.threads.remove(8)
+        gateway.beforeAnswer = {}
+        refreshArchive(runtime)
+        waitUntilListed("Thread 202")
+        lateReread.complete(Unit)
+        compose.waitForIdle()
+        assertNotListed("Thread 8")
+        scrollTo("Thread 202")
+
+        tap("Load more sessions")
+        waitUntilListed("Thread 401")
+        assertNotListed("Load more sessions")
+        assertEquals(
+          listOf(null to 200, 200 to 200, null to 200, null to 200, null to 200, 200 to 200),
+          gateway.windows,
+        )
+      } finally {
+        latePage.complete(Unit)
+        lateReread.complete(Unit)
+      }
+    }
+  }
+
+  @Test
+  fun oldestFirstSortsOnlyTheLoadedArchivedThreads() {
+    withArchivedThreads(ArchiveGateway(201)) { _, _ ->
+      assertEquals("Thread 1", firstListedThread())
+      tap("Sort: Newest first")
+      tap("Oldest first")
+      shows("Sorting loaded threads only")
+      assertEquals("Thread 200", firstListedThread())
+      tap("Load more sessions")
+      waitUntilListed("Thread 201")
+      assertEquals("Thread 201", firstListedThread())
+      assertNotListed("Sorting loaded threads only")
+    }
+  }
+
+  @Test
+  fun archivedSearchFindsAThreadBeyondTheLoadedPage() {
+    val gateway = ArchiveGateway(201)
+    withArchivedThreads(gateway) { _, _ ->
+      assertNotListed("Thread 201")
+      scrollTo("Search threads")
+      compose.onNode(hasSetTextAction()).performTextInput("archived-201")
+      compose.waitForIdle()
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
+      compose.mainClock.advanceTimeBy(250)
+      waitUntilListed("Thread 201")
+      assertNotListed("Thread 200")
+      assertNotListed("Load more sessions")
+      assertEquals(listOf(null to 200, null to 200), gateway.windows)
+      assertEquals(JsonPrimitive("archived-201"), gateway.reads.last()["search"])
+    }
+  }
+
+  @Test
+  fun emptyTruncatedArchiveOffersRetryWithoutClaimingThereAreNoThreads() {
+    val gateway = ArchiveGateway(1)
+    withArchivedThreads(gateway) { runtime, _ ->
+      gateway.withholdsRows = true
+      refreshArchive(runtime)
+      waitUntilListed("Could not load more sessions. Try again.")
+      assertNotListed("Thread 1")
+      assertNotListed("No archived threads")
+      gateway.withholdsRows = false
+      gateway.threads.clear()
+      tap("Retry")
+      waitUntilListed("No archived threads")
+      assertNotListed("Retry")
     }
   }
 
