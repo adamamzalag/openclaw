@@ -79,11 +79,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -91,6 +94,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -318,7 +322,9 @@ class MainViewModel internal constructor(
 
   @Volatile private var foreground = false
 
-  @Volatile private var runtimeStartupQueued = false
+  private var runtimeStartup: Job? = null
+  private val initialChatAllowed = MutableStateFlow(false)
+  private var initialChatSnapshot: ChatController.SessionActionSnapshot? = null
   private val initialIntentGate = MainActivityInitialIntentGate()
 
   private val _requestedHomeDestination = MutableStateFlow<HomeDestination?>(null)
@@ -334,6 +340,7 @@ class MainViewModel internal constructor(
   internal val gatewayAdditionRequest: StateFlow<GatewayAdditionRequest?> = gatewayAdditionRequestState
 
   internal fun openGatewayAddition() {
+    setInitialChatEligible(false)
     gatewayAdditionRequestState.compareAndSet(null, GatewayAdditionRequest())
   }
 
@@ -450,7 +457,38 @@ class MainViewModel internal constructor(
 
   internal fun claimInitialIntentRouting(): Boolean = initialIntentGate.claim()
 
+  internal val initialChatEligible: Boolean get() = initialChatAllowed.value
+
+  internal fun setInitialChatEligible(eligible: Boolean) {
+    initialChatAllowed.value = eligible
+  }
+
+  internal suspend fun prepareInitialChat() {
+    if (!initialChatEligible) return
+    val gatewayId = activeGatewayStableId.value ?: return
+    initialChatSnapshot =
+      withTimeoutOrNull(1_000) {
+        combine(initialChatAllowed, activeGatewayStableId, pendingGatewayTrust) { allowed, active, trust ->
+          allowed && active == gatewayId && trust == null
+        }.mapLatest { current ->
+          if (!current) return@mapLatest null
+          runtimeStartup?.join()
+          val runtime = runtimeRef.value ?: return@mapLatest null
+          withContext(Dispatchers.Default) { runtime.awaitLaunchChat(gatewayId) }
+        }.first()
+      }
+  }
+
+  internal fun takeInitialChat(): Boolean {
+    val snapshot = initialChatSnapshot ?: return false
+    initialChatSnapshot = null
+    val gatewayId = snapshot.gatewayScope?.gatewayId ?: return false
+    return onboardingCompleted.value && requestedHomeDestination.value == null && requestedSettingsRoute.value == null &&
+      runtimeRef.value?.launchChatSnapshot(gatewayId) == snapshot
+  }
+
   internal fun enterScreenshotFixtureMode(scene: AndroidScreenshotScene) {
+    setInitialChatEligible(false)
     check(BuildConfig.DEBUG) { "Android screenshot fixtures require a debug build" }
     AndroidScreenshotFixture.configure(scene)
     runtimeRef.value?.let { runtime ->
@@ -490,12 +528,8 @@ class MainViewModel internal constructor(
    * the shell before encrypted prefs, device identity, and gateway setup warm up.
    */
   private fun queueRuntimeStartup() {
-    if (runtimeRef.value != null || runtimeStartupQueued) return
-    runtimeStartupQueued = true
-    viewModelScope.launch(Dispatchers.Default) {
-      runCatching { ensureRuntime() }
-      runtimeStartupQueued = false
-    }
+    if (runtimeRef.value != null || runtimeStartup?.isActive == true) return
+    runtimeStartup = viewModelScope.launch(Dispatchers.Default) { runCatching { ensureRuntime() } }
   }
 
   internal fun resumeNodeServiceForConnection(): () -> Boolean = NodeForegroundService.resume(context = nodeApp, startNow = prefs.onboardingCompleted.value)
@@ -1052,6 +1086,7 @@ class MainViewModel internal constructor(
 
   /** Marks onboarding complete and starts the runtime before UI observes connected-state flows. */
   fun setOnboardingCompleted(value: Boolean) {
+    setInitialChatEligible(false)
     if (value) {
       ensureRuntime()
     }
@@ -1063,6 +1098,7 @@ class MainViewModel internal constructor(
 
   /** Re-enters gateway setup after disconnecting and clearing one-time setup credentials. */
   fun returnToGatewaySetup() {
+    setInitialChatEligible(false)
     gatewayAdditionRequestState.value = null
     NodeForegroundService.stop(nodeApp)
     launchGatewayConfigOperation {
@@ -1108,7 +1144,7 @@ class MainViewModel internal constructor(
 
   /** Routes assistant intents into chat, either as a draft or queued auto-send prompt. */
   fun handleAssistantLaunch(request: AssistantLaunchRequest) {
-    _requestedHomeDestination.value = HomeDestination.Chat
+    requestHomeDestination(HomeDestination.Chat)
     chatShareDraftQueue.clear()
     val owner = currentOrProvisionalChatComposerOwner()
     if (request.autoSend) {
@@ -1124,6 +1160,7 @@ class MainViewModel internal constructor(
    * Owns share admission through queue insertion so Activity recreation cannot cancel accepted work.
    */
   internal fun handleShareLaunchIntent(intent: Intent): Boolean {
+    setInitialChatEligible(false)
     if (!shareLaunchSlots.tryAcquire()) {
       reportShareLaunchOverflow()
       return false
@@ -1177,7 +1214,7 @@ class MainViewModel internal constructor(
         owner,
       )
     if (!accepted) return false
-    _requestedHomeDestination.value = HomeDestination.Chat
+    requestHomeDestination(HomeDestination.Chat)
     pendingAssistantAutoSendMutable.value = null
     setChatDraft(null)
     return true
@@ -1188,10 +1225,12 @@ class MainViewModel internal constructor(
   }
 
   fun requestHomeDestination(destination: HomeDestination) {
+    setInitialChatEligible(false)
     _requestedHomeDestination.value = destination
   }
 
   internal fun openConversationNotification(target: ConversationNotificationTarget) {
+    setInitialChatEligible(false)
     // Like the picker, an explicit open supersedes older queued UI navigation.
     // Runtime selection separately protects already accepted connections.
     launchGatewayConnectionOperation { runtime, isCurrent ->
@@ -1199,7 +1238,7 @@ class MainViewModel internal constructor(
         is GatewayTargetSelection.Selected -> {
           if (isCurrent() && selection.isCurrent()) {
             runtime.finishGatewayConnectionOperation(isCurrent, unlessHandedOff = true)
-            _requestedHomeDestination.value = HomeDestination.Chat
+            requestHomeDestination(HomeDestination.Chat)
           }
         }
 
@@ -1506,7 +1545,7 @@ class MainViewModel internal constructor(
 
   fun openGatewaySettings() {
     requestedSettingsRouteState.value = SettingsRoute.Gateway
-    _requestedHomeDestination.value = HomeDestination.Settings
+    requestHomeDestination(HomeDestination.Settings)
   }
 
   internal fun switchGatewayFromSidebar(stableId: String) {
@@ -1535,7 +1574,7 @@ class MainViewModel internal constructor(
       if (!isCurrent()) return@withContext
       Toast.makeText(nodeApp, nativeString("Gateway unavailable"), Toast.LENGTH_LONG).show()
       requestedSettingsRouteState.value = SettingsRoute.Gateway
-      _requestedHomeDestination.value = HomeDestination.Settings
+      requestHomeDestination(HomeDestination.Settings)
     }
 
   fun setGatewayConnectionEnabled(

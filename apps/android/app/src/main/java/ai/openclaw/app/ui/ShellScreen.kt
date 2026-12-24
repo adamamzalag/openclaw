@@ -132,7 +132,10 @@ fun ShellScreen(
   val shellDark = appearanceThemeMode.isDark(systemDark = isSystemInDarkTheme())
   OpenClawSystemBarAppearance(lightAppearance = !shellDark)
   ClawDesignTheme(dark = shellDark, family = appearanceThemeFamily, accentArgb = appearanceAccentArgb ?: gatewayAccentArgb) {
-    val nav = rememberSaveable(saver = ShellNavigation.Saver) { ShellNavigation() }
+    val nav =
+      rememberSaveable(saver = ShellNavigation.Saver) {
+        ShellNavigation(activeTab = initialShellTab(eligible = viewModel.initialChatEligible, currentOwnerHasChat = viewModel.takeInitialChat()))
+      }
     var commandOpen by rememberSaveable { mutableStateOf(false) }
     var conversationScreenWasActive by rememberSaveable { mutableStateOf(false) }
     val pendingTrust by viewModel.pendingGatewayTrust.collectAsState()

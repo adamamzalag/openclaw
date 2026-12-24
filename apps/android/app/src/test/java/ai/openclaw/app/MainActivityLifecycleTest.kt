@@ -28,6 +28,44 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [34])
 class MainActivityLifecycleTest {
   @Test
+  fun onlyAnUninterruptedFreshOnboardedLauncherCanDefaultToChat() {
+    fun launcher() = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+
+    fun eligible(
+      initial: Intent = launcher(),
+      replacement: Intent? = null,
+      restored: Boolean = false,
+      screenshot: Boolean = false,
+      onboarded: Boolean = true,
+    ): Boolean {
+      val router = MainActivityPendingIntentRouter()
+      router.setInitialIntent(initial)
+      replacement?.let { router.onNewIntent(it) {} }
+      return router.isOrdinaryLauncher(restored, screenshot, onboarded)
+    }
+
+    assertTrue(eligible())
+    assertFalse(eligible(restored = true))
+    assertFalse(eligible(screenshot = true))
+    assertFalse(eligible(onboarded = false))
+    assertFalse(eligible(Intent(Intent.ACTION_MAIN)))
+    assertFalse(eligible(launcher().setData(Uri.parse("openclaw://chat"))))
+    assertFalse(eligible(launcher().putExtra("target", "settings")))
+    assertFalse(eligible(replacement = launcher()))
+    for (intent in listOf(
+      Intent(Intent.ACTION_SEND),
+      Intent(Intent.ACTION_SEND_MULTIPLE),
+      Intent(Intent.ACTION_ASSIST),
+      Intent(actionAskOpenClaw),
+      Intent(actionOpenVoiceE2e),
+      conversationNotificationMainIntent(RuntimeEnvironment.getApplication(), "unavailable"),
+    )) {
+      assertFalse(intent.action, eligible(initial = intent))
+      assertFalse(intent.action, eligible(replacement = intent))
+    }
+  }
+
+  @Test
   fun pendingIntentRouterUsesLatestIntentBeforeActivation() {
     val router = MainActivityPendingIntentRouter()
     val initial = Intent("initial")

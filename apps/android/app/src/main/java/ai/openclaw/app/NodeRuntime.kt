@@ -5909,6 +5909,26 @@ class NodeRuntime internal constructor(
     return image.takeIf { isGatewayDataScopeCurrent(gatewayScope) && _gatewaySourcePreviewConfig.value === config }
   }
 
+  internal suspend fun awaitLaunchChat(gatewayId: String): ChatController.SessionActionSnapshot? {
+    val selection = chatSelectionSeq.get()
+    val (attempt, _) =
+      combine(acceptedConnectAttempt, gatewayConnectionHandoff) { current, handoff -> current to handoff }
+        .first { (current, handoff) -> current != null || !handoff.pending }
+    if (attempt != null) {
+      if (attempt.endpoint.stableId != gatewayId) return null
+      val restoration = synchronized(gatewayLifecycleIntentLock) { attempt.chatRestoration }
+      restoration?.join()
+      if (restoration?.isCancelled == true || acceptedConnectAttempt.value !== attempt) return null
+    }
+    if (selection != chatSelectionSeq.get()) return null
+    return launchChatSnapshot(gatewayId)
+  }
+
+  internal fun launchChatSnapshot(gatewayId: String): ChatController.SessionActionSnapshot? {
+    if (activeGatewayStableId.value != gatewayId || pendingGatewayTrust.value != null) return null
+    return chat.launchChatSnapshot(gatewayId, connected = operatorConnected && connectedEndpoint?.stableId == gatewayId)
+  }
+
   fun loadCurrentChat(): Unit = chat.loadCurrent(resolveMainSessionKey())
 
   suspend fun rewindChatAtEntry(entryId: String): SessionRewindResult? = chat.rewindSessionAtEntryResult(chat.sessionKey.value, entryId)

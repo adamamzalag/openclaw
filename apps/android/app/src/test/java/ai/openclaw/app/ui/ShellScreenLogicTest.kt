@@ -61,6 +61,14 @@ class ShellScreenLogicTest {
   }
 
   @Test
+  fun initialTabRequiresBothLauncherEligibilityAndAUsableChat() {
+    assertEquals(Tab.Chat, initialShellTab(eligible = true, currentOwnerHasChat = true))
+    assertEquals(Tab.Overview, initialShellTab(eligible = true, currentOwnerHasChat = false))
+    assertEquals(Tab.Overview, initialShellTab(eligible = false, currentOwnerHasChat = true))
+    assertEquals(Tab.Overview, ShellNavigation().activeTab)
+  }
+
+  @Test
   fun settingsRouteOpenedCrossTabReturnsToOriginTab() {
     val nav = ShellNavigation()
     nav.selectTab(Tab.Chat)

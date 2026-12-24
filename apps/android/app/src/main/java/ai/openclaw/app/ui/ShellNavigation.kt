@@ -5,6 +5,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 
+internal fun initialShellTab(
+  eligible: Boolean,
+  currentOwnerHasChat: Boolean,
+): Tab = if (eligible && currentOwnerHasChat) Tab.Chat else Tab.Overview
+
 /**
  * Shell navigation state: the visible tab, the open settings route, and where Back
  * returns after a cross-tab detail open. All tab/route transitions go through this
