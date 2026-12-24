@@ -47,6 +47,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -221,7 +222,7 @@ class ChatController internal constructor(
   private val gatewayAdvertisesMethod: (method: String) -> Boolean? = { null },
   private val gatewayAdvertisesCapability: (capability: String) -> Boolean? = { null },
   private val currentGatewayCatalogRevision: () -> Long = { 0L },
-  internal val sessionRouting: StateFlow<GatewaySessionRouting?> = MutableStateFlow(null),
+  sessionRouting: StateFlow<GatewaySessionRouting?>? = null,
   private val captureRequestLease: (gatewayScope: ChatCacheScope?) -> GatewaySession.RequestLease? =
     { gatewayScope ->
       GatewaySession.RequestLease(endpointStableId = gatewayScope?.gatewayId.orEmpty()) { method, paramsJson, _, withEnqueue ->
@@ -458,6 +459,18 @@ class ChatController internal constructor(
 
   // Guarded by gatewayScopeApplyLock; stable gateway keys retain choices across reconnects.
   private val lastSelectedChatSessionByOwner = mutableMapOf<ChatAgentSessionSelectionOwner, RememberedChatSession>()
+
+  internal val sessionRouting = sessionRouting ?: MutableStateFlow<GatewaySessionRouting?>(null)
+  private val homeRoutingState = MutableStateFlow<GatewaySessionRouting?>(null)
+  internal val homeSessionRouting = homeRoutingState.asStateFlow()
+
+  init {
+    if (sessionRouting != null) {
+      scope.launch(Dispatchers.Unconfined) {
+        sessionRouting.collect { routing -> if (routing != null) homeRoutingState.value = routing }
+      }
+    }
+  }
 
   private val _sessionKey = MutableStateFlow("main")
   val sessionKey: StateFlow<String> = _sessionKey.asStateFlow()
@@ -1198,6 +1211,7 @@ class ChatController internal constructor(
 
   /** Invalidates and clears gateway-bound UI state before a target switch can race old responses. */
   fun onGatewayScopeChanging(retireRunState: Boolean = false) {
+    homeRoutingState.value = null
     sessionMessageSubscription.reset()
     setReactionAccess(ChatReactionAccess())
     val retiredSettings =

@@ -63,6 +63,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -72,7 +73,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.util.ReflectionHelpers
 import java.io.File
 
 /** Exercises actions on the production sidebar, including its ViewModel and persisted preferences. */
@@ -283,8 +283,7 @@ class SidebarNavigationAccessibilityTest {
   @Config(qualifiers = "en-rUS-w1000dp-h1000dp-mdpi")
   fun homeSwitchesFromAnotherThreadToTheMainChat() {
     AndroidScreenshotFixture.configure(AndroidScreenshotScene.Home)
-    val routing = MutableStateFlow<GatewaySessionRouting?>(null)
-    ReflectionHelpers.setField(runtime.chat, "sessionRouting", routing)
+    val routing = runtime.chat.sessionRouting as MutableStateFlow<GatewaySessionRouting?>
     model.enterScreenshotFixtureMode(AndroidScreenshotScene.Home)
     composeRule.setContent {
       if (mounted.value) ShellScreen(model)
@@ -308,6 +307,18 @@ class SidebarNavigationAccessibilityTest {
     permanentRow("Home").performClick()
     composeRule.runOnIdle { assertEquals("agent:main:main", model.chatSessionKey.value) }
     permanentRow("Home").assertIsSelected()
+
+    composeRule.runOnIdle { routing.value = null }
+    permanentRow("Home").assertIsSelected()
+    permanentRow(AndroidScreenshotFixture.primarySessionTitle).performClick()
+    composeRule.runOnIdle { assertEquals("discord:release-planning", model.chatSessionKey.value) }
+    permanentRow("Home").performClick()
+    composeRule.runOnIdle {
+      assertEquals("agent:main:main", model.chatSessionKey.value)
+      assertNull(runtime.chat.sessionRouting.value)
+      runtime.chat.onGatewayScopeChanging()
+    }
+    composeRule.runOnIdle { assertNull(model.homeSessionRouting.value) }
   }
 
   @Test

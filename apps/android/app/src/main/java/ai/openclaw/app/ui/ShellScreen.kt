@@ -171,8 +171,8 @@ fun ShellScreen(
       val chatSessionKey by viewModel.chatSessionKey.collectAsState()
       val mainSessionKey by viewModel.mainSessionKey.collectAsState()
       val selectedAgentId = chatSessionOwnerAgentId ?: gatewayDefaultAgentId
-      val sessionRouting by viewModel.chatSessionRouting.collectAsState()
-      val homeSessionKey = sidebarHomeSessionKey(selectedAgentId, mainSessionKey, sessionRouting)
+      val homeRouting by viewModel.homeSessionRouting.collectAsState()
+      val homeSessionKey = sidebarHomeSessionKey(selectedAgentId, mainSessionKey, homeRouting)
       val gatewayConnectionDisplay by viewModel.gatewayConnectionDisplay.collectAsState()
 
       LaunchedEffect(requestedHomeDestination) {
