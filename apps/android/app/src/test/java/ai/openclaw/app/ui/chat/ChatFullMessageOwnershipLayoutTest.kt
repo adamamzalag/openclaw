@@ -13,9 +13,11 @@ import ai.openclaw.app.chat.ChatFullMessageUnavailable
 import ai.openclaw.app.chat.ChatOutboxEnqueueResult
 import ai.openclaw.app.chat.OutboxAttachmentPayload
 import ai.openclaw.app.chat.StoredChatDraft
+import ai.openclaw.app.chat.chatOutboxQueueFailureText
 import ai.openclaw.app.closeNodeRuntimeTestFixture
 import ai.openclaw.app.gateway.GatewayEndpoint
 import ai.openclaw.app.gateway.GatewaySession
+import ai.openclaw.app.i18n.resolveNativeText
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.wear.shared.WearMessage
@@ -264,39 +266,12 @@ class ChatFullMessageOwnershipLayoutTest {
   fun sendReachesTheOutboxOnlyAfterItsCommandIsOnDisk() {
     val prompt = "Order the seeds."
     val file = File(app.noBackupFilesDir, "chat-drafts.json")
-    val field = ChatController::class.java.getDeclaredField("commandOutbox").apply { isAccessible = true }
-    val original = field.get(runtime.chat) as ChatCommandOutbox
     val atAdmission = AtomicReference<Pair<String, String?>>()
-    // Background writes never run here, so only a write the send itself awaits can reach the disk.
-    ReflectionHelpers.setField(app.chatDraftStore, "scope", CoroutineScope(Job().apply { cancel() }))
-    field.set(
-      runtime.chat,
-      object : ChatCommandOutbox by original {
-        override suspend fun enqueue(
-          gatewayId: String,
-          sessionKey: String,
-          text: String,
-          thinkingLevel: String,
-          nowMs: Long,
-          attachments: List<OutboxAttachmentPayload>,
-          gatedEpoch: Long?,
-          ownerAgentId: String,
-          idempotencyKey: String?,
-        ): ChatOutboxEnqueueResult {
-          atAdmission.set((if (file.exists()) file.readText() else "") to idempotencyKey)
-          return original.enqueue(gatewayId, sessionKey, text, thinkingLevel, nowMs, attachments, gatedEpoch, ownerAgentId, idempotencyKey)
-        }
-      },
-    )
+    stopBackgroundDraftWrites()
     val owner = model.captureChatShareOwner()
-    try {
-      composeRule.runOnIdle {
-        model.chatComposerState.textDrafts[owner] = prompt
-        assertEquals(ChatComposerSendStartResult.Started, model.beginChatComposerSend(owner, "off"))
-      }
+    observingAdmissions({ _, id -> atAdmission.set((if (file.exists()) file.readText() else "") to id) }) {
+      startSend(owner, prompt)
       awaitRewind { gateway.sentMessages.value == listOf(prompt) }
-    } finally {
-      field.set(runtime.chat, original)
     }
 
     // A crash at that instant leaves exactly this file and no saved state.
@@ -315,6 +290,114 @@ class ChatFullMessageOwnershipLayoutTest {
     } finally {
       scope.cancel()
       crashed.delete()
+    }
+  }
+
+  @Test
+  fun sendStaysInTheComposerWhenItsCheckpointCannotBeWritten() {
+    val prompt = "Order the seeds."
+    val owner = model.captureChatShareOwner()
+    val photo = PendingAttachment("photo", "photo.png", "image/png", "YQ==")
+    val blocker = File(app.noBackupFilesDir, "chat-drafts.json.new")
+    val admitted = CopyOnWriteArrayList<String>()
+    stopBackgroundDraftWrites()
+    observingAdmissions({ text, _ -> admitted += text }) {
+      assertTrue(blocker.mkdirs())
+      model.chatComposerState.addAttachments(owner, listOf(photo))
+      startSend(owner, prompt)
+      awaitRewind { model.chatComposerState.textDrafts[owner] == prompt && owner !in model.chatComposerState.sendStates.value }
+      assertEquals(emptyList<String>(), admitted)
+      assertEquals(listOf(photo), model.chatComposerState.attachments.value[owner])
+      assertEquals(chatOutboxQueueFailureText().resolveNativeText(), runtime.chat.errorText.value)
+
+      assertTrue(blocker.delete())
+      model.chatComposerState.removeAttachments(owner, setOf(photo.id))
+      startSend(owner, prompt)
+      awaitRewind { gateway.sentMessages.value == listOf(prompt) }
+    }
+    assertEquals(listOf(prompt), admitted)
+  }
+
+  @Test
+  fun sendWaitingForTheDiskIsVoidedWhenItsChatIsRetired() {
+    val owner = model.captureChatShareOwner()
+    val admitted = CopyOnWriteArrayList<String>()
+    val writes = ReflectionHelpers.getField<Mutex>(app.chatDraftStore, "writeMutex")
+    awaitRewind { writes.tryLock() }
+    observingAdmissions({ text, _ -> admitted += text }) {
+      startSend(owner, "old account")
+      app.chatDraftStore.retire { it == owner }
+      writes.unlock()
+      awaitRewind { owner !in model.chatComposerState.sendStates.value }
+
+      // The first send resumes before this one, so its admission would be recorded first.
+      startSend(owner, "new account")
+      awaitRewind { gateway.sentMessages.value.isNotEmpty() }
+    }
+    assertEquals(listOf("new account"), admitted)
+    assertEquals(listOf("new account"), gateway.sentMessages.value)
+    assertEquals("", model.chatComposerState.textDrafts[owner])
+  }
+
+  @Test
+  fun deletedChatHasNoDraftOnDiskOnceDeletionReturns() {
+    val owner = model.captureChatShareOwner()
+    val file = File(app.noBackupFilesDir, "chat-drafts.json")
+    composeRule.runOnIdle { model.chatComposerState.textDrafts[owner] = "secret plan" }
+    runBlocking { app.chatDraftStore.flush() }
+    assertTrue("secret plan" in file.readText())
+    stopBackgroundDraftWrites()
+
+    val scope = CoroutineScope(Dispatchers.IO)
+    try {
+      val left = scope.async { runtime.chat.deleteSession(owner.sessionKey, owner.agentId)?.let { file.readText() } }
+      awaitRewind { left.isCompleted }
+      assertFalse("secret plan" in checkNotNull(runBlocking { left.await() }))
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  private fun startSend(
+    owner: ChatComposerOwner,
+    prompt: String,
+  ) = composeRule.runOnIdle {
+    model.chatComposerState.textDrafts[owner] = prompt
+    assertEquals(ChatComposerSendStartResult.Started, model.beginChatComposerSend(owner, "off"))
+  }
+
+  /** Leaves only the writes that the code under test awaits itself. */
+  private fun stopBackgroundDraftWrites() = ReflectionHelpers.setField(app.chatDraftStore, "scope", CoroutineScope(Job().apply { cancel() }))
+
+  private fun observingAdmissions(
+    onEnqueue: (text: String, idempotencyKey: String?) -> Unit,
+    block: () -> Unit,
+  ) {
+    val field = ChatController::class.java.getDeclaredField("commandOutbox").apply { isAccessible = true }
+    val original = field.get(runtime.chat) as ChatCommandOutbox
+    field.set(
+      runtime.chat,
+      object : ChatCommandOutbox by original {
+        override suspend fun enqueue(
+          gatewayId: String,
+          sessionKey: String,
+          text: String,
+          thinkingLevel: String,
+          nowMs: Long,
+          attachments: List<OutboxAttachmentPayload>,
+          gatedEpoch: Long?,
+          ownerAgentId: String,
+          idempotencyKey: String?,
+        ): ChatOutboxEnqueueResult {
+          onEnqueue(text, idempotencyKey)
+          return original.enqueue(gatewayId, sessionKey, text, thinkingLevel, nowMs, attachments, gatedEpoch, ownerAgentId, idempotencyKey)
+        }
+      },
+    )
+    try {
+      block()
+    } finally {
+      field.set(runtime.chat, original)
     }
   }
 
@@ -2363,6 +2446,10 @@ internal class FullMessageGateway : AutoCloseable {
               json.parseToJsonElement(
                 """{"type":"hello-ok","protocol":3,"server":{"host":"full-message-$connection","version":"proof"},"features":{$methods"events":[],"capabilities":["session-scoped-model-catalog"]},"auth":{"role":"$role","scopes":${if (role == "operator") "[\"operator.read\",\"operator.write\"]" else "[]"}},"snapshot":{"sessionDefaults":{"mainSessionKey":"agent:main:main"}}}""",
               )
+            }
+
+            "sessions.delete" -> {
+              buildJsonObject { put("deleted", JsonPrimitive(true)) }
             }
 
             "chat.history" -> {

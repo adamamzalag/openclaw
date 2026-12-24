@@ -261,6 +261,8 @@ class ChatController internal constructor(
   private val commandOutbox: ChatCommandOutbox,
   private val recordModelRecent: (String) -> Unit = {},
   private val onSessionDeleted: (ChatSessionDeletion) -> Unit = {},
+  /** Waits until drafts retired by [onSessionDeleted] are off the disk; false means they are not. */
+  private val awaitDraftErasure: suspend () -> Boolean = { true },
   private val onOfflineDefaultAgentRestored: (String) -> Unit = {},
   private val onAssistantReplyFinalized: (owner: ChatComposerOwner, runId: String, text: String) -> Unit = { _, _, _ -> },
 ) {
@@ -280,6 +282,7 @@ class ChatController internal constructor(
     commandOutbox: ChatCommandOutbox,
     recordModelRecent: (String) -> Unit = {},
     onSessionDeleted: (ChatSessionDeletion) -> Unit = {},
+    awaitDraftErasure: suspend () -> Boolean = { true },
     onOfflineDefaultAgentRestored: (String) -> Unit = {},
     onAssistantReplyFinalized: (owner: ChatComposerOwner, runId: String, text: String) -> Unit = { _, _, _ -> },
   ) : this(
@@ -312,6 +315,7 @@ class ChatController internal constructor(
     commandOutbox = commandOutbox,
     recordModelRecent = recordModelRecent,
     onSessionDeleted = onSessionDeleted,
+    awaitDraftErasure = awaitDraftErasure,
     onOfflineDefaultAgentRestored = onOfflineDefaultAgentRestored,
     onAssistantReplyFinalized = onAssistantReplyFinalized,
   )
@@ -1684,14 +1688,17 @@ class ChatController internal constructor(
         updateErrorText(err.message)
         return null
       }
+    var draftsErased = true
     try {
       if (deleted) {
         removeSessionEntry(sessionKey, ownerAgentId = capturedOwnerAgentId, cacheScope = requestCacheScope)
+        draftsErased = awaitDraftErasure()
       }
       fetchSessionsForCurrentWindow()
     } catch (err: Throwable) {
       updateErrorText(err.message)
     }
+    if (!draftsErased) updateLocalizedErrorText(nativeText("The chat was deleted, but its unsent draft is still stored on this device."))
     return if (deleted) {
       ChatSessionDeletion(
         gatewayId = requestCacheScope?.gatewayId,
@@ -3569,6 +3576,11 @@ class ChatController internal constructor(
     val effectiveSessionKey = normalizeRequestedSessionKey(_sessionKey.value)
     if (effectiveSessionKey == "main" && _sessionOwnerAgentId.value == null) return false
     return expectedOwner.matches(cacheScope, effectiveSessionKey)
+  }
+
+  /** The composer keeps the message; this only tells the user why it was not sent. */
+  internal fun reportSendNotQueued(owner: ChatComposerOwner) {
+    if (isCurrentComposerOwner(owner)) updateLocalizedErrorText(chatOutboxQueueFailureText())
   }
 
   internal suspend fun sendMessageAwaitAcceptance(
@@ -9378,6 +9390,11 @@ class ChatController internal constructor(
       ),
     )
     scope.launch {
+      // The admission receipts go with the rows below. A draft file that still named a sent command
+      // would then look unsent after a restart, so it has to be rewritten first.
+      awaitDraftErasure()
+      // A send that passed its last check before this deletion finishes its insert under this lock.
+      historyPublicationMutex.withLock {}
       cacheMutationMutex.withLock {
         transcriptCache?.let { runCatching { it.deleteSession(cacheScope.gatewayId, ownerAgentId, sessionKey) } }
         runCatching { commandOutbox.deleteForSession(cacheScope.gatewayId, sessionKey, ownerAgentId) }

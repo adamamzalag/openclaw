@@ -2077,6 +2077,7 @@ class NodeRuntime internal constructor(
           commandOutbox = chatCommandOutbox,
           recordModelRecent = prefs::recordModelRecent,
           onSessionDeleted = ::publishChatSessionDeletion,
+          awaitDraftErasure = { (appContext as? NodeApp)?.chatDraftStore?.checkpoint() ?: true },
           onOfflineDefaultAgentRestored = { prepareMainSessionKey(it, MainSessionUpdate.Sync) },
           onAssistantReplyFinalized = { owner, runId, text ->
             if (!_isForeground.value) {

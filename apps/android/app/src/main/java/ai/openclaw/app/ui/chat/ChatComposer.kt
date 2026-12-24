@@ -7,6 +7,7 @@ import ai.openclaw.app.SharedAttachment
 import ai.openclaw.app.chat.CHAT_COMPOSER_MAX_IMAGE_DECODED_BYTES
 import ai.openclaw.app.chat.CHAT_DRAFT_STORE_MAX_DRAFTS
 import ai.openclaw.app.chat.ChatComposerOwner
+import ai.openclaw.app.chat.ChatDraftKey
 import ai.openclaw.app.chat.OUTBOX_MAX_COMMAND_ATTACHMENT_BYTES
 import ai.openclaw.app.chat.OUTBOX_MAX_VIDEO_COMMAND_ATTACHMENT_BYTES
 import ai.openclaw.app.chat.StoredChatDraft
@@ -19,6 +20,7 @@ internal const val CHAT_COMPOSER_MAX_DRAFT_OWNERS = CHAT_DRAFT_STORE_MAX_DRAFTS
 internal const val CHAT_COMPOSER_DRAFT_SNAPSHOT_MAX_CHARS = 64 * 1024
 internal const val CHAT_COMPOSER_MAX_SEND_CHARS = 20_000
 private const val CHAT_COMPOSER_DRAFT_SNAPSHOT_FIELDS = 8
+private const val CHAT_DRAFT_KEY_CHECKPOINT_FIELDS = 6
 private const val CHAT_COMPOSER_DRAFT_RECORD = "draft"
 private const val CHAT_COMPOSER_PENDING_SEND_RECORD = "pending-send"
 private const val CHAT_COMPOSER_PENDING_SEND_WITHOUT_INPUT_RECORD = "pending-send-without-input"
@@ -72,6 +74,8 @@ internal class ChatComposerTextDraftStore(
   operator fun get(owner: ChatComposerOwner): String = draftText(owner).orEmpty()
 
   fun captureForRestore(owner: ChatComposerOwner): ChatDraftRestoreTicket = synchronized(restoreTickets) { ChatDraftRestoreTicket().also { restoreTickets[it] = owner } }
+
+  fun isRestorable(ticket: ChatDraftRestoreTicket): Boolean = synchronized(restoreTickets) { ticket in restoreTickets }
 
   fun takeRestoreOwner(ticket: ChatDraftRestoreTicket): ChatComposerOwner? = synchronized(restoreTickets) { restoreTickets.remove(ticket) }
 
@@ -249,6 +253,17 @@ internal fun chatComposerTextDraftsFromSnapshot(values: List<String>?): ChatComp
   }
   return ChatComposerDraftSnapshot(drafts = restored, pendingSends = pending)
 }
+
+internal fun Set<ChatDraftKey>.toCheckpointValues(): ArrayList<String> = flatMapTo(ArrayList()) { it.owner.toCheckpointValues() + it.pendingCommandId.orEmpty() }
+
+internal fun chatDraftKeysFromCheckpointValues(values: List<String>?): Set<ChatDraftKey> =
+  values
+    .orEmpty()
+    .chunked(CHAT_DRAFT_KEY_CHECKPOINT_FIELDS)
+    .filter { it.size == CHAT_DRAFT_KEY_CHECKPOINT_FIELDS }
+    .mapNotNullTo(linkedSetOf()) { entry ->
+      chatComposerOwnerFromCheckpointValues(entry.dropLast(1))?.let { ChatDraftKey(it, entry.last().takeIf(String::isNotEmpty)) }
+    }
 
 internal fun mergeChatComposerDraftText(
   existing: String?,

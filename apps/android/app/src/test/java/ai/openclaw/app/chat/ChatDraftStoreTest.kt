@@ -259,19 +259,101 @@ class ChatDraftStoreTest {
     }
 
   @Test
-  fun aSendOnlySavedStateSawHidesItsDraftCopyOnDisk() =
+  fun textEditedAfterTheLastWriteAndThenSentHidesItsOlderCopyOnDisk() =
     runTest {
       val store = relaunch(this)
       val session = store.openSession()
-      session.publish { listOf(StoredChatDraft(main, "on its way")) }
+      session.publish { listOf(StoredChatDraft(main, "first wording")) }
       store.flush()
-      val pending = StoredChatDraft(main, "on its way", pendingCommandId = "command-1")
-      val saved = SavedChatDrafts(listOf(pending), session.publish { listOf(pending) })
-      // Restore the file from before the send, as if its checkpoint write had been lost.
+      val onDisk = file.readBytes()
+      session.publish { listOf(StoredChatDraft(main, "second wording")) }
+      val pending = StoredChatDraft(main, "second wording", pendingCommandId = "command-1")
+      val saved = SavedChatDrafts(listOf(pending), session.publish { listOf(pending) }, session.droppedKeys())
+      // The process dies before the file learns about the edit or the send.
       store.flush()
-      file.writeText("""{"version":1,"revision":1,"drafts":[{"gateway":"gateway-a","agent":"main","session":"agent:main:main","routingVerified":true,"text":"on its way"}]}""")
+      file.writeBytes(onDisk)
 
       assertEquals(listOf(pending), relaunch(this).openSession(saved).restored)
+    }
+
+  @Test
+  fun aSendReturnedToTheComposerAndEditedLeavesNoPendingCopyBehind() =
+    runTest {
+      val store = relaunch(this)
+      val session = store.openSession()
+      session.publish { listOf(StoredChatDraft(main, "refused", pendingCommandId = "command-1")) }
+      store.flush()
+      val onDisk = file.readBytes()
+      val edited = StoredChatDraft(main, "refused, then reworded")
+      val saved = SavedChatDrafts(listOf(edited), session.publish { listOf(edited) }, session.droppedKeys())
+      store.flush()
+      file.writeBytes(onDisk)
+
+      assertEquals(listOf(edited), relaunch(this).openSession(saved).restored)
+    }
+
+  @Test
+  fun clearedTextStaysClearedWhenTheProcessDiesBeforeTheWrite() =
+    runTest {
+      val other = StoredChatDraft(main.copy(sessionKey = "agent:main:other"), "other window")
+      val store = relaunch(this)
+      val background = store.openSession()
+      background.publish { listOf(other) }
+      val session = store.openSession()
+      session.publish { listOf(StoredChatDraft(main, "secret plan")) }
+      store.flush()
+      val onDisk = file.readBytes()
+      val saved = SavedChatDrafts(emptyList(), session.publish { emptyList() }, session.droppedKeys())
+      assertEquals(setOf(ChatDraftKey(main)), saved.dropped)
+      store.flush()
+      assertEquals("Nothing is left to remember once the file agrees", emptySet<ChatDraftKey>(), session.droppedKeys())
+      file.writeBytes(onDisk)
+
+      assertEquals("Only the other window's draft may return", listOf(other), relaunch(this).openSession(saved).restored)
+    }
+
+  @Test
+  fun aCheckpointThatDidNotReachTheDiskReportsFailure() =
+    runTest {
+      val draft = StoredChatDraft(main, "keep me")
+      val cannotOpen = File(file.parentFile, "${file.name}.new")
+      assertTrue(cannotOpen.mkdirs())
+      val store = relaunch(this)
+      store.openSession().publish { listOf(draft) }
+      assertFalse(store.checkpoint())
+      assertTrue(cannotOpen.delete())
+
+      // AtomicFile itself only logs this one: the new copy is written but cannot replace the old.
+      val blocked = File(file, "blocker")
+      assertTrue(blocked.mkdirs())
+      assertFalse(store.checkpoint())
+
+      assertTrue(file.deleteRecursively())
+      assertTrue(store.checkpoint())
+      assertEquals(listOf(draft), relaunch(this).openSession().restored)
+    }
+
+  @Test
+  fun savedStateWrittenBetweenARetirementAndItsPurgeCannotOutrankIt() =
+    runTest {
+      val retired = StoredChatDraft(main, "old account")
+      val other = StoredChatDraft(main.copy(gatewayStableId = "gateway-b"), "keep")
+      val store = relaunch(this)
+      var purge: ((ChatComposerOwner) -> Boolean)? = null
+      val session = store.openSession(onRetired = { purge = it })
+      session.publish { listOf(retired, other) }
+      store.removeGateway("gateway-a")
+      val onDisk = file.readBytes()
+      assertTrue(session.isRetired(main))
+
+      val stale = listOf(retired, other.copy(text = "keep this"))
+      val saved = SavedChatDrafts(stale, session.publish { stale }, session.droppedKeys())
+      store.flush()
+      file.writeBytes(onDisk)
+      assertEquals(listOf(other), relaunch(this).openSession(saved).restored)
+
+      session.acknowledgeRetirement(checkNotNull(purge))
+      assertFalse("Signing in again starts clean", session.isRetired(main))
     }
 
   @Test

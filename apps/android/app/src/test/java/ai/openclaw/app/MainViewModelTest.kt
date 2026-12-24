@@ -13,6 +13,8 @@ import android.net.Uri
 import android.os.Looper
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -386,6 +388,29 @@ class MainViewModelTest {
 
       assertEquals("half-typed message", relaunched.chatComposerState.textDrafts[owner])
       assertEquals("", relaunched.chatComposerState.textDrafts[sentOwner])
+    }
+
+  @Test
+  fun clearedDraftStaysClearedWhenOnlySavedStateLearnedAboutIt() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication() as NodeApp
+      val file = File(app.noBackupFilesDir, "chat-drafts.json")
+      val owner = ChatComposerOwner("gateway-a", "main", "agent:main:main")
+      val prefs = createViewModel().second
+      val savedState = SavedStateHandle()
+      val first = MainViewModel(app, prefs, savedState)
+      first.chatComposerState.textDrafts[owner] = "secret plan"
+      app.chatDraftStore.flush()
+
+      // From here on nothing reaches the disk, as when the process is killed right after an edit.
+      ReflectionHelpers.setField(app.chatDraftStore, "scope", CoroutineScope(Job().apply { cancel() }))
+      first.chatComposerState.textDrafts[owner] = ""
+      assertTrue("secret plan" in file.readText())
+
+      ReflectionHelpers.setField(app, "chatDraftStore\$delegate", lazyOf(ChatDraftStore(file, this)))
+      assertEquals("", MainViewModel(app, prefs, savedState).chatComposerState.textDrafts[owner])
+      app.chatDraftStore.flush()
+      assertFalse("secret plan" in file.readText())
     }
 
   @Test

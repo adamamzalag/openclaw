@@ -14,7 +14,11 @@ internal class ChatCameraCaptureFiles(
   private val context: Context,
   private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
-  private fun directory(captureId: String) = File(File(context.cacheDir, "chat-camera"), captureId)
+  private fun root() = File(context.cacheDir, "chat-camera")
+
+  private fun directory(captureId: String) = File(root(), captureId)
+
+  private fun uriFor(file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 
   suspend fun create(captureId: String): Boolean = withContext(io) { directory(captureId).mkdirs() }
 
@@ -26,8 +30,30 @@ internal class ChatCameraCaptureFiles(
     withContext(io) {
       val file = uri.lastPathSegment?.let { File(directory(captureId), it) } ?: return@withContext false
       file.isFile && file.length() > 0 && file.parentFile == directory(captureId) &&
-        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file) == uri
+        uriFor(file) == uri
     }
+
+  /** The camera only writes into a directory its composer has created. */
+  suspend fun isPrepared(captureId: String): Boolean =
+    withContext(io) {
+      runCatching { directory(captureId).let { it.isDirectory && it.canonicalFile.parentFile == root().canonicalFile } }.getOrDefault(false)
+    }
+
+  suspend fun createOutput(
+    captureId: String,
+    prefix: String,
+    suffix: String,
+  ): File? = withContext(io) { runCatching { File.createTempFile(prefix, suffix, directory(captureId)) }.getOrNull() }
+
+  /** Null when the camera left nothing usable in [file]. */
+  suspend fun outputUri(
+    file: File,
+    maxBytes: Long,
+  ): Uri? = withContext(io) { if (file.length() in 1..maxBytes) runCatching { uriFor(file) }.getOrNull() else null }
+
+  suspend fun discard(file: File) {
+    withContext(NonCancellable + io) { file.delete() }
+  }
 
   /** Runs to completion even when the caller is already cancelled. */
   suspend fun delete(captureId: String) {

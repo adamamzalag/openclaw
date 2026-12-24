@@ -29,6 +29,7 @@ import ai.openclaw.app.chat.SessionDiffSnapshot
 import ai.openclaw.app.chat.SessionGroupCatalogSnapshot
 import ai.openclaw.app.chat.SessionWakeDeadline
 import ai.openclaw.app.chat.defaultChatThinkingLevelSelection
+import ai.openclaw.app.chat.keepsDraftOnDisk
 import ai.openclaw.app.chat.matchesSession
 import ai.openclaw.app.chat.resolveChatComposerOwner
 import ai.openclaw.app.chat.runCatchingCancellable
@@ -59,7 +60,9 @@ import ai.openclaw.app.ui.chat.LoadedChatAttachments
 import ai.openclaw.app.ui.chat.PendingAttachment
 import ai.openclaw.app.ui.chat.admitChatAttachments
 import ai.openclaw.app.ui.chat.chatComposerTextDraftsFromSnapshot
+import ai.openclaw.app.ui.chat.chatDraftKeysFromCheckpointValues
 import ai.openclaw.app.ui.chat.shouldMigrateComposerDraft
+import ai.openclaw.app.ui.chat.toCheckpointValues
 import ai.openclaw.app.ui.chat.toOutgoingAttachment
 import ai.openclaw.app.ui.chat.toPendingAttachments
 import ai.openclaw.app.ui.gatewayProxyAccountLockedMessage
@@ -161,6 +164,7 @@ data class ChatShareDraft(
 internal const val MAX_PENDING_CHAT_SHARES = 16
 private const val CHAT_COMPOSER_DRAFTS_STATE_KEY = "chat-composer-text-drafts"
 private const val CHAT_COMPOSER_DRAFTS_REVISION_STATE_KEY = "chat-composer-text-drafts-revision"
+private const val CHAT_COMPOSER_DRAFTS_DROPPED_STATE_KEY = "chat-composer-text-drafts-dropped"
 
 /** Bounded process-local queue whose stable head survives Activity recreation with the ViewModel. */
 internal class ChatShareDraftQueue(
@@ -378,6 +382,7 @@ class MainViewModel internal constructor(
         SavedChatDrafts(
           drafts = chatComposerTextDraftsFromSnapshot(savedStateHandle[CHAT_COMPOSER_DRAFTS_STATE_KEY]).toStored(),
           revision = savedStateHandle[CHAT_COMPOSER_DRAFTS_REVISION_STATE_KEY] ?: 0L,
+          dropped = chatDraftKeysFromCheckpointValues(savedStateHandle[CHAT_COMPOSER_DRAFTS_DROPPED_STATE_KEY]),
         ),
       onRetired = ::purgeRetiredChatComposerOwners,
     )
@@ -387,8 +392,14 @@ class MainViewModel internal constructor(
     ChatComposerStateStore(
       initialDrafts = ChatComposerDraftSnapshot.fromStored(chatDraftSession.restored),
       onDraftSnapshotChanged = { snapshot -> savedStateHandle[CHAT_COMPOSER_DRAFTS_STATE_KEY] = snapshot },
-      onDraftsChanged = { read -> savedStateHandle[CHAT_COMPOSER_DRAFTS_REVISION_STATE_KEY] = chatDraftSession.publish(read) },
+      onDraftsChanged = { read -> saveChatDraftRevision(chatDraftSession.publish(read)) },
     )
+
+  private fun saveChatDraftRevision(revision: Long) {
+    savedStateHandle[CHAT_COMPOSER_DRAFTS_REVISION_STATE_KEY] = revision
+    savedStateHandle[CHAT_COMPOSER_DRAFTS_DROPPED_STATE_KEY] = chatDraftSession.droppedKeys().toCheckpointValues()
+  }
+
   private val assistantAutoSendLock = Any()
 
   init {
@@ -857,7 +868,7 @@ class MainViewModel internal constructor(
   private fun purgeRetiredChatComposerOwners(matches: (ChatComposerOwner) -> Boolean) {
     viewModelScope.launch {
       clearChatComposerOwners(matches)
-      savedStateHandle[CHAT_COMPOSER_DRAFTS_REVISION_STATE_KEY] = chatDraftSession.acknowledgeRetirement(matches)
+      saveChatDraftRevision(chatDraftSession.acknowledgeRetirement(matches))
     }
   }
 
@@ -1864,6 +1875,7 @@ class MainViewModel internal constructor(
               thinking = thinking,
               attachments = attachments.map { it.toOutgoingAttachment() },
               idempotencyKey = UUID.randomUUID().toString(),
+              canAdmit = { chatComposerState.textDrafts.isRestorable(ticket) && !chatDraftSession.isRetired(owner) },
             )
         if (accepted) return@launch
         chatComposerState.restoreSessionEditor(ticket, prompt, result.editorAttachments, result.editorAttachmentsIncomplete)
@@ -2177,7 +2189,12 @@ class MainViewModel internal constructor(
       var accepted: Boolean? = null
       try {
         // Until the disk knows this command ID, a crash after admission would offer sent text again.
-        nodeApp.chatDraftStore.checkpoint()
+        // Chats that never reach the disk have no copy there to offer.
+        if (!nodeApp.chatDraftStore.checkpoint() && request.owner.keepsDraftOnDisk()) {
+          accepted = false
+          runtimeRef.value?.chat?.reportSendNotQueued(request.owner)
+          return@launch
+        }
         accepted =
           runCatchingCancellable {
             ensureRuntime().sendChatForOwnerAwaitAcceptance(
@@ -2186,6 +2203,7 @@ class MainViewModel internal constructor(
               thinking = thinking,
               attachments = outgoing,
               idempotencyKey = request.commandId,
+              canAdmit = { canAdmitChatComposerSend(request.commandId) },
             )
           }.getOrDefault(false)
       } finally {
@@ -2193,6 +2211,12 @@ class MainViewModel internal constructor(
       }
     }
     return ChatComposerSendStartResult.Started
+  }
+
+  /** Signing out or deleting the chat voids a send that was still waiting for the disk or the outbox. */
+  private fun canAdmitChatComposerSend(commandId: String): Boolean {
+    val pending = chatComposerState.textDrafts.pendingAdmission(commandId) ?: return false
+    return !chatDraftSession.isRetired(pending.owner)
   }
 
   internal fun acknowledgeChatComposerSendAdmission(
