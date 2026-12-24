@@ -2,11 +2,12 @@ package ai.openclaw.app.ui
 
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.PersonalSessionPinAccess
+import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.chat.ChatSessionMutationBinding
 import ai.openclaw.app.chat.ChatSessionPatch
 import ai.openclaw.app.chat.SessionSnooze
 import ai.openclaw.app.i18n.nativeString
-import ai.openclaw.app.operatorScopesAllowSessionWrite
 import ai.openclaw.app.ui.design.ClawTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -136,13 +137,31 @@ internal fun ChatSessionEntry.archivePatch(archived: Boolean): ChatSessionPatch 
     archived = archived,
   )
 
+/** Search reaches past the loaded roster, but an older result must not stand in for a row the roster already has. */
+internal fun manageableSessionRows(
+  loaded: List<ChatSessionEntry>,
+  found: List<ChatSessionEntry>,
+): List<ChatSessionEntry> {
+  val loadedKeys = loaded.mapTo(HashSet()) { it.key }
+  return loaded + found.filterNot { it.key in loadedKeys }
+}
+
 /** Identity captured when management opens. A reused key, new connection or other agent must not inherit it. */
 internal data class SessionManagementTarget(
-  val gatewayStableId: String?,
-  val connectionRevision: Long,
   val key: String,
   val ownerAgentId: String?,
   val sessionId: String?,
+  val binding: ChatSessionMutationBinding,
+) {
+  fun matches(session: ChatSessionEntry): Boolean = session.key == key && session.ownerAgentId == ownerAgentId && session.sessionId == sessionId
+}
+
+/** One frame's manageable sessions and the connection they were drawn for. */
+internal data class SessionManagementRows(
+  val sessions: List<ChatSessionEntry>,
+  val gatewayStableId: String?,
+  val connectionRevision: Long,
+  val selection: ChatSelection?,
 )
 
 /** One open surface at a time, so a menu is always gone before its dialog appears. */
@@ -177,7 +196,7 @@ internal sealed interface SessionManagementSurface {
 @Stable
 internal class SessionManagementState(
   private val viewModel: MainViewModel,
-  private val currentRows: () -> List<ChatSessionEntry>,
+  private val rendered: () -> SessionManagementRows,
 ) {
   var surface by mutableStateOf<SessionManagementSurface?>(null)
     private set
@@ -188,9 +207,9 @@ internal class SessionManagementState(
   fun openMenu(
     session: ChatSessionEntry,
     anchor: String,
-  ) = open(SessionManagementSurface.Menu(target(session), anchor))
+  ) = open(target(session)?.let { SessionManagementSurface.Menu(it, anchor) })
 
-  fun openManage(session: ChatSessionEntry) = open(SessionManagementSurface.Manage(target(session)))
+  fun openManage(session: ChatSessionEntry) = open(target(session)?.let { SessionManagementSurface.Manage(it) })
 
   fun close() {
     surface = null
@@ -204,11 +223,11 @@ internal class SessionManagementState(
     if (surface?.let { current(it.target) } == null) close()
   }
 
-  /** The live row for [target], or null once its connection, identity or write access is gone. */
+  /** The live row for [target], or null once its connection, owner, identity or write access is gone. */
   fun current(target: SessionManagementTarget): ChatSessionEntry? {
-    if (!viewModel.isConnected.value || viewModel.gatewayConnectionHandoff.value.pending) return null
-    val scopes = viewModel.operatorScopes.value
-    return currentRows().firstOrNull { target(it) == target && operatorScopesAllowSessionWrite(scopes, it.sharingRole) }
+    if (!target.binding.isCurrent()) return null
+    val row = rendered().sessions.firstOrNull(target::matches) ?: return null
+    return viewModel.writableChatSession(row)?.takeIf(target::matches)
   }
 
   fun select(
@@ -254,27 +273,24 @@ internal class SessionManagementState(
 
   fun delete(target: SessionManagementTarget) {
     close()
-    dispatch(target, SessionManagementAction.Delete) { viewModel.deleteChatSession(it.key, it.ownerAgentId) }
+    dispatch(target, SessionManagementAction.Delete) { viewModel.deleteChatSession(target.key, target.ownerAgentId, target.sessionId, target.binding) }
   }
 
-  private fun open(next: SessionManagementSurface) {
-    surface = next.takeIf { current(it.target) != null }
+  private fun open(next: SessionManagementSurface?) {
+    surface = next?.takeIf { current(it.target) != null }
   }
 
-  private fun target(session: ChatSessionEntry): SessionManagementTarget =
-    SessionManagementTarget(
-      gatewayStableId = viewModel.activeGatewayStableId.value,
-      connectionRevision = viewModel.gatewayCatalogRevision.value,
-      key = session.key,
-      ownerAgentId = session.ownerAgentId,
-      sessionId = session.sessionId,
-    )
+  private fun target(session: ChatSessionEntry): SessionManagementTarget? {
+    val frame = rendered()
+    val binding = viewModel.captureSessionMutationBinding(session, frame.gatewayStableId, frame.connectionRevision, frame.selection) ?: return null
+    return SessionManagementTarget(session.key, session.ownerAgentId, session.sessionId, binding)
+  }
 
   private fun patch(
     target: SessionManagementTarget,
     action: SessionManagementAction,
     build: (ChatSessionEntry) -> ChatSessionPatch,
-  ) = dispatch(target, action) { viewModel.patchChatSession(build(it)) }
+  ) = dispatch(target, action) { viewModel.patchChatSession(build(it), target.binding) }
 
   private fun dispatch(
     target: SessionManagementTarget,
@@ -290,20 +306,27 @@ internal class SessionManagementState(
   }
 }
 
-/** [rows] are the sessions this screen may manage now; pass none while it is hidden or not ready. */
+/**
+ * [rows] are the sessions this screen may manage now; pass none while it is hidden or not ready.
+ * A screen that manages only its open chat passes that [selection], so leaving the chat retires its dialogs.
+ */
 @Composable
 internal fun rememberSessionManagement(
   viewModel: MainViewModel,
   rows: List<ChatSessionEntry>,
+  selection: ChatSelection? = null,
 ): SessionManagementState {
   val gatewayStableId by viewModel.activeGatewayStableId.collectAsState()
   val connectionRevision by viewModel.gatewayCatalogRevision.collectAsState()
   val connected by viewModel.isConnected.collectAsState()
   val handoff by viewModel.gatewayConnectionHandoff.collectAsState()
   val operatorScopes by viewModel.operatorScopes.collectAsState()
-  val currentRows by rememberUpdatedState(rows)
-  val state = remember(viewModel) { SessionManagementState(viewModel) { currentRows } }
-  LaunchedEffect(state, rows, gatewayStableId, connectionRevision, connected, handoff, operatorScopes) { state.closeIfStale() }
+  val ownerAgentId by viewModel.chatSessionOwnerAgentId.collectAsState()
+  val defaultAgentId by viewModel.gatewayDefaultAgentId.collectAsState()
+  val rendered = SessionManagementRows(rows, gatewayStableId, connectionRevision, selection)
+  val currentRendered by rememberUpdatedState(rendered)
+  val state = remember(viewModel) { SessionManagementState(viewModel) { currentRendered } }
+  LaunchedEffect(state, rendered, connected, handoff, operatorScopes, ownerAgentId, defaultAgentId) { state.closeIfStale() }
   return state
 }
 

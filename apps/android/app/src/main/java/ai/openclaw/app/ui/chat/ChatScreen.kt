@@ -32,6 +32,7 @@ import ai.openclaw.app.chat.ChatProgressCard
 import ai.openclaw.app.chat.ChatQuestionDraft
 import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatReactionSummary
+import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatThinkingLevelOption
 import ai.openclaw.app.chat.ChatThinkingLevelSelection
@@ -1003,7 +1004,7 @@ internal fun ChatScreen(
       composerOwnerReady && !sessionCreating && !gatewayOffline && !it.sessionId.isNullOrBlank() &&
         operatorScopesAllowSessionWrite(operatorScopes, it.sharingRole)
     }
-  val sessionManagement = rememberSessionManagement(viewModel, listOfNotNull(managedSession))
+  val sessionManagement = rememberSessionManagement(viewModel, listOfNotNull(managedSession), ChatSelection(composerOwner, selectionGeneration))
   SessionManagementDialogs(sessionManagement)
 
   val headerContent: @Composable ((() -> Unit)?, () -> Unit) -> Unit = { onJumpToLatest, dismissDetails ->
@@ -1080,7 +1081,7 @@ internal fun ChatScreen(
         managedSession?.let { session ->
           {
             dismissDetails()
-            if (viewModel.isCurrentChatSelection(composerOwner, selectionGeneration)) sessionManagement.openManage(session)
+            sessionManagement.openManage(session)
           }
         },
     )
@@ -1719,6 +1720,8 @@ private fun ChatHeader(
   onManageChat: (() -> Unit)?,
 ) {
   var actionsMenuExpanded by remember(sessionOwner) { mutableStateOf(false) }
+  // A row added to an open menu would dismiss it, so a chat that becomes manageable waits for the next opening.
+  val offerManageChat = remember(sessionOwner, actionsMenuExpanded) { onManageChat != null }
   val newChatInWorktreeLabel = stringResource(R.string.new_chat_in_worktree)
   val statusLabel =
     when {
@@ -1892,7 +1895,7 @@ private fun ChatHeader(
               if (workspaceGit) {
                 add(FoldAwareMenuItem("worktree", newChatInWorktreeLabel, onNewChatInWorktree, Icons.Default.CreateNewFolder, enabled = newChatEnabled))
               }
-              add(FoldAwareMenuItem("manage", nativeString("Manage chat…"), { onManageChat?.invoke() }, Icons.Default.Tune, enabled = onManageChat != null))
+              onManageChat?.takeIf { offerManageChat }?.let { add(FoldAwareMenuItem("manage", nativeString("Manage chat…"), it, Icons.Default.Tune)) }
             },
         )
       }

@@ -131,7 +131,7 @@ class SessionsScreenDeletionTest {
       assertTrue(model.chatSessions.value.any { it.key == AndroidScreenshotFixture.mainSessionKey })
       composeRule.onNodeWithText("Research notes").assertDoesNotExist()
       assertEquals(
-        Json.parseToJsonElement("""{"key":"agent:main:research-notes","agentId":"main","deleteTranscript":true,"archivedOnly":true}""").jsonObject,
+        Json.parseToJsonElement("""{"key":"agent:main:research-notes","agentId":"main","deleteTranscript":true,"archivedOnly":true,"expectedSessionId":"synthetic-research-notes"}""").jsonObject,
         deletes.single(),
       )
     } finally {

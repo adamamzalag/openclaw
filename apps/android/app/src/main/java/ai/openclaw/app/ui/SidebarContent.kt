@@ -708,8 +708,7 @@ internal fun OpenClawSidebar(
       query = query,
       archived = false,
     )
-  // Search can match sessions outside the loaded roster window.
-  val manageableRows = remember(sessions, searchState.entries, visible) { if (visible) sessions + searchState.entries else emptyList() }
+  val manageableRows = remember(sessions, searchState.entries, visible) { if (visible) manageableSessionRows(sessions, searchState.entries) else emptyList() }
   val sessionManagement = rememberSessionManagement(viewModel, manageableRows)
   SessionManagementDialogs(sessionManagement)
   // The rows below are rebuilt for the other host, so an open menu has lost its anchor.

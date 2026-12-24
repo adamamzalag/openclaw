@@ -338,10 +338,23 @@ class ChatComposerLayoutTest {
     val key = model.chatSessionKey.value
     val handoff = ReflectionHelpers.getField<MutableStateFlow<GatewayConnectionHandoff>>(runtime, "gatewayConnectionHandoffState")
 
-    fun manageItem(): SemanticsNodeInteraction {
+    fun manageItem(): SemanticsNodeInteraction = composeRule.onNodeWithText(nativeString("Manage chat…"))
+
+    fun openActions() {
       composeRule.onNodeWithContentDescription(nativeString("Chat actions")).performClick()
       for (label in listOf("Refresh chat", "Context", "Dashboard")) composeRule.onNodeWithText(nativeString(label)).assertExists()
-      return composeRule.onNodeWithText(nativeString("Manage chat…")).performScrollTo()
+    }
+
+    fun dismissActions() {
+      composeRule.runOnIdle {
+        val popup =
+          WindowInspector.getGlobalWindowViews().single {
+            it.isAttachedToWindow && (it.layoutParams as? WindowManager.LayoutParams)?.type == WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL
+          }
+        popup.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE))
+        popup.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE))
+      }
+      composeRule.onNode(isPopup()).assertDoesNotExist()
     }
 
     fun publishSessionId(sessionId: String?) {
@@ -358,18 +371,50 @@ class ChatComposerLayoutTest {
     }
 
     publishSessionId(null)
-    manageItem().assertIsNotEnabled()
+    openActions()
+    manageItem().assertDoesNotExist()
+    // Becoming manageable must not close the menu under the user's finger.
     publishSessionId("release-1")
-    composeRule.onNodeWithText(nativeString("Manage chat…")).assertIsEnabled()
-    composeRule.runOnIdle { handoff.value = GatewayConnectionHandoff(pending = true) }
-    composeRule.onNodeWithText(nativeString("Manage chat…")).assertIsNotEnabled()
-    composeRule.runOnIdle { handoff.value = GatewayConnectionHandoff() }
-    composeRule.onNodeWithText(nativeString("Manage chat…")).assertIsEnabled().performClick()
-    composeRule.onNode(isPopup()).assertDoesNotExist()
-    composeRule.onNode(isDialog()).assertIsDisplayed()
-    composeRule.onNodeWithText(nativeString("Delete…")).assertDoesNotExist()
+    manageItem().assertDoesNotExist()
+    composeRule.onNodeWithText(nativeString("Dashboard")).assertExists()
+    dismissActions()
 
+    openActions()
+    manageItem().performScrollTo().assertIsEnabled()
+    composeRule.runOnIdle { handoff.value = GatewayConnectionHandoff(pending = true) }
+    composeRule.onNode(isPopup()).assertDoesNotExist()
+    openActions()
+    manageItem().assertDoesNotExist()
+    dismissActions()
+    composeRule.runOnIdle { handoff.value = GatewayConnectionHandoff() }
+
+    // Management keeps the connection it opened on, so record requests from here.
     withSessionPatchRequests { requests, release ->
+      openActions()
+      manageItem().performScrollTo().assertIsEnabled().performClick()
+      composeRule.onNode(isPopup()).assertDoesNotExist()
+      composeRule.onNode(isDialog()).assertIsDisplayed()
+      composeRule.onNodeWithText(nativeString("Delete…")).assertDoesNotExist()
+
+      // Reopening the same chat is a new selection; an action from the old Manage dialog must not fire.
+      composeRule.onNodeWithText(nativeString("Rename…")).assertExists()
+      val archive =
+        requireNotNull(
+          composeRule
+            .onNodeWithText(nativeString("Archive"))
+            .fetchSemanticsNode()
+            .config[SemanticsActions.OnClick]
+            .action,
+        )
+      composeRule.runOnIdle {
+        controllerFlow<Long>("chatSelectionGeneration").value += 1
+        archive()
+      }
+      composeRule.onNode(isDialog()).assertDoesNotExist()
+      assertTrue("A retired selection must not mutate", requests.isEmpty())
+
+      openActions()
+      manageItem().performScrollTo().performClick()
       composeRule.onNodeWithText(nativeString("Archive")).performScrollTo().performClick()
       composeRule.onNode(isDialog()).assertDoesNotExist()
       composeRule.waitUntil { requests.isNotEmpty() }

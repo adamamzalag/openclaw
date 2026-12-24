@@ -69,6 +69,13 @@ class SessionManagementActionsTest {
   }
 
   @Test
+  fun searchAddsOnlySessionsTheRosterHasNotLoaded() {
+    val other = session.copy(key = "agent:main:dashboard:notes", sessionId = "notes-1")
+    val conflicts = listOf(session.copy(sessionId = "release-0"), session.copy(ownerAgentId = "other"), session.copy(archived = true))
+    assertEquals(listOf(session, other), manageableSessionRows(listOf(session), conflicts + other))
+  }
+
+  @Test
   fun sessionOnlyWritersManageJustTheirOwnSessions() {
     assertTrue(operatorScopesAllowSessionWrite(listOf("operator.write"), sharingRole = null))
     assertTrue(operatorScopesAllowSessionWrite(listOf("operator.sessions.write"), sharingRole = "owner"))

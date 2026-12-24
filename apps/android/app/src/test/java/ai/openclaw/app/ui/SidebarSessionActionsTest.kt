@@ -16,6 +16,8 @@ import ai.openclaw.app.chat.ChatCacheScope
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.closeNodeRuntimeTestFixture
 import ai.openclaw.app.drainWithMainLooper
+import ai.openclaw.app.gateway.GatewayRegistryEntry
+import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.gateway.GatewaySession
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import android.content.Context
@@ -49,7 +51,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -64,6 +65,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 
@@ -84,14 +86,18 @@ class SidebarSessionActionsTest {
   private val requests = ConcurrentLinkedQueue<Pair<String, JsonObject>>()
   private lateinit var app: NodeApp
   private lateinit var runtime: NodeRuntime
+  private lateinit var prefs: SecurePrefs
   private var previousScale: String? = null
+
+  /** Identifies the fixture's current socket; a lease belongs to the one it was captured on. */
+  private var socket = 0
 
   @Before
   fun setUp() {
     app = RuntimeEnvironment.getApplication() as NodeApp
     previousScale = Settings.Global.getString(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
     Settings.Global.putFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
-    val prefs = SecurePrefs(app, app.getSharedPreferences("sidebar-actions-${UUID.randomUUID()}", Context.MODE_PRIVATE))
+    prefs = SecurePrefs(app, app.getSharedPreferences("sidebar-actions-${UUID.randomUUID()}", Context.MODE_PRIVATE))
     runtime = NodeRuntime(app, prefs, NodeRuntimeMode.ScreenshotFixture)
     drainWithMainLooper { runtime.chat.sessions.first { it.isNotEmpty() } }
     val original = ReflectionHelpers.getField<suspend (String, String?) -> String>(runtime.chat, "requestGateway")
@@ -105,7 +111,8 @@ class SidebarSessionActionsTest {
     }
     val scopedRequest: suspend (String, String, String?) -> String = { _, method, params -> request(method, params) }
     val lease: (ChatCacheScope?) -> GatewaySession.RequestLease = {
-      GatewaySession.RequestLease("fixture", advertisedCapabilities = setOf("personal-session-pins")) { method, params, _, enqueue ->
+      val own = socket
+      GatewaySession.RequestLease("fixture", isCurrentImpl = { own == socket }, advertisedCapabilities = setOf("personal-session-pins")) { method, params, _, enqueue ->
         enqueue {}
         request(method, params)
       }
@@ -202,7 +209,64 @@ class SidebarSessionActionsTest {
     composeRule.onNodeWithText("Delete").performClick()
     composeRule.waitUntil(10_000) { requests.isNotEmpty() }
     assertEquals("sessions.delete", requests.single().first)
-    assertEquals(JsonPrimitive(true), requests.single().second["archivedOnly"])
+    assertRequest("""{"key":"${notes.key}","agentId":"main","deleteTranscript":true,"archivedOnly":true,"expectedSessionId":"notes-1"}""")
+  }
+
+  @Test
+  fun anotherArchivedSessionReusingTheKeyRejectsAnOpenDeleteConfirmation() {
+    composeRule.runOnIdle { sessions.value = listOf(release, notes.copy(archived = true)) }
+    openMenu("Product notes")
+    choose("Delete…")
+    confirmBeforeTheNextFrame("Delete") { publishRoster(notes.copy(sessionId = "notes-2", archived = true)) }
+    assertTrue(requests.isEmpty())
+  }
+
+  @Test
+  fun anOpenDialogCannotReachAnotherConnectionOrOwner() {
+    prefs.gatewayRegistry.upsert(GatewayRegistryEntry("gateway-b", GatewayRegistryEntryKind.MANUAL, "Other gateway"))
+    val changes =
+      listOf<Pair<String, () -> Unit>>(
+        "reconnected socket" to { socket += 1 },
+        "new hello" to { runtimeFlow<Long>("gatewayMethodsEpoch").value += 1 },
+        "gateway handoff" to { runtimeFlow<GatewayConnectionHandoff>("gatewayConnectionHandoffState").value = GatewayConnectionHandoff(pending = true) },
+        "gateway switch" to { prefs.gatewayRegistry.setActive("gateway-b") },
+        "agent switch" to { runtime.chat.switchSession("agent:other:main") },
+        "lost write access" to { runtimeFlow<List<String>>("_operatorScopes").value = listOf("operator.read") },
+      )
+    val originalSession = runtime.chat.sessionKey.value
+    val originalScopes = runtime.operatorScopes.value
+    val dialogs = listOf("Rename…" to "Rename", "Snooze" to "In 1 hour", "Delete…" to "Delete")
+    for ((name, change) in changes) {
+      for ((action, confirm) in dialogs) {
+        composeRule.runOnIdle { sessions.value = listOf(release, notes.copy(archived = action == "Delete…")) }
+        openMenu("Product notes")
+        choose(action)
+        composeRule.onNode(isDialog()).assertIsDisplayed()
+        confirmBeforeTheNextFrame(confirm, change)
+        assertTrue("$name must block $confirm", requests.isEmpty())
+        composeRule.onNode(isDialog()).assertDoesNotExist()
+        composeRule.runOnIdle {
+          runtimeFlow<GatewayConnectionHandoff>("gatewayConnectionHandoffState").value = GatewayConnectionHandoff()
+          runtimeFlow<List<String>>("_operatorScopes").value = originalScopes
+          prefs.gatewayRegistry.setActive(null)
+          runtime.chat.switchSession(originalSession)
+        }
+        composeRule.waitForIdle()
+      }
+    }
+  }
+
+  @Test
+  fun aRenderedRowTheRosterHasReplacedCannotBeManaged() {
+    composeRule.runOnIdle { publishRoster(release.copy(sessionId = "release-2")) }
+    composeRule.onNodeWithContentDescription("Actions for Release planning").performScrollTo().performClick()
+    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.runOnIdle { publishRoster(release.copy(ownerAgentId = "other")) }
+    composeRule.onNodeWithContentDescription("Actions for Release planning").performClick()
+    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.runOnIdle { publishRoster(release) }
+    openMenu()
+    assertTrue(requests.isEmpty())
   }
 
   @Test
@@ -390,6 +454,38 @@ class SidebarSessionActionsTest {
     openMenu()
     choose("Archive")
     assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","archived":true}""")
+  }
+
+  /** Presses a control that is still on screen after [change], before Compose can react to it. */
+  private fun confirmBeforeTheNextFrame(
+    label: String,
+    change: () -> Unit,
+  ) {
+    val press =
+      requireNotNull(
+        composeRule
+          .onNodeWithText(label, substring = label == "In 1 hour")
+          .fetchSemanticsNode()
+          .config[SemanticsActions.OnClick]
+          .action,
+      )
+    composeRule.mainClock.autoAdvance = false
+    composeRule.runOnUiThread {
+      change()
+      press()
+    }
+    shadowOf(Looper.getMainLooper()).idle()
+    composeRule.mainClock.autoAdvance = true
+    composeRule.waitForIdle()
+  }
+
+  private fun publishRoster(session: ChatSessionEntry) {
+    ReflectionHelpers.callInstanceMethod<Unit>(
+      runtime.chat,
+      "publishSessions",
+      ClassParameter.from(List::class.java, listOf(session)),
+      ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+    )
   }
 
   private fun <T> runtimeFlow(name: String): MutableStateFlow<T> = ReflectionHelpers.getField(runtime, name)

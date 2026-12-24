@@ -548,7 +548,7 @@ internal fun SessionsScreen(
       onConfirm = {
         deleteSessionTarget = null
         if (session.matchesGateway(activeGatewayStableId)) {
-          coroutineScope.launch { viewModel.deleteChatSession(session.key, session.ownerAgentId) }
+          coroutineScope.launch { viewModel.deleteChatSession(session.key, session.ownerAgentId, expectedSessionId = session.sessionId) }
         }
       },
     )
@@ -1454,6 +1454,7 @@ internal data class SessionActionTarget(
   val ownerAgentId: String?,
   val label: String?,
   val displayName: String?,
+  val sessionId: String?,
 ) {
   val stateKey: String = "${gatewayStableId.orEmpty()}:${ownerAgentId.orEmpty()}:$key"
 
@@ -1473,7 +1474,7 @@ private val SessionGroupActionTargetSaver =
     },
   )
 
-private const val SESSION_ACTION_TARGET_STATE_FIELDS = 9
+private const val SESSION_ACTION_TARGET_STATE_FIELDS = 11
 
 private val SessionActionTargetSaver =
   Saver<SessionActionTarget?, ArrayList<String>>(
@@ -1492,6 +1493,8 @@ internal fun SessionActionTarget.toSavedState(): ArrayList<String> =
     label.orEmpty(),
     if (displayName == null) "0" else "1",
     displayName.orEmpty(),
+    if (sessionId == null) "0" else "1",
+    sessionId.orEmpty(),
   )
 
 internal fun sessionActionTargetFromSavedState(values: List<String>): SessionActionTarget? {
@@ -1502,6 +1505,7 @@ internal fun sessionActionTargetFromSavedState(values: List<String>): SessionAct
     ownerAgentId = values[4].takeIf { values[3] == "1" },
     label = values[6].takeIf { values[5] == "1" },
     displayName = values[8].takeIf { values[7] == "1" },
+    sessionId = values[10].takeIf { values[9] == "1" },
   )
 }
 
@@ -1512,6 +1516,7 @@ internal fun ChatSessionEntry.toActionTarget(gatewayStableId: String?): SessionA
     ownerAgentId = ownerAgentId,
     label = label,
     displayName = displayName,
+    sessionId = sessionId,
   )
 
 internal fun groupSessionEntries(
