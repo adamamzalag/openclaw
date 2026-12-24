@@ -376,7 +376,7 @@ class SettingsScreensTest {
   @Test
   fun approvalCardShowsTheWholeMonospacedCommandBeforeStackedActions() {
     val source = settingsScreensSource()
-    val cardStart = source.indexOf("private fun ExecApprovalCard(")
+    val cardStart = source.indexOf("internal fun ExecApprovalCard(")
     val reviewCall = source.indexOf("ExecApprovalCommandReview(", cardStart)
     val actionsCall = source.indexOf("execApprovalActions(", reviewCall)
     val reviewStart = source.indexOf("private fun ExecApprovalCommandReview(", actionsCall)

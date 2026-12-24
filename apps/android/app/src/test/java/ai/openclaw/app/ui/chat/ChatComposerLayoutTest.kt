@@ -5637,6 +5637,9 @@ class ChatComposerLayoutTest {
       for ((mode, outcome) in listOf("Photos" to "cancelled", "Photos" to "revoked", "Photos" to "captured", "Video" to "captured")) {
         editor.performTextReplacement(caption)
         openCamera()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+          shadowOf(chatActivity).peekNextStartedActivityForResult() != null
+        }
         val request = checkNotNull(shadowOf(chatActivity).nextStartedActivityForResult)
         assertEquals(ChatCameraActivity::class.java.name, checkNotNull(request.intent.component).className)
         composeRule.onNode(isDialog()).assertDoesNotExist()
