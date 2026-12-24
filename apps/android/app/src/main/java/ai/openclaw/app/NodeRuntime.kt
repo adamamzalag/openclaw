@@ -2383,6 +2383,7 @@ class NodeRuntime internal constructor(
           scope = scope,
           json = json,
           requestGateway = screenshotRequester,
+          sessionRouting = MutableStateFlow(null),
           commandOutbox = chatCommandOutbox,
           cacheScope = { ChatCacheScope(AndroidScreenshotFixture.gatewayId, connectionGeneration = 0L) },
           gatewayAdvertisesMethod = { method ->

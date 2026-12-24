@@ -440,7 +440,6 @@ class SidebarCatalogGroupingTest {
           )
         }
       }
-      composeRule.onNodeWithText("Pinned").performScrollTo().performClick()
       composeRule.onNodeWithText("Pinned catalog session").performScrollTo().assertIsDisplayed()
       composeRule.onNodeWithText("No sessions").assertDoesNotExist()
       composeRule.onNodeWithText("Catalog recent session").performScrollTo().assertIsDisplayed()

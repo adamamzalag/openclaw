@@ -1,5 +1,7 @@
 package ai.openclaw.app.ui
 
+import ai.openclaw.app.AndroidScreenshotFixture
+import ai.openclaw.app.AndroidScreenshotScene
 import ai.openclaw.app.GatewayConnectionDisplay
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NodeApp
@@ -10,6 +12,7 @@ import ai.openclaw.app.bindNodeRuntimeTestFixture
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.closeNodeRuntimeTestFixture
 import ai.openclaw.app.defaultSidebarPageOrder
+import ai.openclaw.app.gateway.GatewaySessionRouting
 import ai.openclaw.app.i18n.NativeStringResources
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import android.content.Context
@@ -31,8 +34,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -54,9 +59,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -125,14 +132,16 @@ class SidebarNavigationAccessibilityTest {
   @Test
   fun compactSidebarTargetsDoNotRouteEdgeTapsToAdjacentActions() {
     prefs.setSidebarRecentExpanded(false)
-    showSidebar()
+    showSidebar(sessions = listOf(ChatSessionEntry(key = "agent:main:favorite", displayName = "Favorite", updatedAtMs = 10, pinned = true)))
+    composeRule.onNodeWithText("Favorite").assertIsDisplayed()
     val pinned = composeRule.onNodeWithText("Pinned")
     val pinnedCenter = pinned.fetchSemanticsNode().boundsInRoot.center
     // A 44dp row can report expanded touch bounds, but the next row wins this tap.
     composeRule.onRoot().performTouchInput {
       click(pinnedCenter + Offset(0f, 23.dp.toPx()))
     }
-    pinned.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+    pinned.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+    composeRule.onNodeWithText("Favorite").assertDoesNotExist()
     composeRule.onNodeWithText("Recent").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
     pinned.performClick()
 
@@ -272,6 +281,47 @@ class SidebarNavigationAccessibilityTest {
   }
 
   @Test
+  @Config(qualifiers = "en-rUS-w1000dp-h1000dp-mdpi")
+  fun homeSwitchesFromAnotherThreadToTheMainChat() {
+    AndroidScreenshotFixture.configure(AndroidScreenshotScene.Home)
+    val routing = runtime.chat.sessionRouting as MutableStateFlow<GatewaySessionRouting?>
+    model.enterScreenshotFixtureMode(AndroidScreenshotScene.Home)
+    composeRule.setContent {
+      if (mounted.value) ShellScreen(model)
+    }
+
+    fun permanentRow(label: String) = composeRule.onNode(hasText(label) and hasAnyAncestor(hasTestTag("sidebar-permanent")))
+    permanentRow(AndroidScreenshotFixture.primarySessionTitle).performClick()
+    composeRule.runOnIdle { assertEquals("discord:release-planning", model.chatSessionKey.value) }
+    capture("before-home-tap")
+    permanentRow(AndroidScreenshotFixture.primarySessionTitle).assertIsSelected()
+    permanentRow("Home").assertIsNotSelected()
+    permanentRow("Threads").performClick()
+    permanentRow("Threads").assertIsSelected()
+    permanentRow(AndroidScreenshotFixture.primarySessionTitle).assertIsNotSelected()
+    permanentRow(AndroidScreenshotFixture.primarySessionTitle).performClick()
+    composeRule.runOnIdle {
+      assertTrue(model.chatSessions.value.none { it.key == "agent:main:main" })
+      routing.value = GatewaySessionRouting("agent:main:main", "main")
+    }
+    permanentRow("Home").performClick()
+    composeRule.runOnIdle { assertEquals("agent:main:main", model.chatSessionKey.value) }
+    permanentRow("Home").assertIsSelected()
+
+    composeRule.runOnIdle { routing.value = null }
+    permanentRow("Home").assertIsSelected()
+    permanentRow(AndroidScreenshotFixture.primarySessionTitle).performClick()
+    composeRule.runOnIdle { assertEquals("discord:release-planning", model.chatSessionKey.value) }
+    permanentRow("Home").performClick()
+    composeRule.runOnIdle {
+      assertEquals("agent:main:main", model.chatSessionKey.value)
+      assertNull(runtime.chat.sessionRouting.value)
+      runtime.chat.onGatewayScopeChanging()
+    }
+    composeRule.runOnIdle { assertNull(model.homeSessionRouting.value) }
+  }
+
+  @Test
   fun childSessionsOpenFromTheirParentsDisclosure() {
     val parent = ChatSessionEntry(key = "agent:main:dashboard:release", displayName = "Release planning", updatedAtMs = 50, lastActivityAt = 50)
     val child =
@@ -317,6 +367,11 @@ class SidebarNavigationAccessibilityTest {
     assertTrue("The child is indented", title("Draft changelog").x > title("Release planning").x)
     assertTrue("Product notes follows the parent's children", title("Product notes").y > title("Draft changelog").y)
     capture("child-sessions-expanded")
+    composeRule.onNodeWithText("Pinned").assertDoesNotExist()
+    composeRule.onNodeWithText("Home").assertIsNotSelected()
+    composeRule.onNodeWithText("Product notes").assertIsSelected().assertHeightIsEqualTo(48.dp)
+    composeRule.onNode(hasText("Product notes") and hasText("OpenClaw")).assertDoesNotExist()
+    childRow.assert(hasText("Working"))
     childRow.performClick()
     composeRule.runOnIdle { assertEquals(listOf(child.key), selectedSessions) }
 
@@ -325,8 +380,8 @@ class SidebarNavigationAccessibilityTest {
   }
 
   @Test
-  fun anOpenChildSessionKeepsItsParentExpanded() {
-    val parent = ChatSessionEntry(key = "agent:main:dashboard:release", displayName = "Release planning", updatedAtMs = 50, lastActivityAt = 50)
+  fun anOpenChildSessionKeepsItsPinnedParentExpandedUntilCollapsed() {
+    val parent = ChatSessionEntry(key = "agent:main:dashboard:release", displayName = "Release planning", updatedAtMs = 50, lastActivityAt = 50, pinned = true)
     val child =
       ChatSessionEntry(
         key = "agent:main:subagent:changelog",
@@ -335,11 +390,17 @@ class SidebarNavigationAccessibilityTest {
         lastActivityAt = 90,
         parentSessionKey = parent.key,
       )
+    prefs.setSidebarRecentExpanded(false)
     showSidebar(sessions = listOf(parent, child), activeSessionKey = child.key)
-
-    composeRule.onNodeWithText("Draft changelog").assertIsDisplayed()
+    composeRule.onNodeWithText("Draft changelog").assertIsDisplayed().assertIsSelected()
+    composeRule.onNodeWithText("Pinned").performClick()
+    composeRule.onNodeWithText("Pinned").assertIsSelected()
+    composeRule.onNodeWithText("Recent").performClick()
+    composeRule.onNodeWithText("Draft changelog").assertDoesNotExist()
+    composeRule.onNodeWithText("Pinned").performClick()
     composeRule.onNodeWithTag("sidebar-session-children-toggle").performClick()
     composeRule.onNodeWithText("Draft changelog").assertDoesNotExist()
+    composeRule.onNodeWithText("Release planning").assertIsSelected()
   }
 
   private fun sidebarRow(label: String) = composeRule.onNode(hasText(label) and hasAnyAncestor(hasTestTag("sidebar-drawer")))
@@ -358,9 +419,17 @@ class SidebarNavigationAccessibilityTest {
 
   private fun newPrefs() = SecurePrefs(app, app.getSharedPreferences("sidebar-reorder-secure", Context.MODE_PRIVATE))
 
+  @Test
+  fun emptyPinnedShelfKeepsTheGatewayUpgradeHint() {
+    showSidebar(connected = true)
+    composeRule.onNodeWithText("Pinned").assertIsDisplayed()
+    composeRule.onNodeWithText("Update the Gateway to change personal session pins.").assertIsDisplayed()
+  }
+
   private fun showSidebar(
+    connected: Boolean = false,
     sessions: List<ChatSessionEntry> = emptyList(),
-    activeSessionKey: String = "agent:main:test",
+    activeSessionKey: String = "main",
   ) {
     composeRule.setContent {
       if (mounted.value) {
@@ -372,8 +441,8 @@ class SidebarNavigationAccessibilityTest {
             selectedAgentId = "main",
             sessions = sessions,
             activeSessionKey = activeSessionKey,
-            activeDestination = SidebarDestination.Home,
-            connection = GatewayConnectionDisplay(false, "Offline", null),
+            activeDestination = SidebarDestination.Home.takeIf { activeSessionKey == "main" },
+            connection = GatewayConnectionDisplay(connected, if (connected) "Connected" else "Offline", null),
             visible = true,
             showCloseButton = false,
             onClose = {},

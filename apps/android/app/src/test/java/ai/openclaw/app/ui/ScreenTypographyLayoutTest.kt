@@ -388,7 +388,10 @@ class ScreenTypographyLayoutTest {
     assertTextStyle("Threads", type.display)
     assertPhoneGutter()
     composeRule.onNodeWithText(AndroidScreenshotFixture.primarySessionTitle).performScrollTo().assertIsDisplayed()
-    assertTextStyle(composeRule.onAllNodesWithText("OpenClaw thread", useUnmergedTree = true)[0], type.caption)
+    assertTextStyle(composeRule.onAllNodesWithText("Discord", useUnmergedTree = true)[0], type.caption)
+    composeRule.onNodeWithText("OpenClaw thread").assertDoesNotExist()
+    composeRule.onNodeWithText("Workspace").assertDoesNotExist()
+    composeRule.onNodeWithText("OpenClaw").assertDoesNotExist()
     composeRule.onNodeWithContentDescription("Toggle thread layout").performScrollTo().performClick()
     composeRule.onNodeWithText("Layout: Compact").assertIsDisplayed()
   }

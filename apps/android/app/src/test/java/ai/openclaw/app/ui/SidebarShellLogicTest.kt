@@ -442,20 +442,6 @@ class SidebarShellLogicTest {
   }
 
   @Test
-  fun aCollapsedSectionOpensForAnOpenChildOfOneOfItsSessions() {
-    val pinnedParent = session("agent:main:dashboard:pinned", 30, pinned = true)
-    val child = session("agent:main:subagent:child", 20).copy(parentSessionKey = pinnedParent.key)
-    val other = session("agent:main:dashboard:other", 10)
-    val presentation = sidebarSessionPresentation(listOf(pinnedParent, child, other), emptyList())
-
-    assertEquals(listOf(pinnedParent.key), presentation.pinned.map { it.key })
-    assertTrue(presentation.holdsNestedSession(presentation.pinned, activeSessionKey = child.key))
-    assertFalse(presentation.holdsNestedSession(presentation.pinned, activeSessionKey = pinnedParent.key))
-    assertFalse(presentation.holdsNestedSession(presentation.recent, activeSessionKey = child.key))
-    assertFalse(presentation.holdsNestedSession(presentation.pinned, activeSessionKey = other.key))
-  }
-
-  @Test
   fun aCollapsedSectionReportsWorkInItsSessionsHiddenChildren() {
     val pinnedParent = session("agent:main:dashboard:pinned", 30, pinned = true)
     val runningChild = session("agent:main:subagent:child", 20).copy(parentSessionKey = pinnedParent.key, status = "running")

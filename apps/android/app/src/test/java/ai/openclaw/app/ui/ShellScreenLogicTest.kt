@@ -11,6 +11,7 @@ import ai.openclaw.app.GatewayNodeSummary
 import ai.openclaw.app.GatewayNodesDevicesSummary
 import ai.openclaw.app.GatewayPendingDeviceSummary
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.gateway.GatewaySessionRouting
 import ai.openclaw.app.gatewayConnectionDisplay
 import ai.openclaw.app.i18n.resolveNativeText
 import ai.openclaw.app.i18n.verbatimText
@@ -705,6 +706,17 @@ class ShellScreenLogicTest {
   }
 
   @Test
+  fun homeUsesGatewayRoutingForTheSelectedAgent() {
+    val device = "agent:main:node-phone"
+    assertEquals("agent:ops:inbox", sidebarHomeSessionKey("ops", device, GatewaySessionRouting("agent:main:inbox", "inbox")))
+    assertEquals("agent:ops:main", sidebarHomeSessionKey("ops", device, GatewaySessionRouting("agent:main:main", null)))
+    assertEquals("global", sidebarHomeSessionKey("ops", device, GatewaySessionRouting(null, "inbox", scope = "global")))
+    assertEquals("global", sidebarHomeSessionKey("ops", device, GatewaySessionRouting("global", "inbox")))
+    assertEquals(device, sidebarHomeSessionKey("main", device, null))
+    assertEquals("agent:ops:main", sidebarHomeSessionKey("ops", device, null))
+  }
+
+  @Test
   fun sessionSourceLabelDerivesCompactSourceFromRealSessionKey() {
     assertEquals("Telegram", sessionSourceLabel("telegram:8227096397"))
     assertEquals("Discord", sessionSourceLabel("discord:1465779285020381361#daily-inf"))
@@ -712,9 +724,9 @@ class ShellScreenLogicTest {
     assertEquals("Telegram", sessionSourceLabel("agent:main:telegram:direct:584667058"))
     assertEquals("Discord", sessionSourceLabel("agent:main:discord:channel:1001"))
     assertEquals("Slack", sessionSourceLabel("agent:main:slack:channel:C123"))
-    assertEquals("OpenClaw", sessionSourceLabel("agent:main:node-android"))
-    assertEquals("OpenClaw", sessionSourceLabel("agent:main:main"))
-    assertEquals("OpenClaw", sessionSourceLabel("Daily standup"))
+    assertNull(sessionSourceLabel("agent:main:node-android"))
+    assertNull(sessionSourceLabel("agent:main:main"))
+    assertNull(sessionSourceLabel("Daily standup"))
   }
 
   @Test

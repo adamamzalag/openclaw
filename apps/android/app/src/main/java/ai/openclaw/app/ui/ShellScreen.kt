@@ -13,6 +13,7 @@ import ai.openclaw.app.R
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.currentAppLanguage
 import ai.openclaw.app.firstGraphemeOrNull
+import ai.openclaw.app.gateway.GatewaySessionRouting
 import ai.openclaw.app.gatewayConnectionStatusForDisplay
 import ai.openclaw.app.i18n.NativeText
 import ai.openclaw.app.i18n.joinedNativeText
@@ -20,6 +21,8 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.i18n.resolveNativeTextResource
 import ai.openclaw.app.i18n.verbatimText
+import ai.openclaw.app.normalizeMainKey
+import ai.openclaw.app.resolveAgentIdFromMainSessionKey
 import ai.openclaw.app.ui.design.AgentAvatarSource
 import ai.openclaw.app.ui.design.ClawAgentAvatar
 import ai.openclaw.app.ui.design.ClawDesignTheme
@@ -171,6 +174,10 @@ fun ShellScreen(
       val chatSessionOwnerAgentId by viewModel.chatSessionOwnerAgentId.collectAsState()
       val chatSessions by viewModel.chatSessions.collectAsState()
       val chatSessionKey by viewModel.chatSessionKey.collectAsState()
+      val mainSessionKey by viewModel.mainSessionKey.collectAsState()
+      val selectedAgentId = chatSessionOwnerAgentId ?: gatewayDefaultAgentId
+      val homeRouting by viewModel.homeSessionRouting.collectAsState()
+      val homeSessionKey = sidebarHomeSessionKey(selectedAgentId, mainSessionKey, homeRouting)
       val gatewayConnectionDisplay by viewModel.gatewayConnectionDisplay.collectAsState()
 
       LaunchedEffect(requestedHomeDestination) {
@@ -253,9 +260,16 @@ fun ShellScreen(
       val activeSidebarDestination =
         when (nav.activeTab) {
           Tab.Settings -> SidebarDestination.entries.firstOrNull { it.settingsRoute == nav.settingsRoute } ?: SidebarDestination.Settings
-          else -> SidebarDestination.entries.firstOrNull { it.tab == nav.activeTab }
+          Tab.Chat -> SidebarDestination.Home.takeIf { chatSessionKey == homeSessionKey || chatSessionKey == "main" }
+          Tab.Files -> SidebarDestination.Work
+          Tab.Dashboard -> SidebarDestination.Threads
+          Tab.ProvidersModels -> SidebarDestination.Settings
+          else -> SidebarDestination.entries.first { it.tab == nav.activeTab }
         }
       val selectSidebarDestination: (SidebarDestination) -> Unit = { destination ->
+        if (destination == SidebarDestination.Home) {
+          viewModel.switchChatSession(homeSessionKey, selectedAgentId)
+        }
         val route = destination.settingsRoute
         if (route != null) {
           nav.openSettingsRoute(route)
@@ -275,7 +289,7 @@ fun ShellScreen(
             OpenClawSidebar(
               viewModel = viewModel,
               agents = gatewayAgents,
-              selectedAgentId = chatSessionOwnerAgentId ?: gatewayDefaultAgentId,
+              selectedAgentId = selectedAgentId,
               sessions = chatSessions,
               activeSessionKey = chatSessionKey,
               activeDestination = activeSidebarDestination,
@@ -1050,6 +1064,20 @@ private fun agentInitials(name: String): String =
     .joinToString("")
     .ifBlank { "OC" }
 
+internal fun sidebarHomeSessionKey(
+  agentId: String?,
+  mainSessionKey: String,
+  routing: GatewaySessionRouting?,
+): String {
+  if (routing?.scope == "global" || routing?.mainSessionKey == "global") return "global"
+  val deviceOwner = resolveAgentIdFromMainSessionKey(mainSessionKey)
+  if (routing == null) {
+    return if (agentId != null && deviceOwner != null && deviceOwner != agentId) "agent:$agentId:main" else mainSessionKey
+  }
+  val owner = agentId ?: resolveAgentIdFromMainSessionKey(routing.mainSessionKey) ?: deviceOwner
+  return if (owner != null) "agent:$owner:${normalizeMainKey(routing.mainKey)}" else normalizeMainKey(routing.mainSessionKey)
+}
+
 private val sessionSourceLabels =
   mapOf(
     "cron" to "Cron",
@@ -1060,13 +1088,12 @@ private val sessionSourceLabels =
     "slack" to "Slack",
     "telegram" to "Telegram",
     "whatsapp" to "WhatsApp",
-    "workspace" to "Workspace",
   )
 
 internal fun sessionSourceLabel(
   sessionKey: String,
   channelsSummary: GatewayChannelsSummary? = null,
-): String {
+): String? {
   val normalized = sessionKey.trim()
   val scopedKey =
     if (normalized.startsWith("agent:", ignoreCase = true)) {
@@ -1074,7 +1101,7 @@ internal fun sessionSourceLabel(
     } else {
       normalized
     }
-  if (!scopedKey.contains(':') && !scopedKey.contains('#')) return nativeString("OpenClaw")
+  if (!scopedKey.contains(':') && !scopedKey.contains('#')) return null
   val source = scopedKey.substringBefore(':').substringBefore('#').lowercase()
   val channelLabel =
     channelsSummary
@@ -1084,7 +1111,7 @@ internal fun sessionSourceLabel(
       }?.label
       ?.takeIf { it.isNotBlank() }
   if (channelLabel != null) return channelLabel
-  return nativeString(sessionSourceLabels[source] ?: "OpenClaw")
+  return sessionSourceLabels[source]?.let { nativeString(it) }
 }
 
 internal data class HomeAttentionRow(
@@ -1202,7 +1229,7 @@ internal fun overviewRecentSessionRows(
         key = session.key,
         ownerAgentId = session.ownerAgentId,
         title = title,
-        source = sessionListSubtitle(session, sessionSourceLabel(session.key, channelsSummary)),
+        source = sessionListSubtitle(session, sessionSourceLabel(session.key, channelsSummary) ?: nativeString("OpenClaw")),
         metadata = (session.lastActivityAt ?: session.updatedAtMs)?.let(::relativeSessionTime) ?: "",
       )
     }
