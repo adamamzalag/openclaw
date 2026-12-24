@@ -112,6 +112,18 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <activity
+            android:name=".AttentionLaunchActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <receiver
+            android:name=".AttentionDismissReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".ConversationMarkReadReceiver"
+            android:exported="false" />
         <receiver
             android:name=".ConversationReplyReceiver"
             android:exported="false" />

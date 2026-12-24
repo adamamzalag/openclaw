@@ -221,6 +221,10 @@ class MainActivity : AppCompatActivity() {
       viewModel.handleShareLaunchIntent(intent)
       return
     }
+    (application as NodeApp).peekRuntime()?.attention?.take(intent)?.let { target ->
+      viewModel.openAttentionNotification(target)
+      return
+    }
     parseConversationNotificationLaunchIntent(
       intent = intent,
       takeTarget = (application as NodeApp).conversationNotificationLaunchStore::take,

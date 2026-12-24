@@ -583,6 +583,11 @@ private fun ApprovalsSettingsScreen(
   val pendingRunCount by viewModel.pendingRunCount.collectAsState()
   val issueCount = inbox.approvals.count { it.errorText != null } + pendingToolCalls.count { it.isError == true }
 
+  val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow
+    .collectAsState()
+  LaunchedEffect(lifecycle, inbox.approvals) {
+    if (lifecycle.isAtLeast(Lifecycle.State.RESUMED)) viewModel.attentionOpened()
+  }
   SettingsRefreshOnConnect(isConnected) { viewModel.refreshExecApprovals() }
 
   SettingsDetailFrame(subtitle = nativeString("Review actions that need your attention."), route = SettingsRoute.Approvals, onBack = onBack) {
@@ -2954,7 +2959,7 @@ private fun ExecApprovalContext(approval: GatewayExecApprovalSummary) {
 }
 
 @Composable
-private fun ExecApprovalCard(
+internal fun ExecApprovalCard(
   approval: GatewayExecApprovalSummary,
   onResolve: (String, String) -> Unit,
 ) {
