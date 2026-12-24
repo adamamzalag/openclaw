@@ -69,7 +69,7 @@ class MainActivity : AppCompatActivity() {
         }
         val readyViewModel = viewModel
         screenshotScene?.let(readyViewModel::enterScreenshotFixtureMode)
-        activateViewModel(readyViewModel)
+        activateViewModel(readyViewModel, restored = savedInstanceState != null)
         activeViewModel = readyViewModel
       }
 
@@ -131,6 +131,7 @@ class MainActivity : AppCompatActivity() {
 
   override fun onNewIntent(intent: android.content.Intent) {
     super.onNewIntent(intent)
+    initializedViewModel?.setInitialChatEligible(false)
     setIntent(intent)
     pendingIntentRouter.onNewIntent(intent) { routedIntent ->
       initializedViewModel?.let { handleLaunchIntent(viewModel = it, intent = routedIntent) }
@@ -151,18 +152,29 @@ class MainActivity : AppCompatActivity() {
   /**
    * Wires MainViewModel only after Activity first draw and background prefs warm-up.
    */
-  private fun activateViewModel(readyViewModel: MainViewModel) {
+  private suspend fun activateViewModel(
+    readyViewModel: MainViewModel,
+    restored: Boolean,
+  ) {
     if (initializedViewModel != null) return
-    initializedViewModel = readyViewModel
-    readyViewModel.setForeground(foreground)
-    startViewModelCollectors(readyViewModel)
     if (!readyViewModel.claimInitialIntentRouting()) {
       pendingIntentRouter.discardInitialIntent()
     }
+    readyViewModel.setInitialChatEligible(
+      pendingIntentRouter.isOrdinaryLauncher(
+        restored = restored,
+        screenshot = screenshotScene != null,
+        onboarded = readyViewModel.onboardingCompleted.value,
+      ),
+    )
+    initializedViewModel = readyViewModel
+    readyViewModel.setForeground(foreground)
+    startViewModelCollectors(readyViewModel)
     pendingIntentRouter.activate { initialIntent ->
       handleLaunchIntent(viewModel = readyViewModel, intent = initialIntent)
     }
     readyViewModel.reportShareLaunchOverflow(pendingIntentRouter.takeShareOverflowCount())
+    readyViewModel.prepareInitialChat()
   }
 
   /**
@@ -266,6 +278,19 @@ internal class MainActivityPendingIntentRouter {
     if (!activated) return store(intent = intent, initial = false)
     routeIntent(intent)
     return true
+  }
+
+  fun isOrdinaryLauncher(
+    restored: Boolean,
+    screenshot: Boolean,
+    onboarded: Boolean,
+  ): Boolean {
+    if (restored || screenshot || !onboarded || pendingShareIntents.isNotEmpty()) return false
+    val intent = pendingNonShareIntent?.takeIf { it.initial }?.intent ?: return false
+    return intent.action == Intent.ACTION_MAIN &&
+      intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
+      intent.data == null && intent.type == null && intent.clipData == null &&
+      intent.selector == null && intent.extras?.isEmpty != false
   }
 
   fun discardInitialIntent() {

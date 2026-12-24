@@ -629,7 +629,7 @@ internal fun OpenClawSidebar(
   var expandedCatalogIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   // Null until the user toggles Pinned; until then it opens only to reveal an open nested child.
   var pinnedExpandedChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
-  var recentExpanded by rememberSaveable { mutableStateOf(false) }
+  val recentExpanded by viewModel.sidebarRecentExpanded.collectAsState()
   var collapsedCatalogHostIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   var collapsedCatalogWorkspaceIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   val catalogSections = sidebarCatalogSections(catalogState.catalogs, expandedCatalogIds)
@@ -1134,7 +1134,7 @@ internal fun OpenClawSidebar(
                   expanded = recentExpanded,
                   palette = palette,
                   hiddenActivity = if (recentExpanded) null else recentPresentation.collapsedSectionChildActivity(recentRows),
-                  onClick = { recentExpanded = !recentExpanded },
+                  onClick = { viewModel.setSidebarRecentExpanded(!viewModel.sidebarRecentExpanded.value) },
                 )
                 if (recentExpanded) {
                   if (recentRows.isEmpty()) {

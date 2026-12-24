@@ -3,6 +3,7 @@ package ai.openclaw.app.ui
 import ai.openclaw.app.AndroidScreenshotFixture
 import ai.openclaw.app.AndroidScreenshotScene
 import ai.openclaw.app.HomeDestination
+import ai.openclaw.app.MainActivity
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NodeApp
 import ai.openclaw.app.NodeRuntime
@@ -14,6 +15,7 @@ import ai.openclaw.app.gateway.GatewayEndpoint
 import ai.openclaw.app.gateway.GatewayRegistryEntry
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import android.content.Context
+import android.content.Intent
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
@@ -28,6 +30,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -42,10 +45,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
@@ -54,6 +59,49 @@ import java.util.UUID
 class ShellGatewayNavigationTest {
   @get:Rule
   val composeRule = createComposeRule()
+
+  @Test
+  @Config(qualifiers = "w400dp-h800dp-mdpi")
+  fun ordinaryLauncherOpensTheConnectedChatAndBackReturnsToOverview() {
+    val app = RuntimeEnvironment.getApplication() as NodeApp
+    val previous = app.peekRuntime()
+    val prefs = app.prefs
+    ReflectionHelpers.setField(prefs, "securePrefsOverride", app.getSharedPreferences("launcher-test", Context.MODE_PRIVATE))
+    prefs.setOnboardingCompleted(true)
+    prefs.gatewayRegistry.upsert(GatewayRegistryEntry(AndroidScreenshotFixture.gatewayId, GatewayRegistryEntryKind.MANUAL, "Fixture"))
+    prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
+    val runtime = NodeRuntime(app, prefs, NodeRuntimeMode.ScreenshotFixture)
+    bindNodeRuntimeTestFixture(app, runtime)
+    val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    val controller = Robolectric.buildActivity(MainActivity::class.java, launcher)
+    val originalAutoAdvance = composeRule.mainClock.autoAdvance
+    try {
+      composeRule.mainClock.autoAdvance = false
+      controller.setup()
+      val deadline = System.currentTimeMillis() + 5_000L
+      while (composeRule.onAllNodesWithContentDescription("Show Sidebar").fetchSemanticsNodes().isEmpty()) {
+        if (System.currentTimeMillis() >= deadline) break
+        org.robolectric.shadows.ShadowLooper
+          .idleMainLooper()
+        composeRule.mainClock.advanceTimeBy(100L)
+        Thread.sleep(20L)
+      }
+      composeRule.onNodeWithContentDescription("Show Sidebar").assertIsDisplayed()
+      composeRule.onNodeWithTag("chat-composer-surface").assertIsDisplayed()
+      composeRule.runOnUiThread { controller.get().onBackPressedDispatcher.onBackPressed() }
+      org.robolectric.shadows.ShadowLooper
+        .idleMainLooper()
+      composeRule.mainClock.advanceTimeBy(500L)
+      composeRule.waitForIdle()
+      composeRule.onNodeWithContentDescription("Search").assertIsDisplayed()
+      composeRule.onNodeWithTag("chat-composer-surface").assertDoesNotExist()
+    } finally {
+      composeRule.mainClock.autoAdvance = originalAutoAdvance
+      controller.pause().stop().destroy()
+      bindNodeRuntimeTestFixture(app, previous)
+      closeNodeRuntimeTestFixture(runtime)
+    }
+  }
 
   @Test
   fun singleGatewayFooterReturnsToOriginWithSystemBack() {

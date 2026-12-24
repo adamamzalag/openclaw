@@ -1899,6 +1899,18 @@ class ChatController internal constructor(
     return refreshSessionBranches(snapshot, previousState = previousState, purpose = purpose)
   }
 
+  internal fun launchChatSnapshot(
+    gatewayId: String,
+    connected: Boolean,
+  ): SessionActionSnapshot? =
+    synchronized(gatewayScopeApplyLock) {
+      val snapshot = currentSessionActionSnapshot(_sessionKey.value) ?: return null
+      if (snapshot.gatewayScope?.gatewayId != gatewayId) return null
+      val row = _sessions.value.firstOrNull { it.key == snapshot.sessionKey && it.ownerAgentId == snapshot.ownerAgentId }
+      if (row?.archived == true) return null
+      snapshot.takeIf { connected || row != null || (_messagesFromCache.value && _messages.value.isNotEmpty()) || hasCurrentHistorySnapshot(it.sessionKey) }
+    }
+
   private fun currentSessionActionSnapshot(requestedSessionKey: String): SessionActionSnapshot? {
     val key = normalizeRequestedSessionKey(requestedSessionKey)
     if (key != _sessionKey.value) return null

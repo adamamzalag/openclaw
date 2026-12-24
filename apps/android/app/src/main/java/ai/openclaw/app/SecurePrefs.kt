@@ -134,6 +134,7 @@ class SecurePrefs(
     private const val sessionCustomGroupsKey = "sessions.customGroups"
     private const val sidebarPageOrderKey = "sidebar.pageOrder"
     private const val sidebarVisiblePagesKey = "sidebar.visiblePages"
+    private const val sidebarRecentExpandedKey = "sidebar.recentExpanded"
     private val appearanceSyncKeys = setOf("ui.theme", "ui.themeMode", "ui.accent")
     private const val maxChatModelRecents = 5
     private const val gatewayCustomHeadersKeyPrefix = "gateway.customHeaders."
@@ -325,6 +326,9 @@ class SecurePrefs(
 
   private val _sidebarVisiblePages = MutableStateFlow(sanitizeSidebarVisiblePages(loadStringList(sidebarVisiblePagesKey)))
   val sidebarVisiblePages: StateFlow<List<String>> = _sidebarVisiblePages
+
+  private val _sidebarRecentExpanded = MutableStateFlow(plainPrefs.getBoolean(sidebarRecentExpandedKey, true))
+  val sidebarRecentExpanded: StateFlow<Boolean> = _sidebarRecentExpanded
 
   fun setLastDiscoveredStableId(value: String) = _lastDiscoveredStableId.persistString("gateway.lastDiscoveredStableID", value.trim())
 
@@ -1310,6 +1314,8 @@ class SecurePrefs(
   fun setSidebarPageOrder(pageIds: List<String>) = _sidebarPageOrder.persistStringList(sidebarPageOrderKey, sanitizeSidebarPageOrder(pageIds))
 
   fun setSidebarVisiblePages(pageIds: List<String>) = _sidebarVisiblePages.persistStringList(sidebarVisiblePagesKey, sanitizeSidebarVisiblePages(pageIds))
+
+  fun setSidebarRecentExpanded(value: Boolean) = _sidebarRecentExpanded.persistBoolean(sidebarRecentExpandedKey, value)
 
   private fun MutableStateFlow<Boolean>.persistBoolean(
     key: String,

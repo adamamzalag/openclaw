@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -423,6 +424,33 @@ class ChatControllerTranscriptCacheTest {
           .single()
           .observerDigest,
       )
+    }
+
+  @Test
+  fun offlineLaunchRequiresTheCurrentOwnersNonArchivedConversation() =
+    runTest {
+      val key = "agent:work:node-test"
+      val cache = FakeTranscriptCache()
+      cache.sessions = listOf(ChatSessionEntry(key = key, updatedAtMs = 5))
+      val controller = createCachedController(cache) { _, _ -> error("offline") }
+      assertNull(controller.launchChatSnapshot("gateway-a", connected = false))
+      controller.load(key)
+      advanceUntilIdle()
+      val snapshot = checkNotNull(controller.launchChatSnapshot("gateway-a", connected = false))
+      assertEquals(key, snapshot.sessionKey)
+      assertNull(controller.launchChatSnapshot("gateway-b", connected = false))
+      controller.load("agent:work:other")
+      advanceUntilIdle()
+      assertNull(controller.launchChatSnapshot("gateway-a", connected = false))
+      controller.load(key)
+      advanceUntilIdle()
+      assertTrue(snapshot != controller.launchChatSnapshot("gateway-a", connected = false))
+
+      cache.sessions = cache.sessions.map { it.copy(archived = true) }
+      controller.onGatewayScopeChanging()
+      controller.load(key)
+      advanceUntilIdle()
+      assertNull(controller.launchChatSnapshot("gateway-a", connected = false))
     }
 
   @Test
