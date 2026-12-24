@@ -19,6 +19,7 @@ import kotlinx.serialization.json.putJsonArray
 
 private const val INVOLVEMENT_PAGE_SIZE = 100
 private const val INVOLVEMENT_MAX_PAGES = 5
+private const val INVOLVEMENT_MAX_ATTEMPTS = 3
 
 internal typealias ChatNotificationRequest = suspend (method: String, params: JsonObject) -> JsonObject?
 
@@ -109,16 +110,21 @@ internal class ChatNotificationInvolvementTracker(
   ): Boolean =
     lookupMutex.withLock {
       val target = chatNotificationSessionKey(agentId, sessionKey)
-      val started = verified.value
-      if (target in started.keys) return@withLock true
-      proves { findInvolvedSession(agentId, target, started.revision) }
+      proves {
+        repeat(INVOLVEMENT_MAX_ATTEMPTS) {
+          val started = verified.value
+          if (target in started.keys) return@proves true
+          findInvolvedSession(agentId, target, started.revision)?.let { return@proves it }
+        }
+        false
+      }
     }
 
   private suspend fun findInvolvedSession(
     agentId: String,
     target: String,
     revision: Long,
-  ): Boolean {
+  ): Boolean? {
     // Without live invalidations, a remembered answer could outlast the viewer's access.
     val retain = receivesSessionChanges()
     var offset = 0
@@ -126,7 +132,7 @@ internal class ChatNotificationInvolvementTracker(
       val page = request(GatewayMethod.SessionsList.rawValue, involvementParams(agentId, offset)) ?: return false
       val keys = (page["sessions"] as? JsonArray).mapObjects { row -> row.involvedSessionKey(agentId) }.toSet()
       val current = verified.updateAndGet { if (retain && it.revision == revision) it.copy(keys = it.keys + keys) else it }
-      if (current.revision != revision) return false
+      if (current.revision != revision) return null
       if (target in keys) return true
       if (!page.boolean("hasMore")) return false
       offset = (page["nextOffset"] as? JsonPrimitive)?.intOrNull?.takeIf { it > offset } ?: return false

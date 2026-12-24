@@ -2171,13 +2171,40 @@ class NodeRuntime internal constructor(
     return gatewayAgents.value.firstOrNull { it.id == owner.agentId }?.name
   }
 
+  private enum class NotificationSkip {
+    FOREGROUND,
+    NO_ORIGIN,
+    ROUTING_UNVERIFIED,
+    STALE_CONTEXT,
+    VIEWER_UNAVAILABLE,
+    POLICY_DENIED,
+    INVOLVEMENT_UNVERIFIED,
+    EXCLUDED_CHAT,
+    SESSION_ID_MISMATCH,
+    CHECK_TIMEOUT,
+    NOTIFY_FAILED,
+  }
+
+  private fun ChatNotificationCategory.skip(reason: NotificationSkip): Boolean {
+    Log.d("OpenClawNotif", "skip category=$name reason=${reason.name.lowercase()}")
+    return false
+  }
+
   private fun notifyAssistantReply(
     owner: ChatComposerOwner,
     runId: String,
     text: String,
   ) {
-    if (_isForeground.value) return
-    val origin = captureChatNotificationOrigin(owner) ?: return
+    val category = ChatNotificationCategory.Reply
+    if (_isForeground.value) {
+      category.skip(NotificationSkip.FOREGROUND)
+      return
+    }
+    val origin = captureChatNotificationOrigin(owner)
+    if (origin == null) {
+      category.skip(NotificationSkip.NO_ORIGIN)
+      return
+    }
     val revision = foregroundRevision.get()
     val session = conversationSession(owner)
     val notifier = ConversationReplyNotifier(appContext)
@@ -2190,13 +2217,13 @@ class NodeRuntime internal constructor(
           // The caller can hold the chat scope lock; leave its stack before the policy takes runtime locks.
           yield()
           val prefRevision = chatNotificationPreferenceRevision.get()
-          if (!shouldNotify(ChatNotificationCategory.Reply, owner, origin)) return@withLock
+          if (!shouldNotify(category, owner, origin)) return@withLock
           postAllowedReply(notifier, owner, runId, text, session, origin, revision, prefRevision)
         }
       } catch (cancelled: CancellationException) {
         throw cancelled
-      } catch (err: Throwable) {
-        Log.w("OpenClawRuntime", "Reply notification failed: ${err::class.java.simpleName}")
+      } catch (_: Throwable) {
+        category.skip(NotificationSkip.NOTIFY_FAILED)
       }
     }
   }
@@ -2212,28 +2239,46 @@ class NodeRuntime internal constructor(
     revision: Long,
     prefRevision: Long,
   ) {
+    val category = ChatNotificationCategory.Reply
     val allowed = chatNotificationSettingsState.value
     val source = notificationConnection
     val lookup = source?.lookup(owner) ?: NotificationSessionLookup.Unavailable
-    if (excludesAllowedChat(lookup, allowed)) return
+    if (excludesAllowedChat(lookup, allowed)) {
+      category.skip(NotificationSkip.EXCLUDED_CHAT)
+      return
+    }
     val facts = (lookup as? NotificationSessionLookup.Resolved)?.facts?.takeIf { source?.isCurrent() == true }
-    if (facts != null && session?.sessionId != null && session.sessionId != facts.sessionId) return
+    if (facts != null && session?.sessionId != null && session.sessionId != facts.sessionId) {
+      category.skip(NotificationSkip.SESSION_ID_MISMATCH)
+      return
+    }
     val connection = source.takeIf { facts != null }
     val live = isChatNotificationOriginCurrent(origin)
-    val event = ChatNotificationEvent(ChatNotificationCategory.Reply, owner.agentId, owner.sessionKey)
-    notifier.show(owner, runId, text, session, conversationAgentName(owner), connection, facts) {
-      // Runs under the notifier's publication lock, so nothing here may take another lock.
-      !_isForeground.value && revision == foregroundRevision.get() &&
-        (connection == null || connection === notificationConnection) &&
-        if (live) {
-          isChatNotificationOriginCurrent(origin) && stillAllowsChatEvent(allowed, event)
-        } else {
-          // The socket dropped after approval. Until another one connects, the same viewer is still signed in.
-          source != null && chatNotificationActiveLease == null &&
-            chatNotificationPreferenceRevision.get() == prefRevision &&
-            notificationGatewayId == owner.gatewayStableId && notificationViewer == source.viewer
-        }
-    }
+    val event = ChatNotificationEvent(category, owner.agentId, owner.sessionKey)
+    var blocked: NotificationSkip? = null
+    val posted =
+      notifier.show(owner, runId, text, session, conversationAgentName(owner), connection, facts) {
+        // Runs under the notifier's publication lock, so nothing here may take another lock.
+        blocked =
+          when {
+            _isForeground.value -> NotificationSkip.FOREGROUND
+
+            revision != foregroundRevision.get() || (connection != null && connection !== notificationConnection) -> NotificationSkip.STALE_CONTEXT
+
+            live && (!isChatNotificationOriginCurrent(origin) || !stillAllowsChatEvent(allowed, event)) -> NotificationSkip.STALE_CONTEXT
+
+            !live &&
+              (
+                source == null || chatNotificationActiveLease != null ||
+                  chatNotificationPreferenceRevision.get() != prefRevision ||
+                  notificationGatewayId != owner.gatewayStableId || notificationViewer != source.viewer
+              ) -> NotificationSkip.STALE_CONTEXT
+
+            else -> null
+          }
+        blocked == null
+      }
+    if (!posted) category.skip(blocked ?: NotificationSkip.NOTIFY_FAILED)
   }
 
   private fun stillAllowsChatEvent(
@@ -2263,7 +2308,7 @@ class NodeRuntime internal constructor(
     target: AttentionTarget,
   ): Boolean {
     val category = if (target.request.kind == null) ChatNotificationCategory.Question else ChatNotificationCategory.Approval
-    val origin = captureChatNotificationOrigin(target.gateway) ?: return false
+    val origin = captureChatNotificationOrigin(target.gateway) ?: return category.skip(NotificationSkip.NO_ORIGIN)
     val owner = target.owner
     if (owner == null) {
       val agentId =
@@ -2273,7 +2318,11 @@ class NodeRuntime internal constructor(
       return shouldNotifyWithoutConversation(category, agentId, origin)
     }
     val lookup = source.lookup(owner)
-    return shouldNotify(category, owner, origin) && !excludesAllowedChat(lookup, chatNotificationSettingsState.value)
+    if (!shouldNotify(category, owner, origin)) return false
+    if (excludesAllowedChat(lookup, chatNotificationSettingsState.value)) {
+      return category.skip(NotificationSkip.EXCLUDED_CHAT)
+    }
+    return true
   }
 
   private suspend fun clearOpenConversationNotifications() {
@@ -4066,18 +4115,27 @@ class NodeRuntime internal constructor(
     owner: ChatComposerOwner,
     origin: ChatNotificationOrigin? = captureChatNotificationOrigin(owner),
   ): Boolean {
-    if (!owner.routingVerified || origin == null || origin.lease.endpointStableId != owner.gatewayStableId) return false
+    if (!owner.routingVerified) return category.skip(NotificationSkip.ROUTING_UNVERIFIED)
+    if (origin == null) return category.skip(NotificationSkip.NO_ORIGIN)
+    if (origin.lease.endpointStableId != owner.gatewayStableId || !isChatNotificationOriginCurrent(origin)) {
+      return category.skip(NotificationSkip.STALE_CONTEXT)
+    }
     val event = ChatNotificationEvent(category, owner.agentId, owner.sessionKey)
-    return decideChatNotification(origin) { viewer ->
-      val policy = chatNotificationPreferences(viewer, origin) ?: return@decideChatNotification false
-      if (!shouldNotifyChatEvent(policy, event, ChatNotificationInvolvement.Involved)) return@decideChatNotification false
+    return decideChatNotification(category, origin) { viewer ->
+      val policy = chatNotificationPreferences(viewer, origin) ?: return@decideChatNotification category.skip(NotificationSkip.STALE_CONTEXT)
+      if (!shouldNotifyChatEvent(policy, event, ChatNotificationInvolvement.Involved)) return@decideChatNotification category.skip(NotificationSkip.POLICY_DENIED)
       val involvement =
         when (policy.sessionScope) {
           ChatNotificationSessionScope.All -> ChatNotificationInvolvement.Unverified
           ChatNotificationSessionScope.InvolvingMe -> viewer.involvement.involvement(event.agentId, event.sessionKey)
         }
-      val settledPolicy = chatNotificationPreferences(viewer, origin) ?: return@decideChatNotification false
-      shouldNotifyChatEvent(settledPolicy, event, involvement)
+      val settledPolicy = chatNotificationPreferences(viewer, origin) ?: return@decideChatNotification category.skip(NotificationSkip.STALE_CONTEXT)
+      if (shouldNotifyChatEvent(settledPolicy, event, involvement)) return@decideChatNotification true
+      if (settledPolicy.sessionScope == ChatNotificationSessionScope.InvolvingMe && involvement == ChatNotificationInvolvement.Unverified) {
+        category.skip(NotificationSkip.INVOLVEMENT_UNVERIFIED)
+      } else {
+        category.skip(NotificationSkip.POLICY_DENIED)
+      }
     }
   }
 
@@ -4087,24 +4145,27 @@ class NodeRuntime internal constructor(
     agentId: String?,
     origin: ChatNotificationOrigin,
   ): Boolean =
-    decideChatNotification(origin) { viewer ->
-      chatNotificationPreferences(viewer, origin)?.let { allowsChatNotification(it, category, agentId) } == true
+    decideChatNotification(category, origin) { viewer ->
+      val policy = chatNotificationPreferences(viewer, origin) ?: return@decideChatNotification category.skip(NotificationSkip.STALE_CONTEXT)
+      if (allowsChatNotification(policy, category, agentId)) true else category.skip(NotificationSkip.POLICY_DENIED)
     }
 
   private suspend fun decideChatNotification(
+    category: ChatNotificationCategory,
     origin: ChatNotificationOrigin,
     decide: suspend (ChatNotificationViewerOwner) -> Boolean,
   ): Boolean {
-    if (!isChatNotificationOriginCurrent(origin)) return false
+    if (!isChatNotificationOriginCurrent(origin)) return category.skip(NotificationSkip.STALE_CONTEXT)
     return try {
       withTimeoutOrNull(CHAT_NOTIFICATION_CHECK_TIMEOUT_MS) {
-        val viewer = currentChatNotificationViewer()?.takeIf { it.scope.gatewayStableId == origin.lease.endpointStableId }
-        viewer != null && decide(viewer)
-      } == true
+        val viewer = currentChatNotificationViewer() ?: return@withTimeoutOrNull category.skip(NotificationSkip.VIEWER_UNAVAILABLE)
+        if (viewer.scope.gatewayStableId != origin.lease.endpointStableId) return@withTimeoutOrNull category.skip(NotificationSkip.STALE_CONTEXT)
+        decide(viewer)
+      } ?: category.skip(NotificationSkip.CHECK_TIMEOUT)
     } catch (_: CancellationException) {
       // A retired connection cancels its requests; that must not stop a caller handling later alerts.
       currentCoroutineContext().ensureActive()
-      false
+      category.skip(NotificationSkip.STALE_CONTEXT)
     }
   }
 
