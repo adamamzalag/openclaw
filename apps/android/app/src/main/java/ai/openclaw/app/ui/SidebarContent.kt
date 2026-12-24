@@ -84,6 +84,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -236,12 +237,6 @@ internal fun SidebarSessionPresentation.attentionRows(
   session: ChatSessionEntry,
   childrenExpanded: Boolean,
 ): List<ChatSessionEntry> = if (childrenExpanded) listOf(session) else withDescendants(listOf(session))
-
-/** Whether the open session is nested under one of [roots], so their section should reveal it. */
-internal fun SidebarSessionPresentation.holdsNestedSession(
-  roots: List<ChatSessionEntry>,
-  activeSessionKey: String,
-): Boolean = activeSessionKey in parentByKey && roots.any { it.key == rootKeyOf(activeSessionKey) }
 
 /** Every nested descendant of [key], depth first. */
 internal fun SidebarSessionPresentation.descendantsOf(key: String): List<ChatSessionEntry> = childrenByParent[key].orEmpty().flatMap { child -> listOf(child) + descendantsOf(child.key) }
@@ -560,6 +555,11 @@ internal fun sidebarSectionWindow(
   )
 }
 
+private fun Modifier.sidebarSelection(
+  current: Boolean,
+  palette: SidebarPalette,
+): Modifier = if (current) background(palette.selection).semantics { selected = true } else this
+
 @Composable
 internal fun OpenClawSidebar(
   viewModel: MainViewModel,
@@ -627,8 +627,12 @@ internal fun OpenClawSidebar(
   var collapsedParentKeys by rememberSaveable(gatewayStableId, selectedAgentId) { mutableStateOf(emptyList<String>()) }
   var chatGroupsExpanded by rememberSaveable(gatewayStableId, selectedAgentId) { mutableStateOf(true) }
   var expandedCatalogIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
-  // Null until the user toggles Pinned; until then it opens only to reveal an open nested child.
-  var pinnedExpandedChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
+  var pinnedExpanded by rememberSaveable { mutableStateOf(true) }
+  var draggingSession by remember(showCloseButton) { mutableStateOf(false) }
+  val onSessionDragActiveChange: (Boolean) -> Unit = { dragging ->
+    draggingSession = dragging
+    onDragActiveChange(dragging)
+  }
   var recentExpanded by rememberSaveable { mutableStateOf(false) }
   var collapsedCatalogHostIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   var collapsedCatalogWorkspaceIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -657,7 +661,28 @@ internal fun OpenClawSidebar(
       personalPins = personalPins,
     )
   val pinnedSessions = recentPresentation.pinned
-  val pinnedExpanded = pinnedExpandedChoice ?: recentPresentation.holdsNestedSession(pinnedSessions, activeSessionKey)
+  val pinHint =
+    when {
+      !connection.isConnected -> null
+      !personalPins -> nativeString("Update the Gateway to change personal session pins.")
+      pinAccess == PersonalSessionPinAccess.ReadOnly -> nativeString("Personal pins are read-only here.")
+      else -> null
+    }
+  val selectedSessionKey = activeSessionKey.takeIf { activeDestination == null }
+  val activeRootKey = recentPresentation.rootKeyOf(activeSessionKey)
+  val selectedCatalogEntry =
+    if (selectedSessionKey in catalogSessionKeys && pinnedSessions.none { it.key == selectedSessionKey }) {
+      catalogSections
+        .asSequence()
+        .flatMap { it.catalog.hosts.asSequence() }
+        .flatMap { it.sessions.asSequence() }
+        .firstOrNull { !it.archived && it.sessionKey == selectedSessionKey }
+    } else {
+      null
+    }
+
+  fun containsSelection(entries: List<ChatSessionEntry>): Boolean = selectedSessionKey != null && entries.any { it.key == activeRootKey }
+
   val recentRows = recentPresentation.recent
   val groupsByName = recentPresentation.groups.associateBy { it.name }
   val sectionOrder =
@@ -714,7 +739,9 @@ internal fun OpenClawSidebar(
     SidebarSessionRow(
       session = session,
       attention = attentionFor(attentionRows.map { sidebarAttentionSessionKey(it.key, it.ownerAgentId ?: selectedAgentId ?: defaultAgentId) }),
-      selected = session.key == activeSessionKey,
+      selected =
+        session.key == selectedSessionKey ||
+          (!expanded && children.isNotEmpty() && selectedSessionKey != null && recentPresentation.descendantsOf(session.key).any { it.key == selectedSessionKey }),
       palette = palette,
       onClick = { onSelectSession(session) },
       onDragCommit =
@@ -727,7 +754,7 @@ internal fun OpenClawSidebar(
         } else {
           null
         },
-      onDragActiveChange = if (dragSource == null) ({}) else onDragActiveChange,
+      onDragActiveChange = if (dragSource == null) ({}) else onSessionDragActiveChange,
       depth = depth,
       children =
         children.takeIf { it.isNotEmpty() }?.let {
@@ -768,7 +795,7 @@ internal fun OpenClawSidebar(
     }
   }
   val sectionRows: @Composable (String, List<ChatSessionEntry>) -> Unit = { token, entries ->
-    val window = sidebarSectionWindow(entries, visibleLimits[token] ?: SIDEBAR_SESSION_PAGE_SIZE, recentPresentation.rootKeyOf(activeSessionKey))
+    val window = sidebarSectionWindow(entries, visibleLimits[token] ?: SIDEBAR_SESSION_PAGE_SIZE, activeRootKey)
     SessionRows(window.rows, SidebarSessionDragSource.Recent)
     if (window.canShowMore) {
       SidebarActionRow(nativeString("Show more"), Icons.Default.KeyboardArrowDown, palette, onClick = {
@@ -1003,30 +1030,19 @@ internal fun OpenClawSidebar(
               }
             }
           }
-          SidebarCollapsibleHeader(
-            label = nativeString("Pinned"),
-            attention = if (pinnedExpanded) null else attentionFor(recentPresentation.withDescendants(pinnedSessions).map { sidebarAttentionSessionKey(it.key, it.ownerAgentId ?: selectedAgentId ?: defaultAgentId) }),
-            expanded = pinnedExpanded,
-            palette = palette,
-            hiddenActivity = if (pinnedExpanded) null else recentPresentation.collapsedSectionChildActivity(pinnedSessions),
-            onClick = { pinnedExpandedChoice = !pinnedExpanded },
-            modifier = Modifier.padding(top = 10.dp),
-          )
-          if (pinnedExpanded) {
-            if (connection.isConnected && !personalPins) {
-              SidebarCatalogStatus(nativeString("Update the Gateway to change personal session pins."), palette)
-            } else if (connection.isConnected && pinAccess == PersonalSessionPinAccess.ReadOnly) {
-              SidebarCatalogStatus(nativeString("Personal pins are read-only here."), palette)
-            }
-            if (pinnedSessions.isEmpty()) {
-              Text(
-                text = nativeString("No pinned sessions"),
-                style = ClawTheme.type.caption,
-                color = palette.muted,
-                modifier = Modifier.padding(horizontal = 40.dp, vertical = 10.dp),
-              )
-            } else {
-              SessionRows(pinnedSessions, SidebarSessionDragSource.Pinned)
+          if (pinnedSessions.isNotEmpty() || draggingSession || pinHint != null) {
+            SidebarCollapsibleHeader(
+              label = nativeString("Pinned"),
+              attention = if (pinnedExpanded) null else attentionFor(recentPresentation.withDescendants(pinnedSessions).map { sidebarAttentionSessionKey(it.key, it.ownerAgentId ?: selectedAgentId ?: defaultAgentId) }),
+              expanded = pinnedExpanded,
+              palette = palette,
+              hiddenActivity = if (pinnedExpanded) null else recentPresentation.collapsedSectionChildActivity(pinnedSessions),
+              onClick = { pinnedExpanded = !pinnedExpanded },
+              modifier = Modifier.padding(top = ClawTheme.spacing.xxs).sidebarSelection(!pinnedExpanded && containsSelection(pinnedSessions), palette),
+            )
+            if (pinnedExpanded) {
+              pinHint?.let { SidebarCatalogStatus(it, palette) }
+              if (pinnedSessions.isNotEmpty()) SessionRows(pinnedSessions, SidebarSessionDragSource.Pinned)
             }
           }
 
@@ -1039,6 +1055,7 @@ internal fun OpenClawSidebar(
                   key("catalog:${catalog.id}") {
                     SidebarCollapsibleHeader(
                       label = catalog.label,
+                      modifier = Modifier.sidebarSelection(!section.expanded && selectedCatalogEntry?.catalogId == catalog.id, palette),
                       attention = if (section.expanded) null else attentionFor(sidebarVisibleCatalogSessionKeys(listOf(catalog))),
                       expanded = section.expanded,
                       palette = palette,
@@ -1076,7 +1093,7 @@ internal fun OpenClawSidebar(
                         attentionFor = ::attentionFor,
                         state = catalogState,
                         catalog = catalog,
-                        activeSessionKey = activeSessionKey,
+                        selectedEntry = selectedCatalogEntry,
                         liveSessionsByKey = liveSessionsByKey,
                         collapsedHostIds = collapsedCatalogHostIds.toSet(),
                         collapsedWorkspaceIds = collapsedCatalogWorkspaceIds.toSet(),
@@ -1093,7 +1110,7 @@ internal fun OpenClawSidebar(
                         pinAccess = pinAccess,
                         nowMs = sessionNowMs,
                         onPinSession = setSessionPinned,
-                        onDragActiveChange = onDragActiveChange,
+                        onDragActiveChange = onSessionDragActiveChange,
                       )
                     }
                   }
@@ -1105,6 +1122,7 @@ internal fun OpenClawSidebar(
                 val expanded = group.name !in collapsedGroups
                 SidebarCollapsibleHeader(
                   label = group.name,
+                  modifier = Modifier.sidebarSelection(!expanded && containsSelection(group.entries), palette),
                   attention = if (expanded) null else attentionFor(recentPresentation.withDescendants(group.entries).map { it.key }),
                   expanded = expanded,
                   palette = palette,
@@ -1118,6 +1136,7 @@ internal fun OpenClawSidebar(
               token == "groups" && recentPresentation.chatGroups.isNotEmpty() -> {
                 SidebarCollapsibleHeader(
                   label = nativeString("Groups"),
+                  modifier = Modifier.sidebarSelection(!chatGroupsExpanded && containsSelection(recentPresentation.chatGroups), palette),
                   attention = if (chatGroupsExpanded) null else attentionFor(recentPresentation.withDescendants(recentPresentation.chatGroups).map { it.key }),
                   expanded = chatGroupsExpanded,
                   palette = palette,
@@ -1130,6 +1149,7 @@ internal fun OpenClawSidebar(
               token == "ungrouped" -> {
                 SidebarCollapsibleHeader(
                   label = nativeString("Recent"),
+                  modifier = Modifier.sidebarSelection(!recentExpanded && containsSelection(recentRows), palette),
                   attention = if (recentExpanded) null else attentionFor(recentPresentation.withDescendants(recentRows).map { it.key }),
                   expanded = recentExpanded,
                   palette = palette,
@@ -1179,7 +1199,7 @@ internal fun OpenClawSidebar(
       }
       IconButton(
         onClick = { onSelectDestination(SidebarDestination.Settings) },
-        modifier = Modifier.size(48.dp),
+        modifier = Modifier.size(ClawTheme.spacing.touchTarget).sidebarSelection(activeDestination == SidebarDestination.Settings, palette),
       ) {
         Icon(
           imageVector = SettingsRoute.Home.icon,
@@ -1218,6 +1238,7 @@ private fun SidebarPagesHeader(
           .weight(1f)
           .heightIn(min = 44.dp)
           .clip(RoundedCornerShape(10.dp))
+          .sidebarSelection(activeDestination != null && activeDestination != SidebarDestination.Settings && (!expanded || activeDestination.stableId !in visiblePageIds), palette)
           .clickable(role = Role.Button, onClick = onToggleExpanded)
           .padding(horizontal = 8.dp)
           .semantics {
@@ -1352,7 +1373,7 @@ private fun SidebarSessionCatalog(
   attentionFor: (Collection<String>) -> SidebarAttention?,
   state: SessionCatalogState,
   catalog: SessionCatalog,
-  activeSessionKey: String,
+  selectedEntry: SessionCatalogEntry?,
   liveSessionsByKey: Map<String, ChatSessionEntry>,
   collapsedHostIds: Set<String>,
   collapsedWorkspaceIds: Set<String>,
@@ -1383,6 +1404,7 @@ private fun SidebarSessionCatalog(
           modifier =
             Modifier
               .fillMaxWidth()
+              .sidebarSelection(!hostExpanded && host.workspaces.any { selectedEntry in it.sessions }, palette)
               .clickable(role = Role.Button) { onToggleHost(host.stableId) }
               .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 6.dp)
               .semantics {
@@ -1433,6 +1455,7 @@ private fun SidebarSessionCatalog(
               modifier =
                 Modifier
                   .fillMaxWidth()
+                  .sidebarSelection(!expanded && selectedEntry in workspace.sessions, palette)
                   .clickable(role = Role.Button) { onToggleWorkspace(workspace.stableId) }
                   .padding(start = 24.dp, end = 12.dp, top = 7.dp, bottom = 7.dp)
                   .semantics {
@@ -1479,7 +1502,7 @@ private fun SidebarSessionCatalog(
                   session = session,
                   attention = session.sessionKey?.let { attentionFor(listOf(sidebarAttentionSessionKey(it, session.agentId ?: state.agentId))) },
                   liveSession = liveSession,
-                  selected = session.sessionKey == activeSessionKey,
+                  selected = session == selectedEntry,
                   continuing = state.continuingEntryId == session.locatorId,
                   selectionEnabled = state.continuingEntryId == null,
                   palette = palette,

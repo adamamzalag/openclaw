@@ -397,8 +397,19 @@ internal fun SidebarSessionRow(
       hasActiveRun = session.hasActiveRun,
       unread = session.unread == true,
     )
+  val subtitle =
+    attention?.status ?: sessionListSubtitle(
+      session,
+      fallback = if (activity == SidebarSessionActivity.Failed) sidebarSessionActivityLabel(activity) else sessionSourceLabel(session.key),
+      activeRunLabel = nativeString("Working"),
+    )
   val sessionStateDescription =
-    attention?.status ?: activity?.let { sidebarSessionActivityLabel(it) } ?: nativeString("Selected").takeIf { selected }
+    listOfNotNull(
+      attention?.status,
+      activity?.let { sidebarSessionActivityLabel(it) },
+      nativeString("Unread").takeIf { session.unread == true && activity != SidebarSessionActivity.Unread },
+      nativeString("Selected").takeIf { selected },
+    ).joinToString(", ").ifEmpty { null }
   SidebarRowSurface(
     selected = selected,
     stateDescription = sessionStateDescription,
@@ -418,18 +429,22 @@ internal fun SidebarSessionRow(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
-      Text(
-        text = attention?.status ?: sessionListSubtitle(session, fallback = sessionSourceLabel(session.key), activeRunLabel = sessionStateDescription),
-        style = ClawTheme.type.caption,
-        color = palette.muted,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
+      if (subtitle.isNotBlank()) {
+        Text(
+          text = subtitle,
+          style = ClawTheme.type.caption,
+          color = palette.muted,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
     }
-    if (attention != null) {
-      SidebarAttentionIndicator(attention, palette)
-    } else {
-      activity?.let { SidebarSessionActivityIndicator(activity = it, palette = palette) }
+    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+      if (attention != null) {
+        SidebarAttentionIndicator(attention, palette)
+      } else if (activity != null) {
+        SidebarSessionActivityIndicator(activity = activity, palette = palette)
+      }
     }
     if (session.pinned == true) {
       Icon(

@@ -697,6 +697,16 @@ class ShellScreenLogicTest {
   }
 
   @Test
+  fun homeUsesTheSelectedAgentsMainChatEvenWhenAnotherAgentOwnsTheDeviceDefault() {
+    val default = "agent:main:node-phone"
+    val ops = ChatSessionEntry(key = "agent:ops:inbox", updatedAtMs = 10, isMain = true)
+    val sessions = listOf(ops.copy(key = "agent:main:inbox"), ops)
+    assertEquals(ops.key, sidebarHomeSessionKey("ops", default, sessions))
+    assertEquals("agent:ops:main", sidebarHomeSessionKey("ops", default, emptyList()))
+    assertEquals(default, sidebarHomeSessionKey("main", default, emptyList()))
+  }
+
+  @Test
   fun sessionSourceLabelDerivesCompactSourceFromRealSessionKey() {
     assertEquals("Telegram", sessionSourceLabel("telegram:8227096397"))
     assertEquals("Discord", sessionSourceLabel("discord:1465779285020381361#daily-inf"))
@@ -704,9 +714,9 @@ class ShellScreenLogicTest {
     assertEquals("Telegram", sessionSourceLabel("agent:main:telegram:direct:584667058"))
     assertEquals("Discord", sessionSourceLabel("agent:main:discord:channel:1001"))
     assertEquals("Slack", sessionSourceLabel("agent:main:slack:channel:C123"))
-    assertEquals("OpenClaw", sessionSourceLabel("agent:main:node-android"))
-    assertEquals("OpenClaw", sessionSourceLabel("agent:main:main"))
-    assertEquals("OpenClaw", sessionSourceLabel("Daily standup"))
+    assertNull(sessionSourceLabel("agent:main:node-android"))
+    assertNull(sessionSourceLabel("agent:main:main"))
+    assertNull(sessionSourceLabel("Daily standup"))
   }
 
   @Test

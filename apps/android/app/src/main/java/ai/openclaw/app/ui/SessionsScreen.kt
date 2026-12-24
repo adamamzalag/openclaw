@@ -639,7 +639,7 @@ private fun SessionRow(
     collapsedDescendantState?.presentationLabel()
       ?: sessionListSubtitle(
         session,
-        fallback = if (active) nativeString("Current thread") else nativeString("OpenClaw thread"),
+        activeRunLabel = nativeString("Working"),
         nowMs = nowMs,
       )
   val metadata =
@@ -694,6 +694,7 @@ private fun SessionRow(
             Modifier
               .fillMaxWidth()
               .semantics {
+                selected = active
                 if (session.unread == true) stateDescription = nativeString("Unread")
               }.combinedClickable(
                 onClick = {
@@ -782,20 +783,13 @@ private fun SessionRow(
             if (showWakeTime) {
               Text(text = metadata, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = 2)
             }
-            if (!compact) {
-              Text(text = subtitle, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = 1)
-              Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SessionMiniTag(text = nativeString("Workspace"))
-                SessionMiniTag(text = if (active) nativeString("Current") else nativeString("OpenClaw"))
-              }
+            if (!compact && subtitle.isNotBlank()) {
+              Text(text = subtitle, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
           }
 
-          Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxxs)) {
-            Icon(imageVector = Icons.Outlined.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(13.dp), tint = ClawTheme.colors.textMuted)
-            if (!showWakeTime) {
-              Text(text = metadata, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = 1)
-            }
+          if (!showWakeTime) {
+            Text(text = metadata, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = 1)
           }
         }
         HorizontalDivider(color = ClawTheme.colors.border, thickness = 1.dp)
@@ -1049,18 +1043,6 @@ private fun SessionTextDialog(
   )
 }
 
-@Composable
-private fun SessionMiniTag(text: String) {
-  Surface(
-    shape = RoundedCornerShape(5.dp),
-    color = Color.Transparent,
-    border = BorderStroke(1.dp, ClawTheme.colors.border),
-    contentColor = ClawTheme.colors.textMuted,
-  ) {
-    Text(text = text, modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp), style = ClawTheme.type.caption, maxLines = 1)
-  }
-}
-
 internal enum class SessionFilter {
   Recent,
   Current,
@@ -1217,7 +1199,7 @@ private fun isAutomationSession(session: ChatSessionEntry): Boolean {
 
 internal fun sessionListSubtitle(
   session: ChatSessionEntry,
-  fallback: String,
+  fallback: String? = sessionSourceLabel(session.key),
   nowMs: Long = System.currentTimeMillis(),
   activeRunLabel: String? = null,
 ): String {
@@ -1247,7 +1229,7 @@ internal fun sessionListSubtitle(
   val observer = digest?.headline?.takeIf { (running && digestMatchesActiveRun) || (!running && finalDigestUnread) }
   // Stored queued status can outlive its reservation; this copy describes current waiting.
   val queued = nativeString("Waiting for a concurrency slot").takeIf { running && runStatus == "queued" }
-  return declaredAttention ?: failedAttention ?: agentStatus?.note ?: queued ?: observer ?: activeRunLabel?.takeIf { running } ?: fallback
+  return declaredAttention ?: failedAttention ?: agentStatus?.note ?: queued ?: observer ?: activeRunLabel?.takeIf { running } ?: fallback.orEmpty()
 }
 
 internal data class SessionSection(
