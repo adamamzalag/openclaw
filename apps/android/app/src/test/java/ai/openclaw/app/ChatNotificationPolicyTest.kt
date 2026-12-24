@@ -268,6 +268,20 @@ class ChatNotificationPolicyTest {
     assertEquals(ChatNotificationPreferences(enabled = false), prefs(store).loadChatNotificationPreferences(or))
   }
 
+  @Test
+  fun incognitoSessionKeysStaySilentEvenUnderAllScope() {
+    val all = ChatNotificationPreferences(sessionScope = ChatNotificationSessionScope.All)
+    listOf(
+      "agent:main:dashboard:incognito-1",
+      "agent:main:subagent:incognito-abc",
+      "agent:main:internal-session-effects:incognito-x",
+    ).forEach { key ->
+      assertFalse(shouldNotifyChatEvent(all, ChatNotificationEvent(ChatNotificationCategory.Reply, "main", key), ChatNotificationInvolvement.Involved))
+      assertFalse(shouldNotifyChatEvent(all, ChatNotificationEvent(ChatNotificationCategory.Approval, "main", key), ChatNotificationInvolvement.Involved))
+      assertFalse(shouldNotifyChatEvent(all, ChatNotificationEvent(ChatNotificationCategory.Question, "main", key), ChatNotificationInvolvement.Involved))
+    }
+  }
+
   private fun notifies(
     policy: ChatNotificationPreferences,
     event: ChatNotificationEvent,

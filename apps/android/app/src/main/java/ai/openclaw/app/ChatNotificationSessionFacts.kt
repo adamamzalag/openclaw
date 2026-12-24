@@ -29,6 +29,8 @@ internal data class NotificationSession(
 internal sealed interface NotificationSessionLookup {
   data object ConfirmedHiddenOrExcluded : NotificationSessionLookup
 
+  data object AgentMismatch : NotificationSessionLookup
+
   data object Incognito : NotificationSessionLookup
 
   data object Unavailable : NotificationSessionLookup
@@ -61,7 +63,8 @@ internal class NotificationConnection(
     }
 
   private suspend fun lookupPages(owner: ChatComposerOwner): NotificationSessionLookup {
-    if (owner.gatewayStableId != lease.endpointStableId || !owner.routingVerified) return NotificationSessionLookup.ConfirmedHiddenOrExcluded
+    if (isIncognitoChatSessionKey(owner.sessionKey)) return NotificationSessionLookup.Incognito
+    if (owner.gatewayStableId != lease.endpointStableId || !owner.routingVerified) return NotificationSessionLookup.AgentMismatch
     var offset = 0
     repeat(5) {
       if (!isCurrent()) return NotificationSessionLookup.Unavailable
@@ -84,7 +87,7 @@ internal class NotificationConnection(
         if (matches.any { it["incognito"] == JsonPrimitive(true) }) return NotificationSessionLookup.Incognito
         if (matches.any { it["hiddenFromInvolvingMe"] == JsonPrimitive(true) }) return NotificationSessionLookup.ConfirmedHiddenOrExcluded
         val row = matches.singleOrNull() ?: return NotificationSessionLookup.Unavailable
-        if ("agentId" in row && row["agentId"] != JsonPrimitive(owner.agentId)) return NotificationSessionLookup.ConfirmedHiddenOrExcluded
+        if ("agentId" in row && row["agentId"] != JsonPrimitive(owner.agentId)) return NotificationSessionLookup.AgentMismatch
         val facts = row.notificationSession(owner) ?: return NotificationSessionLookup.Unavailable
         return NotificationSessionLookup.Resolved(facts)
       }

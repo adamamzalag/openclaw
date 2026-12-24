@@ -63,6 +63,11 @@ internal fun chatNotificationSessionKey(
   sessionKey: String,
 ): String = if (sessionKey.startsWith("agent:")) sessionKey else "agent:$agentId:$sessionKey"
 
+private val incognitoSessionKeyPattern =
+  Regex("^\\s*agent:[^:]+:(?:dashboard|subagent|internal-session-effects):incognito-[^:]*[^\\s:]\\s*$", RegexOption.IGNORE_CASE)
+
+internal fun isIncognitoChatSessionKey(sessionKey: String): Boolean = incognitoSessionKeyPattern.matches(sessionKey)
+
 private fun ChatNotificationEvent.sessionBelongsToAgent(): Boolean = !sessionKey.trimStart().startsWith("agent:", ignoreCase = true) || resolveAgentIdFromMainSessionKey(sessionKey) == agentId
 
 /** The choices that need no conversation. An event without an agent cannot pass an agent filter. */
@@ -86,7 +91,7 @@ internal fun shouldNotifyChatEvent(
   event: ChatNotificationEvent,
   involvement: ChatNotificationInvolvement,
 ): Boolean {
-  if (event.agentId.isBlank() || event.sessionKey.isBlank() || !event.sessionBelongsToAgent()) return false
+  if (event.agentId.isBlank() || event.sessionKey.isBlank() || isIncognitoChatSessionKey(event.sessionKey) || !event.sessionBelongsToAgent()) return false
   if (!allowsChatNotification(policy, event.category, event.agentId)) return false
   if (chatNotificationSessionKey(event.agentId, event.sessionKey) in policy.mutedSessionKeys) return false
   return when (policy.sessionScope) {

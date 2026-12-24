@@ -333,6 +333,45 @@ class ChatNotificationRuntimeTest {
       finishReply("agent:main:or", "muted")
       awaitReplyQueue()
       assertEquals(emptyList<String>(), postedReplies())
+
+      respond = { request ->
+        if (request.isFactsLookup()) """{"sessions":[]}""" else answer(request)
+      }
+      finishReply("agent:main:dashboard:incognito-42", "incognito-key")
+      awaitReplyQueue()
+      assertEquals(emptyList<String>(), postedReplies())
+
+      respond = { request ->
+        if (request.isFactsLookup()) """{"sessions":[{"key":"agent:main:or","agentId":"other","sessionId":"s"}]}""" else answer(request)
+      }
+      finishReply("agent:main:or", "wrong-agent")
+      awaitReplyQueue()
+      assertEquals(emptyList<String>(), postedReplies())
+    }
+
+  @Test
+  fun disconnectFallbackStaysSilentWhenChatIsMutedDuringFactsLookup() =
+    withRuntime {
+      connect()
+      awaitViewer("adam")
+      choose { it.copy(sessionScope = ChatNotificationSessionScope.All) }
+      val lookupStarted = CompletableDeferred<Unit>()
+      val releaseLookup = CompletableDeferred<Unit>()
+      val answer = respond
+      respond = { request ->
+        if (request.isFactsLookup() && lookupStarted.complete(Unit)) releaseLookup.await()
+        answer(request)
+      }
+      try {
+        finishReply("agent:main:or", "muted-before-disconnect")
+        withTimeout(5_000) { lookupStarted.await() }
+        choose { it.copy(mutedSessionKeys = setOf("agent:main:or")) }
+        runtime.disconnect()
+      } finally {
+        releaseLookup.complete(Unit)
+      }
+      awaitReplyQueue()
+      assertEquals(emptyList<String>(), postedReplies())
     }
 
   @Test

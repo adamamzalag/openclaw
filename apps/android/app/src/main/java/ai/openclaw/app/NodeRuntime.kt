@@ -2095,6 +2095,7 @@ class NodeRuntime internal constructor(
   private var notificationViewer: String? = null
   private val loadedApprovalKinds = MutableStateFlow<Set<GatewayApprovalKind>>(emptySet())
   private val foregroundRevision = AtomicLong()
+  private val chatNotificationPreferenceRevision = AtomicLong()
 
   private fun pendingAttention(source: NotificationConnection) = attentionTargets(source, execApprovalInbox.value.approvals, chat.questions.value, gatewayDefaultAgentId.value, mainSessionKey.value)
 
@@ -2202,6 +2203,7 @@ class NodeRuntime internal constructor(
     revision: Long,
   ) {
     val allowed = chatNotificationSettingsState.value
+    val prefRevision = chatNotificationPreferenceRevision.get()
     val source = notificationConnection
     val lookup = source?.lookup(owner) ?: NotificationSessionLookup.Unavailable
     if (excludesAllowedChat(lookup, allowed)) return
@@ -2219,6 +2221,7 @@ class NodeRuntime internal constructor(
         } else {
           // The socket dropped after approval. Until another one connects, the same viewer is still signed in.
           source != null && chatNotificationActiveLease == null &&
+            chatNotificationPreferenceRevision.get() == prefRevision &&
             notificationGatewayId == owner.gatewayStableId && notificationViewer == source.viewer
         }
     }
@@ -2240,7 +2243,7 @@ class NodeRuntime internal constructor(
     settings: ChatNotificationSettings?,
   ): Boolean =
     when (lookup) {
-      NotificationSessionLookup.Incognito -> true
+      NotificationSessionLookup.Incognito, NotificationSessionLookup.AgentMismatch -> true
       NotificationSessionLookup.ConfirmedHiddenOrExcluded -> settings?.preferences?.sessionScope != ChatNotificationSessionScope.All
       NotificationSessionLookup.Unavailable, is NotificationSessionLookup.Resolved -> false
     }
@@ -4030,6 +4033,7 @@ class NodeRuntime internal constructor(
       val updated = current.copy(preferences = transform(current.preferences))
       if (updated == current) return
       prefs.saveChatNotificationPreferences(expectedScope, updated.preferences)
+      chatNotificationPreferenceRevision.incrementAndGet()
       chatNotificationSettingsState.value = updated
     }
   }
