@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -53,7 +54,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Density
@@ -397,30 +397,27 @@ class ScreenTypographyLayoutTest {
   @Config(sdk = [34], qualifiers = "w1000dp-h1000dp-mdpi")
   fun threadsExposeOnlyTheActiveFilterAsSelected() {
     show { SessionsScreen(model, showSidebarButton = false, onOpenSidebar = {}, onOpenChat = {}) }
-    val filters = listOf("Recent", "Current", "Snoozed", "Archived", "Automations")
+    composeRule.onNodeWithContentDescription("Filter and sort").performClick()
+    val statuses = listOf("Active", "Current", "Snoozed", "Archived", "Automations")
+    val radio = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
 
-    fun filterPill(label: String) =
-      composeRule.onNode(
-        SemanticsMatcher.expectValue(SemanticsProperties.Text, listOf(AnnotatedString(label))),
-      )
+    fun statusRow(label: String) = composeRule.onNode(radio and hasText(label))
 
-    fun assertSelectedFilter(selected: String) {
-      for (label in filters) {
-        val pill = filterPill(label)
-        pill.assertIsDisplayed()
+    fun assertSelectedStatus(selected: String) {
+      for (label in statuses) {
+        val row = statusRow(label).assertIsDisplayed()
         if (label == selected) {
-          pill.assertIsSelected()
+          row.assertIsSelected()
         } else {
-          pill.assertIsNotSelected()
+          row.assertIsNotSelected()
         }
       }
     }
 
-    assertSelectedFilter("Recent")
-    for (label in filters.drop(1) + "Recent") {
-      filterPill(label).performClick()
-      composeRule.waitForIdle()
-      assertSelectedFilter(label)
+    assertSelectedStatus("Active")
+    for (label in statuses.drop(1) + "Active") {
+      statusRow(label).performClick()
+      assertSelectedStatus(label)
     }
   }
 

@@ -93,12 +93,7 @@ internal fun SessionSortSummary(
   TextButton(onClick = { open = true }) {
     Text(nativeString("Sort: \$sortOrder", order), style = ClawTheme.type.label)
   }
-  if (open) {
-    SessionFilterSheet(options, {
-      onChange(it)
-      open = false
-    }) { open = false }
-  }
+  if (open) SessionFilterSheet(options, onChange) { open = false }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -142,7 +137,10 @@ private fun SessionFilterSheet(
           true to nativeString("Last updated (newest)"),
           false to nativeString("Oldest first"),
         ),
-      ) { onChange(options.copy(newest = it)) }
+      ) {
+        onChange(options.copy(newest = it))
+        dismiss()
+      }
       Choices(
         nativeString("Group by"),
         options.folders,
