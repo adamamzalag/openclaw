@@ -326,7 +326,8 @@ internal fun SessionsScreen(
         }
       }
 
-      if (visibleSessions.isEmpty()) {
+      // Sections, not the roster: a touched list outlives its last thread until release.
+      if (sections.isEmpty()) {
         item {
           Box(
             modifier = Modifier.fillParentMaxHeight(0.56f).fillMaxWidth(),

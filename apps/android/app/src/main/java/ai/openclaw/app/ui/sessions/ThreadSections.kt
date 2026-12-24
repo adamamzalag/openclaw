@@ -102,7 +102,8 @@ internal fun buildSessionTreeSections(
   needsInput: (ChatSessionEntry) -> Boolean = { false },
   triage: ThreadTriage? = null,
 ): List<SessionTreeSection> {
-  if (entries.isEmpty()) return emptyList()
+  val held = triage?.held.orEmpty()
+  if (entries.isEmpty() && held.isEmpty()) return emptyList()
   val families = ThreadFamilies(entries)
   val visited = mutableSetOf<String>()
   val descendantStateByKey = mutableMapOf<String, SessionDescendantState>()
@@ -127,7 +128,7 @@ internal fun buildSessionTreeSections(
         ) { state, child -> state.merge(ownState(child)).merge(descendantState(child)) }
     }
 
-  triage?.held?.takeIf { it.isNotEmpty() }?.let { held ->
+  if (held.isNotEmpty()) {
     val current = entries.associateBy { it.key }
     return held.map { section ->
       section.copy(

@@ -128,6 +128,28 @@ class SessionsLayoutAccessibilityTest {
     }
 
   @Test
+  fun theLastThreadStaysUntilTheListIsReleased() =
+    withThreads { _, model, runtime ->
+      // The open chat is always on the roster; snoozed, it is never listed here.
+      val snoozed = """{"key":"agent:main:node-screenshot","agentId":"main","label":"Open chat","updatedAt":2,"snoozedUntil":${Long.MAX_VALUE / 2}}"""
+      val last = """{"key":"agent:main:last","agentId":"main","label":"Last chat","updatedAt":1}"""
+      val publish = rosterPublisher(model, runtime)
+      for (release in listOf<TouchInjectionScope.() -> Unit>({ up() }, { cancel() })) {
+        publish("$snoozed,$last")
+        composeRule.onNodeWithText("Open chat").assertDoesNotExist()
+        val row = composeRule.onNodeWithText("Last chat").assertIsDisplayed()
+        val position = row.fetchSemanticsNode().positionInRoot
+        composeRule.onRoot().performTouchInput { down(Offset(centerX, height - 20f)) }
+        publish(snoozed)
+        assertEquals(position, row.assertIsDisplayed().fetchSemanticsNode().positionInRoot)
+        composeRule.onNodeWithText("No threads yet").assertDoesNotExist()
+        composeRule.onRoot().performTouchInput(release)
+        composeRule.onNodeWithText("No threads yet").assertIsDisplayed()
+        row.assertDoesNotExist()
+      }
+    }
+
+  @Test
   fun aThreadKeyedSearchCoexistsWithTheSearchField() =
     withThreads { _, model, runtime ->
       rosterPublisher(model, runtime)(

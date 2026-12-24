@@ -142,6 +142,13 @@ class ThreadSectionsTest {
   }
 
   @Test
+  fun aHeldListOutlivesItsLastThread() {
+    val shown = triage(listOf(session("last", 1, category = "Work")))
+    assertEquals(shown, triage(emptyList(), triage = ThreadTriage(held = shown)))
+    assertEquals(emptyList<SessionTreeSection>(), triage(emptyList()))
+  }
+
+  @Test
   fun anEmptyHeldListShowsWhatArrives() {
     assertEquals(listOf(null to listOf("a")), triage(listOf(session("a", 1)), triage = ThreadTriage(held = emptyList())).summary())
   }
