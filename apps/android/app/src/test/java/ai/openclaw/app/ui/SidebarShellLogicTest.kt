@@ -4,6 +4,15 @@ import ai.openclaw.app.AppearanceThemeFamily
 import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.ui.design.clawColorsForTheme
+import ai.openclaw.app.ui.sidebar.attentionRows
+import ai.openclaw.app.ui.sidebar.childrenExpanded
+import ai.openclaw.app.ui.sidebar.collapsedChildActivity
+import ai.openclaw.app.ui.sidebar.collapsedSectionChildActivity
+import ai.openclaw.app.ui.sidebar.rootKeyOf
+import ai.openclaw.app.ui.sidebar.sidebarRecentSessions
+import ai.openclaw.app.ui.sidebar.sidebarSectionWindow
+import ai.openclaw.app.ui.sidebar.sidebarSessionPresentation
+import ai.openclaw.app.ui.sidebar.withDescendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

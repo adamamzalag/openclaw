@@ -91,7 +91,7 @@ class CommandPaletteLogicTest {
     val pageDescription = nativeString("Provider limits and quota health.")
     withShell(HomeDestination.Connect) { backDispatcher, assertRuntimeUnchanged ->
       composeRule.onNodeWithTag("sidebar-open-overview").performClick()
-      composeRule.onNodeWithTag("sidebar-pages-menu").performClick()
+      composeRule.onNodeWithTag("sidebar-more-pages").performClick()
       composeRule.onNodeWithText(page).performScrollTo().performClick()
       composeRule.onNodeWithText(pageDescription).assertIsDisplayed()
       assertRuntimeUnchanged()

@@ -93,7 +93,7 @@ class SidebarDisclosureStateTest {
   }
 
   @Test
-  fun pagesAnnounceExpansionWithoutHidingTheIndependentMenu() {
+  fun morePagesAnnounceExpansionWithoutHidingPinnedPagesOrTheEditor() {
     showSidebar()
     assertDisclosure("Recent", "Expanded")
     click("Recent")
@@ -101,16 +101,18 @@ class SidebarDisclosureStateTest {
     composeRule.runOnIdle { mounted.value = true }
     assertDisclosure("Recent", "Collapsed")
     composeRule.onNodeWithText("Home").assertIsDisplayed()
-    assertDisclosure("Pages", "Expanded")
+    composeRule.onNodeWithText("Threads").assertDoesNotExist()
+    assertDisclosure("More…", "Collapsed")
 
-    click("Pages")
-    assertDisclosure("Pages", "Collapsed")
-    composeRule.onNodeWithText("Home").assertDoesNotExist()
+    click("More…")
+    assertDisclosure("More…", "Expanded")
+    for (page in listOf("Home", "Threads", "Skills", "Overview", "Usage")) composeRule.onNodeWithText(page).assertIsDisplayed()
     composeRule.onNodeWithTag("sidebar-pages-menu").assertIsDisplayed()
     assertDisclosure("Recent", "Collapsed")
 
-    click("Pages")
-    assertDisclosure("Pages", "Expanded")
+    click("More…")
+    assertDisclosure("More…", "Collapsed")
+    composeRule.onNodeWithText("Threads").assertDoesNotExist()
     click("Home")
     composeRule.runOnIdle { assertEquals(listOf(SidebarDestination.Home), destinations) }
   }

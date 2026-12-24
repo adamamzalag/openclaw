@@ -3,6 +3,10 @@ package ai.openclaw.app.ui
 import ai.openclaw.app.PersonalSessionPinAccess
 import ai.openclaw.app.chat.ChatSessionAgentStatus
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.ui.sessions.SessionSection
+import ai.openclaw.app.ui.sessions.buildSessionTreeSections
+import ai.openclaw.app.ui.sessions.groupSessionEntries
+import ai.openclaw.app.ui.sidebar.sidebarRecentSessions
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test

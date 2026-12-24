@@ -368,7 +368,6 @@ class SidebarCatalogGroupingTest {
       assertTrue("One drag must move Agents below the next visible page", homeTop < agentsTop)
 
       composeRule.onNodeWithTag("sidebar-pages-menu").performClick()
-      composeRule.onNodeWithText("Edit pinned items").performScrollTo().performClick()
       composeRule.onNodeWithText("EDIT PINNED ITEMS").performScrollTo().assertIsDisplayed()
       composeRule
         .onNodeWithText("Overview")

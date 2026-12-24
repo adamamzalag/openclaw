@@ -52,6 +52,8 @@ class SidebarAttentionInteractionTest {
     val sidebar = device.wait(Until.findObject(By.desc("Show Sidebar")), 15000)
     assertNotNull("Native chat should finish fixture startup", sidebar)
     sidebar.click()
+    // The phone drawer opens on Recent; collapse it so its header carries the request.
+    device.wait(Until.findObject(By.text("Recent")), 5000).click()
     val questionLabel = "3 questions need answers\nWhich Android version should we test first?\n+2 more"
     val collapsedAttention = device.wait(Until.findObject(By.desc(questionLabel)), 5000)
     assertNotNull("Collapsed group exposes its oldest request through accessibility", collapsedAttention)
@@ -59,7 +61,6 @@ class SidebarAttentionInteractionTest {
     assertTrue(device.wait(Until.hasObject(By.text("Which Android version should we test first?")), 5000))
     assertTrue(device.hasObject(By.text("+2 more")))
     device.pressBack()
-    device.findObject(By.text("Pages")).click()
     device.findObject(By.text("Recent")).click()
     assertTrue(device.wait(Until.hasObject(By.text("Android QA")), 5000))
     assertTrue(device.hasObject(By.desc("3 approvals need review\npnpm android:test:integration\n+2 more")))

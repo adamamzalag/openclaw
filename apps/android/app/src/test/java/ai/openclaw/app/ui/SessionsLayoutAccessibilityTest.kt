@@ -8,33 +8,41 @@ import ai.openclaw.app.NodeRuntime
 import ai.openclaw.app.NodeRuntimeMode
 import ai.openclaw.app.SecurePrefs
 import ai.openclaw.app.bindNodeRuntimeTestFixture
+import ai.openclaw.app.chat.ChatController
 import ai.openclaw.app.closeNodeRuntimeTestFixture
 import ai.openclaw.app.i18n.NativeStringResources
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w1000dp-h1000dp-mdpi")
@@ -43,7 +51,141 @@ class SessionsLayoutAccessibilityTest {
   val composeRule = createComposeRule()
 
   @Test
-  fun layoutControlAnnouncesCurrentLayoutAcrossClicksAndRestoration() {
+  fun viewOptionsAnnounceTheCurrentSortAndLayoutAcrossChoicesAndRestoration() =
+    withThreads { restoration, _, _ ->
+      fun assertOptions(
+        selected: List<String>,
+        unselected: List<String>,
+      ) {
+        composeRule
+          .onNodeWithContentDescription("View options")
+          .performScrollTo()
+          .assertHasClickAction()
+          .performClick()
+        selected.forEach { composeRule.onNodeWithText(it).assertIsDisplayed().assertIsSelected() }
+        unselected.forEach { composeRule.onNodeWithText(it).assertIsDisplayed().assertIsNotSelected() }
+      }
+
+      fun choose(label: String) {
+        composeRule.onNodeWithText(label).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(label).assertDoesNotExist()
+      }
+
+      assertOptions(selected = listOf("Layout: Detailed", "Newest first"), unselected = listOf("Layout: Compact", "Oldest first"))
+      choose("Layout: Compact")
+      restoration.emulateSavedInstanceStateRestore()
+      composeRule.waitForIdle()
+
+      // Sorting must not change the layout choice.
+      assertOptions(selected = listOf("Layout: Compact", "Newest first"), unselected = listOf("Layout: Detailed", "Oldest first"))
+      choose("Oldest first")
+      assertOptions(selected = listOf("Layout: Compact", "Oldest first"), unselected = listOf("Layout: Detailed", "Newest first"))
+      choose("Layout: Detailed")
+      restoration.emulateSavedInstanceStateRestore()
+      composeRule.waitForIdle()
+      assertOptions(selected = listOf("Layout: Detailed", "Oldest first"), unselected = listOf("Layout: Compact", "Newest first"))
+    }
+
+  @Test
+  fun touchedThreadsStayPutUntilTheListIsReleased() =
+    withThreads { _, model, runtime ->
+      val before =
+        """{"key":"agent:main:node-screenshot","agentId":"main","label":"Calm chat","updatedAt":9},
+          {"key":"agent:main:first","agentId":"main","label":"First helper","updatedAt":8,"parentSessionKey":"agent:main:node-screenshot"},
+          {"key":"agent:main:second","agentId":"main","label":"Second helper","updatedAt":7,"parentSessionKey":"agent:main:node-screenshot"},
+          {"key":"agent:main:failing","agentId":"main","label":"Failing chat","updatedAt":1,"status":"done"}"""
+      val after =
+        """{"key":"agent:main:urgent","agentId":"main","label":"Urgent chat","updatedAt":30,"status":"failed","unread":true},
+          {"key":"agent:main:second","agentId":"main","label":"Second helper","updatedAt":20,"parentSessionKey":"agent:main:node-screenshot"},
+          {"key":"agent:main:node-screenshot","agentId":"main","label":"Calm chat","updatedAt":9},
+          {"key":"agent:main:first","agentId":"main","label":"First helper","updatedAt":8,"parentSessionKey":"agent:main:node-screenshot"},
+          {"key":"agent:main:failing","agentId":"main","label":"Failing chat","updatedAt":1,"status":"failed","unread":true}"""
+      val publish = rosterPublisher(model, runtime)
+
+      fun top(label: String): Float =
+        composeRule
+          .onNodeWithText(label)
+          .assertIsDisplayed()
+          .fetchSemanticsNode()
+          .positionInRoot.y
+      val labels = listOf("Calm chat", "First helper", "Second helper", "Failing chat")
+      for (release in listOf<TouchInjectionScope.() -> Unit>({ up() }, { cancel() })) {
+        publish(before)
+        composeRule.onNodeWithText("Needs you").assertDoesNotExist()
+        val shown = labels.map(::top)
+        assertEquals(shown.sorted(), shown)
+        // Empty space in the list, so releasing opens nothing.
+        composeRule.onRoot().performTouchInput { down(Offset(centerX, height - 20f)) }
+        publish(after)
+        assertEquals("Rows must not move under the finger", shown, labels.map(::top))
+        composeRule.onNodeWithText("Needs you").assertDoesNotExist()
+        composeRule.onNodeWithText("Urgent chat").assertDoesNotExist()
+        composeRule.onRoot().performTouchInput(release)
+        val settled = listOf("Needs you", "Urgent chat", "Failing chat", "Calm chat", "Second helper", "First helper").map(::top)
+        assertEquals(settled.sorted(), settled)
+      }
+    }
+
+  @Test
+  fun theLastThreadStaysUntilTheListIsReleased() =
+    withThreads { _, model, runtime ->
+      // The open chat is always on the roster; snoozed, it is never listed here.
+      val snoozed = """{"key":"agent:main:node-screenshot","agentId":"main","label":"Open chat","updatedAt":2,"snoozedUntil":${Long.MAX_VALUE / 2}}"""
+      val last = """{"key":"agent:main:last","agentId":"main","label":"Last chat","updatedAt":1}"""
+      val publish = rosterPublisher(model, runtime)
+      for (release in listOf<TouchInjectionScope.() -> Unit>({ up() }, { cancel() })) {
+        publish("$snoozed,$last")
+        composeRule.onNodeWithText("Open chat").assertDoesNotExist()
+        val row = composeRule.onNodeWithText("Last chat").assertIsDisplayed()
+        val position = row.fetchSemanticsNode().positionInRoot
+        composeRule.onRoot().performTouchInput { down(Offset(centerX, height - 20f)) }
+        publish(snoozed)
+        assertEquals(position, row.assertIsDisplayed().fetchSemanticsNode().positionInRoot)
+        composeRule.onNodeWithText("No threads yet").assertDoesNotExist()
+        composeRule.onRoot().performTouchInput(release)
+        composeRule.onNodeWithText("No threads yet").assertIsDisplayed()
+        row.assertDoesNotExist()
+      }
+    }
+
+  @Test
+  fun aThreadKeyedSearchCoexistsWithTheSearchField() =
+    withThreads { _, model, runtime ->
+      rosterPublisher(model, runtime)(
+        """{"key":"agent:main:node-screenshot","agentId":"main","label":"Calm chat","updatedAt":2},
+          {"key":"search","agentId":"main","label":"Oddly keyed chat","updatedAt":1}""",
+      )
+      composeRule.onNodeWithContentDescription("Search threads").performClick()
+      composeRule.onNodeWithTag("threads-search").assertIsDisplayed()
+      composeRule.onNodeWithText("Oddly keyed chat").assertIsDisplayed()
+    }
+
+  /** Answers the roster read with the given rows, which must include the open chat, and waits for exactly those. */
+  private fun rosterPublisher(
+    model: MainViewModel,
+    runtime: NodeRuntime,
+  ): (String) -> Unit {
+    val controller = ReflectionHelpers.getField<ChatController>(runtime, "chat")
+    val original = ReflectionHelpers.getField<suspend (String, String?) -> String>(controller, "requestGateway")
+    val rows = AtomicReference("")
+    val request: suspend (String, String?) -> String = { method, params -> if (method == "sessions.list") """{"sessions":[${rows.get()}]}""" else original(method, params) }
+    ReflectionHelpers.setField(controller, "requestGateway", request)
+    return { next ->
+      rows.set(next)
+      val expected = Regex("\"key\":\"([^\"]+)\"").findAll(next).map { it.groupValues[1] }.toSet()
+      composeRule.runOnIdle { model.refreshChatSessions(limit = 200) }
+      composeRule.waitUntil {
+        composeRule.runOnIdle {
+          model.chatSessions.value
+            .map { it.key }
+            .toSet() == expected
+        }
+      }
+    }
+  }
+
+  private fun withThreads(verify: (StateRestorationTester, MainViewModel, NodeRuntime) -> Unit) {
     val app = RuntimeEnvironment.getApplication() as NodeApp
     val previousRuntime = app.peekRuntime()
     val previousScale = Settings.Global.getString(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
@@ -68,41 +210,7 @@ class SessionsLayoutAccessibilityTest {
           }
         }
       }
-      val toggle = composeRule.onNodeWithContentDescription("Toggle thread layout")
-      val detailed = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Layout: Detailed")
-      val compact = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Layout: Compact")
-      toggle.performScrollTo()
-      toggle.assertHasClickAction()
-      composeRule.onNodeWithText("Layout: Detailed").assertIsDisplayed()
-      toggle.assert(detailed)
-
-      toggle.performClick()
-      composeRule.waitForIdle()
-      toggle.assert(compact)
-      composeRule.onNodeWithText("Layout: Compact").assertIsDisplayed()
-      composeRule.onNodeWithText("Layout: Detailed").assertDoesNotExist()
-
-      restoration.emulateSavedInstanceStateRestore()
-      composeRule.waitForIdle()
-      toggle.assert(compact)
-      composeRule.onNodeWithText("Layout: Compact").assertIsDisplayed()
-
-      // An unrelated control must not change the layout announcement.
-      composeRule.onNodeWithText("Sort: Newest first").performClick()
-      composeRule.waitForIdle()
-      composeRule.onNodeWithText("Oldest first").performClick()
-      composeRule.waitForIdle()
-      toggle.assert(compact)
-      composeRule.onNodeWithText("Sort: Oldest first").assertIsDisplayed()
-
-      toggle.performClick()
-      composeRule.waitForIdle()
-      toggle.assert(detailed)
-      composeRule.onNodeWithText("Layout: Detailed").assertIsDisplayed()
-      composeRule.onNodeWithText("Layout: Compact").assertDoesNotExist()
-      restoration.emulateSavedInstanceStateRestore()
-      composeRule.waitForIdle()
-      toggle.assert(detailed)
+      verify(restoration, model, runtime)
     } finally {
       try {
         composeRule.runOnIdle { mounted.value = false }

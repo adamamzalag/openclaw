@@ -142,7 +142,7 @@ class OverviewLayoutTest {
       .assertHasClickAction()
     composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(AndroidScreenshotFixture.primarySessionTitle))
     composeRule
-      .onNodeWithText(AndroidScreenshotFixture.primarySessionTitle)
+      .onNode(hasText(AndroidScreenshotFixture.primarySessionTitle) and hasContentDescription("Open thread"))
       .performScrollTo()
       .assertIsDisplayed()
       .assertHasClickAction()

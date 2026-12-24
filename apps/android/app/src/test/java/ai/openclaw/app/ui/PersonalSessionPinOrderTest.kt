@@ -1,6 +1,8 @@
 package ai.openclaw.app.ui
 
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.ui.sessions.buildSessionTreeSections
+import ai.openclaw.app.ui.sidebar.sidebarSessionPresentation
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
