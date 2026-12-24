@@ -2425,6 +2425,13 @@ class NodeForegroundServiceTest {
   }
 
   @Test
+  fun buildNotificationUsesMonochromeStatusBarIcon() {
+    val service = Robolectric.buildService(NodeForegroundService::class.java).get()
+
+    assertEquals(R.drawable.ic_notification, buildNotification(service).smallIcon.resId)
+  }
+
+  @Test
   fun foregroundServiceTypes_addsOnlyActiveSensitiveTypes() {
     assertEquals(
       ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,

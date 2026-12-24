@@ -3668,6 +3668,17 @@ class ChatController internal constructor(
         mainSessionKey = appliedMainSessionKey,
       )
 
+  /** Reads the selected conversation under the owner that its reply notifications use. */
+  internal fun selectedConversationOwner(): ChatComposerOwner? =
+    synchronized(gatewayScopeApplyLock) {
+      resolveChatComposerRoutingOwner(
+        gatewayStableId = currentCacheScope()?.gatewayId,
+        gatewayDefaultAgentId = _sessionOwnerAgentId.value ?: effectiveDefaultAgentId(),
+        sessionKey = normalizeRequestedSessionKey(_sessionKey.value),
+        mainSessionKey = appliedMainSessionKey,
+      )
+    }
+
   private fun currentChatComposerRoutingOwner(): ChatComposerOwner? =
     resolveChatComposerRoutingOwner(
       gatewayStableId = currentCacheScope()?.gatewayId,

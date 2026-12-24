@@ -2049,6 +2049,23 @@ class NodeRuntime internal constructor(
     return chat.sessions.value.firstOrNull { it.key == owner.sessionKey && it.ownerAgentId == owner.agentId }
   }
 
+  private fun conversationAgentName(owner: ChatComposerOwner): String? {
+    if (owner.gatewayStableId != chatCacheGatewayId()) return null
+    return gatewayAgents.value.firstOrNull { it.id == owner.agentId }?.name
+  }
+
+  private suspend fun clearOpenConversationNotifications() {
+    val notifier = ConversationReplyNotifier(appContext)
+    combine(_isForeground, gatewayConnectionHandoff, chat.selectionGeneration, chat.composerDefaultAgentOwner) { foreground, handoff, _, _ ->
+      handoff.takeIf { foreground && !it.pending }
+    }.collect { handoff ->
+      if (handoff == null) return@collect
+      val owner = chat.selectedConversationOwner() ?: return@collect
+      // Recheck at the notifier: a reply posted after leaving, or for another Gateway, is still unread.
+      notifier.cancel(owner) { _isForeground.value && gatewayConnectionHandoff.value == handoff }
+    }
+  }
+
   internal val chat: ChatController =
     when (mode) {
       NodeRuntimeMode.Live -> {
@@ -2071,7 +2088,14 @@ class NodeRuntime internal constructor(
           onOfflineDefaultAgentRestored = { prepareMainSessionKey(it, MainSessionUpdate.Sync) },
           onAssistantReplyFinalized = { owner, runId, text ->
             if (!_isForeground.value) {
-              ConversationReplyNotifier(appContext).show(owner, runId, text, conversationSession(owner))
+              ConversationReplyNotifier(appContext).show(
+                owner,
+                runId,
+                text,
+                session = conversationSession(owner),
+                agentDisplayName = conversationAgentName(owner),
+                isCurrent = { !_isForeground.value },
+              )
             }
           },
         )
@@ -3121,6 +3145,7 @@ class NodeRuntime internal constructor(
 
     if (mode == NodeRuntimeMode.Live) {
       invalidateVoiceWakeWordsForGateway()
+      scope.launch { clearOpenConversationNotifications() }
       scope.launch {
         mobileUiHandler.isConnected.collect { connected ->
           if (connected == lastMobileUiConnected) return@collect
