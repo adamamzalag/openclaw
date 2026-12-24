@@ -402,6 +402,7 @@ internal class ConversationReplyNotifier(
     agentDisplayName: String? = null,
     connection: NotificationConnection? = null,
     facts: NotificationSession? = null,
+    arrival: Long? = null,
     isCurrent: () -> Boolean = { true },
   ): Boolean =
     synchronized(publicationLock) {
@@ -436,6 +437,7 @@ internal class ConversationReplyNotifier(
       val agentName = agentDisplayName?.trim()?.takeIf(String::isNotEmpty) ?: nativeString("OpenClaw")
       val generation = checkNotNull(publicationGeneration(target, PendingIntent.FLAG_CANCEL_CURRENT))
       val publication = ConversationPublication(target, generation, connection, facts)
+      publication.retired = arrival != null && arrival != arrivals[target.conversationDigest]
       try {
         val contentIntent = contentPendingIntent(target)
         val assistant = assistantPerson(agentName)
@@ -457,7 +459,7 @@ internal class ConversationReplyNotifier(
             .addAction(replyAction(target, generation))
             .apply {
               // The Gateway publishes a final reply before it stores the activity that makes the chat unread.
-              if (connection?.supportsMarkRead == true && facts?.owner == owner) {
+              if (!publication.retired && connection?.supportsMarkRead == true && facts?.owner == owner) {
                 addAction(
                   NotificationCompat.Action
                     .Builder(0, nativeString("Mark as read"), publicationIntent(publication))
@@ -593,9 +595,17 @@ internal class ConversationReplyNotifier(
     return PendingIntent.getBroadcast(context, if (dismiss) 4 else 3, intent, flags)
   }
 
-  fun invalidateMark(owner: ChatComposerOwner) {
-    val digest = ConversationNotificationTarget.from(owner, "any")?.conversationDigest ?: return
-    synchronized(publicationLock) { histories[digest]?.publication?.retired = true }
+  /** Numbers a reply before it queues, so no earlier reply in its chat can mark it read. */
+  fun recordArrival(owner: ChatComposerOwner): Long? {
+    val digest = ConversationNotificationTarget.from(owner, "any")?.conversationDigest ?: return null
+    return synchronized(publicationLock) {
+      histories[digest]?.publication?.retired = true
+      val arrival = ++lastArrival
+      arrivals.remove(digest)
+      arrivals[digest] = arrival
+      if (arrivals.size > 64) arrivals.remove(arrivals.keys.first())
+      arrival
+    }
   }
 
   fun retire(gatewayId: String) {
@@ -635,7 +645,7 @@ internal class ConversationReplyNotifier(
         }
         return null
       }
-      if (publication.claimed || publication.session == null || publication.connection?.supportsMarkRead != true) return null
+      if (publication.retired || publication.claimed || publication.session == null || publication.connection?.supportsMarkRead != true) return null
       publication.claimed = true
       publication
     }
@@ -668,7 +678,7 @@ internal class ConversationReplyNotifier(
         effect()
         true
       }
-    if (!connection.markRead(publication.session ?: return false, ::admit) || !connection.isCurrent()) return false
+    if (!connection.markRead(publication.session ?: return false, target.runId, ::admit) || !connection.isCurrent()) return false
     return admit { cancel(target.toComposerOwner()) }
   }
 
@@ -853,6 +863,8 @@ internal class ConversationReplyNotifier(
     private val publicationLock = Any()
     private val histories = linkedMapOf<String, ConversationHistory>()
     private val dismissedRuns = linkedMapOf<ConversationHistoryKey, LinkedHashSet<String>>()
+    private val arrivals = linkedMapOf<String, Long>()
+    private var lastArrival = 0L
 
     // Guarded by publicationLock.
     private val repliesInFlight = mutableMapOf<String, RepliesInFlight>()
@@ -861,6 +873,7 @@ internal class ConversationReplyNotifier(
       synchronized(publicationLock) {
         histories.clear()
         dismissedRuns.clear()
+        arrivals.clear()
         repliesInFlight.clear()
       }
     }

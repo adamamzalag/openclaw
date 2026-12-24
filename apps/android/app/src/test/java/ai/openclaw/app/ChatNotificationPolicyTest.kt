@@ -76,12 +76,15 @@ class ChatNotificationPolicyTest {
         "agent:arlona:mattermost:channel:town",
         "agent:arlona:matrix:group:!room:example.org",
         "telegram:group:-100:topic:5",
+        "agent:arlona:slack:default:channel:c01234567",
+        "agent:arlona:discord:work:group:creator",
+        "agent:arlona:telegram:work:dm:42",
       )
     val everywhere = everyChat.copy(outsideAppAlertsEnabled = true)
     ChatNotificationCategory.entries.forEach { category ->
       outside.forEach { key ->
         val event = reply.copy(category = category, sessionKey = key)
-        assertFalse(key, notifies(everyChat, event))
+        assertEquals(key, category != ChatNotificationCategory.Reply, notifies(everyChat, event))
         assertTrue(key, notifies(everywhere, event))
         assertFalse(key, notifies(everywhere.copy(enabled = false), event))
         assertFalse(key, notifies(everywhere.copy(allowedAgentIds = setOf("tim")), event))
@@ -101,12 +104,17 @@ class ChatNotificationPolicyTest {
       "agent:arlona:dashboard:290082d9",
       "agent:arlona:webchat:direct:adam",
       "agent:arlona:direct:adam",
+      "agent:arlona:app:direct:adam",
+      "agent:arlona:app:default:channel:adam",
       "agent:arlona:node-0123456789ab",
+      "agent:arlona:node-0123456789ab:group:42",
+      "agent:arlona:node-0123456789ab:default:channel:42",
       "agent:arlona:cron:job:run:1",
       "agent:arlona:subagent:78fd8a87",
       "agent:arlona:acp:direct:1",
       "agent:arlona:telegram",
       "agent:arlona:telegram:group:",
+      "agent:arlona:slack:default:channel:",
       "agent:arlona:release:notes:direct",
     ).forEach { key -> assertTrue(key, notifies(everyChat, reply.copy(sessionKey = key))) }
   }

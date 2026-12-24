@@ -24,7 +24,20 @@ internal data class NotificationSession(
   val markedUnreadAt: Long?,
   val unread: Boolean?,
   val runSummary: NotificationRunSummary? = null,
-)
+  val lastRunId: String? = null,
+  val startedAt: Long? = null,
+) {
+  /** A starting run clears [lastRunId], so until it settles only [startedAt] reveals it. */
+  fun hasRunNewerThan(
+    notified: NotificationSession,
+    runId: String,
+  ): Boolean =
+    when (lastRunId) {
+      runId -> false
+      null, notified.lastRunId -> startedAt != notified.startedAt
+      else -> true
+    }
+}
 
 internal data class NotificationRunSummary(
   val runId: String,
@@ -107,12 +120,13 @@ internal class NotificationConnection(
   /** A successful patch can be a stale no-op. Only the authoritative list can confirm the read. */
   suspend fun markRead(
     expected: NotificationSession,
+    runId: String,
     admit: (() -> Unit) -> Boolean,
   ): Boolean {
     if (!supportsMarkRead) return false
     val owner = expected.owner
     val before = session(owner) ?: return false
-    if (before.sessionId != expected.sessionId) return false
+    if (before.sessionId != expected.sessionId || before.hasRunNewerThan(expected, runId)) return false
     if (before.markedUnreadAt != null && before.markedUnreadAt != expected.markedUnreadAt) return false
     if (!isCurrent()) return false
     val params =
@@ -145,7 +159,15 @@ private fun JsonObject.notificationSession(owner: ChatComposerOwner): Notificati
       null, JsonNull -> null
       else -> number("markedUnreadAt")?.longOrNull?.takeIf { it >= 0 } ?: return null
     }
-  return NotificationSession(owner, id, marker, number("unread")?.booleanOrNull, notificationRunSummary())
+  return NotificationSession(
+    owner = owner,
+    sessionId = id,
+    markedUnreadAt = marker,
+    unread = number("unread")?.booleanOrNull,
+    runSummary = notificationRunSummary(),
+    lastRunId = nonBlankString("lastRunId"),
+    startedAt = number("startedAt")?.longOrNull,
+  )
 }
 
 private fun JsonObject.notificationRunSummary(): NotificationRunSummary? {

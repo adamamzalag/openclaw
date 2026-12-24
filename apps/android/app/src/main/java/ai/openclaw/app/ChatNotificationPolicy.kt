@@ -77,6 +77,7 @@ private val internalSessionRoots =
     "a2a",
     "acp",
     "agent",
+    "app",
     "boot",
     "channel",
     "cron",
@@ -111,9 +112,9 @@ internal fun isOutsideMessagingSessionKey(sessionKey: String): Boolean {
       .split(':')
   val parts = if (segments.first() == "agent") segments.drop(2) else segments
   val channel = parts.firstOrNull()
-  if (channel.isNullOrBlank() || channel in internalSessionRoots) return false
-  if (parts.size >= 4 && (parts[2] == "direct" || parts[2] == "dm")) return parts[1].isNotBlank() && parts[3].isNotBlank()
-  return parts.size >= 3 && parts[1] in outsidePeerKinds && parts[2].isNotBlank()
+  if (channel.isNullOrBlank() || channel in internalSessionRoots || channel.startsWith("node-")) return false
+  if (parts.size >= 3 && parts[1] in outsidePeerKinds) return parts[2].isNotBlank()
+  return parts.size >= 4 && parts[1].isNotBlank() && parts[2] in outsidePeerKinds && parts[3].isNotBlank()
 }
 
 private fun ChatNotificationEvent.sessionBelongsToAgent(): Boolean = !sessionKey.trimStart().startsWith("agent:", ignoreCase = true) || resolveAgentIdFromMainSessionKey(sessionKey) == agentId
@@ -142,7 +143,7 @@ internal fun shouldNotifyChatEvent(
   if (event.agentId.isBlank() || event.sessionKey.isBlank() || isIncognitoChatSessionKey(event.sessionKey) || !event.sessionBelongsToAgent()) return false
   if (!allowsChatNotification(policy, event.category, event.agentId)) return false
   if (chatNotificationSessionKey(event.agentId, event.sessionKey) in policy.mutedSessionKeys) return false
-  if (!policy.outsideAppAlertsEnabled && isOutsideMessagingSessionKey(event.sessionKey)) return false
+  if (event.category == ChatNotificationCategory.Reply && !policy.outsideAppAlertsEnabled && isOutsideMessagingSessionKey(event.sessionKey)) return false
   return when (policy.sessionScope) {
     ChatNotificationSessionScope.All -> true
     ChatNotificationSessionScope.InvolvingMe -> involvement != ChatNotificationInvolvement.Unverified

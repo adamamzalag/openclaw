@@ -96,6 +96,25 @@ class NotificationBriefFormatterTest {
   }
 
   @Test
+  fun hiddenLinksNeverReachThePreview() {
+    val url = "https://cdn.example.com/a.png?sig=secret"
+    listOf("![]($url)", "![]($url)\n\n![]($url)", "[![]($url)]($url)", "<img src=\"$url\">").forEach { assertEquals(it, "Image", brief(it)) }
+    listOf("[]($url)", "[ref]: $url").forEach { assertEquals(it, "Attachment", brief(it)) }
+    assertEquals("Sales chart", brief("![Sales chart]($url)"))
+    assertEquals("Here is the chart.", brief("Here is the chart.\n\n![]($url)"))
+  }
+
+  @Test
+  fun boldRequestsAndProblemsStayBesideProse() {
+    assertEquals("Approval needed. The build is ready.", brief("**Approval needed**\n\nThe build is ready."))
+    assertEquals("The build is ready. Deploy failed", brief("The build is ready.\n\n**Deploy failed**"))
+    assertTrue(brief("$longResult\n\n**The deploy needs your approval.**").startsWith("The deploy needs your approval. The release build finished"))
+    listOf("**Summary**", "**What failed**", "**Failed checks:**").forEach { label ->
+      assertEquals(label, "The build is ready.", brief("$label\n\nThe build is ready."))
+    }
+  }
+
+  @Test
   fun serverSummaryLeadsUnlessItOnlyRepeatsTheOpening() {
     assertEquals("Release ready; approve the rollout.", NotificationBriefFormatter.format(longResult, " **Release ready**; approve the rollout. "))
     val ask = "$longResult\n\nShould I publish it now?"

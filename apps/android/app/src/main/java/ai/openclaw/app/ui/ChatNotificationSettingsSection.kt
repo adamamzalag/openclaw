@@ -142,9 +142,9 @@ private fun ChatNotificationDeliveryPanel(
           title = nativeString("Alert for outside messaging apps"),
           subtitle =
             if (preferences.outsideAppAlertsEnabled) {
-              nativeString("Telegram, WhatsApp, and similar chats also alert in OpenClaw.")
+              nativeString("Telegram, WhatsApp, and similar replies also alert in OpenClaw.")
             } else {
-              nativeString("Telegram, WhatsApp, and similar chats alert only in those apps.")
+              nativeString("Telegram, WhatsApp, and similar replies alert only in those apps.")
             },
           icon = Icons.Default.ChatBubbleOutline,
           checked = preferences.outsideAppAlertsEnabled,

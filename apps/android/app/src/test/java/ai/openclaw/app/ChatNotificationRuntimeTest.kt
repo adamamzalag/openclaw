@@ -354,7 +354,7 @@ class ChatNotificationRuntimeTest {
     }
 
   @Test
-  fun outsideAppChatsAlertForRepliesAndRequestsOnlyWhenChosen() =
+  fun outsideAppChoiceSilencesRepliesButNeverApprovalsOrQuestions() =
     withRuntime {
       val alerts = connectForAttention()
       val outside = "agent:main:telegram:direct:42"
@@ -364,10 +364,9 @@ class ChatNotificationRuntimeTest {
       finishReply("agent:main:adam", "ordinary")
       await { postedReplies() == listOf("ordinary") }
       notifications().cancelAll()
-      assertEquals(emptyList<Alert>(), alerts.postedFrom(requests))
+      assertEquals(requests, alerts.postedFrom(requests))
 
       choose { it.copy(outsideAppAlertsEnabled = true) }
-      assertEquals(requests, alerts.postedFrom(requests))
       finishReply(outside, "outside-on")
       await { postedReplies() == listOf("outside-on") }
     }

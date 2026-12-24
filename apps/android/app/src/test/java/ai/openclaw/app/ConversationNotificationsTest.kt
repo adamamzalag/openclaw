@@ -24,7 +24,9 @@ import android.os.Looper
 import android.os.Parcel
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -1084,8 +1086,91 @@ class ConversationNotificationsTest {
       assertEquals(1, notificationManager().activeNotifications.size)
     }
 
+  @Test
+  fun delayedReplyCannotOfferMarkAsReadOnceANewerReplyIsQueued() =
+    withMarkReadGateway { gateway, state ->
+      val lookups = Channel<CompletableDeferred<Unit>>(Channel.UNLIMITED)
+      state.beforeFacts = { CompletableDeferred<Unit>().also { lookups.send(it) }.await() }
+      gateway.finishReply("run-1")
+      val first = lookups.receive()
+      gateway.finishReply("run-2")
+      first.complete(Unit)
+      val second = lookups.receive()
+      assertEquals("run-1", postedText())
+      assertEquals(emptyList<Notification.Action>(), markReadActions())
+
+      state.beforeFacts = {}
+      second.complete(Unit)
+      gateway.await { markReadActions().size == 1 }
+      assertEquals("run-2", postedText())
+    }
+
+  @Test
+  fun retiredMarkAsReadFailsWithoutAskingTheGateway() =
+    withMarkReadGateway { gateway, state ->
+      gateway.finishReply("run-1")
+      gateway.await { markReadActions().size == 1 }
+      gateway.runtime.setForeground(true)
+      gateway.finishReply("run-2")
+      gateway.awaitWire()
+      val asked = state.facts
+      tap(markReadActions().single().actionIntent)
+      assertEquals("Could not mark as read. Open the chat instead.", ShadowToast.getTextOfLatestToast())
+      gateway.awaitWire()
+      assertEquals(asked, state.facts)
+    }
+
+  @Test
+  fun markAsReadFailsClosedWhenTheGatewayHasANewerRun() =
+    withMarkReadGateway { gateway, state ->
+      state.startedAt = 10
+      gateway.finishReply("run-1")
+      gateway.await { markReadActions().size == 1 }
+      val action = markReadActions().single().actionIntent
+      state.unread = true
+      // A finished newer run, then one still running, which has cleared the last run.
+      listOf("run-2", null).forEach { newer ->
+        ShadowToast.reset()
+        state.startedAt = 20
+        state.lastRunId = newer
+        tap(action)
+        gateway.await {
+          shadowOf(Looper.getMainLooper()).idle()
+          ShadowToast.getLatestToast() != null
+        }
+        assertEquals(0, state.patches)
+        assertEquals(1, notificationManager().activeNotifications.size)
+      }
+
+      state.lastRunId = "run-1"
+      tap(action)
+      gateway.await { notificationManager().activeNotifications.isEmpty() }
+      assertEquals(1, state.patches)
+    }
+
+  @Test
+  fun newerRunIsToldApartFromTheNotifiedRunSettling() {
+    val notified = NotificationSession(target.toComposerOwner(), "s", null, null, lastRunId = null, startedAt = 10)
+    assertFalse(notified.hasRunNewerThan(notified, "a"))
+    assertFalse(notified.copy(lastRunId = "a", startedAt = 11).hasRunNewerThan(notified, "a"))
+    assertTrue(notified.copy(lastRunId = "b").hasRunNewerThan(notified, "a"))
+    assertTrue(notified.copy(startedAt = 20).hasRunNewerThan(notified, "a"))
+    // A command reply has no run of its own, so the previous run stays the last one.
+    val command = notified.copy(lastRunId = "older")
+    assertFalse(command.hasRunNewerThan(command, "command"))
+    assertTrue(command.copy(startedAt = 20).hasRunNewerThan(command, "command"))
+  }
+
   private class MarkReadGatewayState {
     @Volatile var unread = false
+
+    @Volatile var lastRunId: String? = null
+
+    @Volatile var startedAt: Long? = null
+
+    @Volatile var facts = 0
+
+    @Volatile var beforeFacts: suspend () -> Unit = {}
 
     @Volatile var updatedAt = 42L
 
@@ -1109,7 +1194,12 @@ class ConversationNotificationsTest {
           }
 
           "sessions.list" -> {
-            """{"sessions":[{"key":"$markReadKey","sessionId":"v","hiddenFromInvolvingMe":false,"updatedAt":${state.updatedAt},"unread":${state.unread}}]}"""
+            if ("archived" in request.params) {
+              state.facts++
+              state.beforeFacts()
+            }
+            val lastRun = state.lastRunId?.let { "\"$it\"" }
+            """{"sessions":[{"key":"$markReadKey","sessionId":"v","hiddenFromInvolvingMe":false,"updatedAt":${state.updatedAt},"unread":${state.unread},"lastRunId":$lastRun,"startedAt":${state.startedAt}}]}"""
           }
 
           "sessions.patch" -> {
@@ -1141,6 +1231,14 @@ class ConversationNotificationsTest {
     action.send()
     shadowOf(Looper.getMainLooper()).idle()
   }
+
+  private fun postedText(): String =
+    notificationManager()
+      .activeNotifications
+      .single()
+      .notification.extras
+      .getCharSequence(Notification.EXTRA_TEXT)
+      .toString()
 
   private fun markReadActions(): List<Notification.Action> =
     notificationManager()

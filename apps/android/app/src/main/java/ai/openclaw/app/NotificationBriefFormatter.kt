@@ -1,5 +1,6 @@
 package ai.openclaw.app
 
+import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.chat.markdownSiblings
 import ai.openclaw.app.ui.chat.parseChatMarkdown
 import org.commonmark.ext.gfm.tables.TableCell
@@ -10,6 +11,7 @@ import org.commonmark.node.FencedCodeBlock
 import org.commonmark.node.HardLineBreak
 import org.commonmark.node.Heading
 import org.commonmark.node.HtmlBlock
+import org.commonmark.node.Image
 import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.Node
 import org.commonmark.node.Paragraph
@@ -40,7 +42,8 @@ private val request =
   Regex(
     "\\bplease (?:approve|confirm|choose|pick|decide|review|reply|provide|send)\\b|" +
       "\\b(?:needs?|requires?|awaiting|waiting (?:for|on)) (?:your|you to)\\b|" +
-      "\\byour (?:approval|decision|confirmation|go-ahead|sign-off)\\b",
+      "\\byour (?:approval|decision|confirmation|go-ahead|sign-off)\\b|" +
+      "\\bapproval (?:is )?(?:needed|required)\\b",
     RegexOption.IGNORE_CASE,
   )
 private val problem =
@@ -48,6 +51,7 @@ private val problem =
     "\\b(?:blocked|blocker|failed|fails|failing|failure|crashed|unable to|error:|i (?:cannot|can['’]t|could not|couldn['’]t))",
     RegexOption.IGNORE_CASE,
   )
+private val topicOpening = Regex("^(?:what|why|how|when|where)\\b", RegexOption.IGNORE_CASE)
 private val settledProblem = Regex("\\b(?:no|zero|0|without|never|fix(?:ed|es)?|resolved|solved)\\b", RegexOption.IGNORE_CASE)
 
 /** Turns a Markdown reply into one short plain-text line that leads with what the reader must act on. */
@@ -65,10 +69,20 @@ internal object NotificationBriefFormatter {
   }
 
   private fun String.toBrief(): String {
-    val outline = ReplyOutline().apply { read(parseChatMarkdown(takeUtf16Safe(BRIEF_SOURCE_MAX_CHARS))) }
+    val document = parseChatMarkdown(takeUtf16Safe(BRIEF_SOURCE_MAX_CHARS))
+    val outline = ReplyOutline().apply { read(document) }
     return compose(outline.prose)
       ?: compose(outline.asides)
-      ?: if (outline.hasCode) "[code]" else collapsed().ellipsized()
+      ?: when {
+        outline.hasCode -> "[code]"
+
+        document.hasImage() || contains("<img", ignoreCase = true) -> nativeString("Image")
+
+        // Markup that hides its link can carry a signed URL.
+        contains("://") -> nativeString("Attachment")
+
+        else -> collapsed().ellipsized()
+      }
   }
 
   private fun compose(blocks: List<String>): String? {
@@ -80,7 +94,7 @@ internal object NotificationBriefFormatter {
     val lead =
       useful.lastOrNull { it.asksReader }
         ?: useful.firstOrNull { request.containsMatchIn(it.text) }
-        ?: useful.firstOrNull { problem.containsMatchIn(it.text) && !settledProblem.containsMatchIn(it.text) }
+        ?: useful.firstOrNull { it.text.reportsProblem() }
         ?: useful.first()
     var brief = lead.text.ellipsized()
     for (sentence in useful) {
@@ -143,7 +157,11 @@ private class ReplyOutline {
     hasCode = hasCode || quoted.hasCode
   }
 
-  private fun Paragraph.isLabel(text: String): Boolean = firstChild is StrongEmphasis && firstChild === lastChild && !questionEnd.containsMatchIn(text.trim())
+  private fun Paragraph.isLabel(text: String): Boolean = firstChild is StrongEmphasis && firstChild === lastChild && !text.trim().needsAttention()
+
+  private fun String.needsAttention(): Boolean =
+    questionEnd.containsMatchIn(this) ||
+      (!endsWith(':') && !topicOpening.containsMatchIn(this) && (request.containsMatchIn(this) || reportsProblem()))
 
   private fun MutableList<String>.addText(text: String) {
     text
@@ -154,6 +172,10 @@ private class ReplyOutline {
       ?.let(::add)
   }
 }
+
+private fun Node.hasImage(): Boolean = markdownSiblings(firstChild).any { it is Image || it.hasImage() }
+
+private fun String.reportsProblem(): Boolean = problem.containsMatchIn(this) && !settledProblem.containsMatchIn(this)
 
 private fun Node.inlineText(): String =
   markdownSiblings(firstChild).joinToString("") { node ->

@@ -2190,7 +2190,7 @@ class NodeRuntime internal constructor(
     val category = ChatNotificationCategory.Reply
     val notifier = ConversationReplyNotifier(appContext)
     // The earlier notice no longer covers everything unread, even if this reply stays silent.
-    notifier.invalidateMark(owner)
+    val arrival = notifier.recordArrival(owner)
     if (_isForeground.value) {
       category.skip(NotificationSkip.FOREGROUND)
       return
@@ -2210,7 +2210,7 @@ class NodeRuntime internal constructor(
           yield()
           val prefRevision = chatNotificationPreferenceRevision.get()
           if (!shouldNotify(category, owner, origin)) return@withLock
-          postAllowedReply(notifier, owner, runId, text, session, origin, revision, prefRevision)
+          postAllowedReply(notifier, owner, runId, text, session, origin, revision, prefRevision, arrival)
         }
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -2230,6 +2230,7 @@ class NodeRuntime internal constructor(
     origin: ChatNotificationOrigin,
     revision: Long,
     prefRevision: Long,
+    arrival: Long?,
   ) {
     val category = ChatNotificationCategory.Reply
     val allowed = chatNotificationSettingsState.value
@@ -2255,7 +2256,7 @@ class NodeRuntime internal constructor(
     val event = ChatNotificationEvent(category, owner.agentId, owner.sessionKey)
     var blocked: NotificationSkip? = null
     val posted =
-      notifier.show(owner, runId, preview, session, conversationAgentName(owner), connection, facts) {
+      notifier.show(owner, runId, preview, session, conversationAgentName(owner), connection, facts, arrival) {
         // Runs under the notifier's publication lock, so nothing here may take another lock.
         blocked =
           when {
