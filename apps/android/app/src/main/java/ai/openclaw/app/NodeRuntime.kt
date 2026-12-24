@@ -181,6 +181,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -841,10 +842,10 @@ class NodeRuntime internal constructor(
   private class GatewayConnectAttempt(
     val id: Long,
     val endpoint: GatewayEndpoint,
+    val chatRestoration: Job?,
   ) {
     val operatorReady = MutableStateFlow<GatewaySession.RequestLease?>(null)
     var operation: GatewayConnectionOperation? = null
-    var chatRestoration: Job? = null
     var browserTrust: CompletableDeferred<Boolean>? = null
   }
 
@@ -2658,10 +2659,12 @@ class NodeRuntime internal constructor(
     // Always push into TalkMode so a lazy instance cannot retain the "main" alias.
     talkMode.setMainSessionKey(resolvedKey)
     val changed = updateMainSessionKey(resolvedKey)
-    if (update == MainSessionUpdate.Sync && !changed) return resolvedKey
-    if (update == MainSessionUpdate.Sync && !operatorConnected) {
-      chat.applyMainSessionKey(resolvedKey)
-      return resolvedKey
+    if (update == MainSessionUpdate.Sync) {
+      if (!operatorConnected) {
+        chat.applyMainSessionKey(resolvedKey)
+        return resolvedKey
+      }
+      if (!changed) return resolvedKey
     }
     if (update == MainSessionUpdate.Select) {
       chat.prepareAndSelectMainSessionKey(resolvedKey)
@@ -5386,12 +5389,11 @@ class NodeRuntime internal constructor(
     }
     notificationOutbox.clear()
     invalidateNodeCapabilityApprovalState()
-    val connectAttemptId = beginConnectAttempt(endpoint, intent)
+    val restoration = scope.launch(start = CoroutineStart.LAZY) { chat.restoreSelectedGatewayOfflineState() }
+    val connectAttemptId = beginConnectAttempt(endpoint, intent, restoration)
     connectingEndpoint = endpoint
     chat.onGatewayScopeChanging()
     val attempt = checkNotNull(acceptedConnectAttempt.value)
-    val restoration = scope.launch(start = CoroutineStart.LAZY) { chat.restoreSelectedGatewayOfflineState() }
-    attempt.chatRestoration = restoration
     restoration.invokeOnCompletion {
       synchronized(gatewayLifecycleIntentLock) {
         if (acceptedConnectAttempt.value === attempt) publishGatewayConnectionHandoff()
@@ -5550,13 +5552,14 @@ class NodeRuntime internal constructor(
   private fun beginConnectAttempt(
     endpoint: GatewayEndpoint,
     operation: GatewayConnectionOperation? = null,
+    chatRestoration: Job? = null,
   ): Long {
     clearAcceptedConnectAttempt()
     activeGatewayConnection?.bootstrapHandoff?.invalidate()
     preferredGatewayReconnectSuppressed = false
     secondaryGatewayConnectionsEnabled = true
     return connectAttemptSeq.incrementAndGet().also {
-      acceptedConnectAttempt.value = GatewayConnectAttempt(it, endpoint).apply { this.operation = operation }
+      acceptedConnectAttempt.value = GatewayConnectAttempt(it, endpoint, chatRestoration).apply { this.operation = operation }
     }
   }
 
@@ -6316,17 +6319,31 @@ class NodeRuntime internal constructor(
     return image.takeIf { isGatewayDataScopeCurrent(gatewayScope) && _gatewaySourcePreviewConfig.value === config }
   }
 
+  @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
   internal suspend fun awaitLaunchChat(gatewayId: String): ChatController.SessionActionSnapshot? {
     val (attempt, _) =
       combine(acceptedConnectAttempt, gatewayConnectionHandoff) { current, handoff -> current to handoff }
         .first { (current, handoff) -> current != null || !handoff.pending }
-    if (attempt != null) {
-      if (attempt.endpoint.stableId != gatewayId) return null
-      val restoration = synchronized(gatewayLifecycleIntentLock) { attempt.chatRestoration }
-      restoration?.join()
-      if (restoration?.isCancelled == true || acceptedConnectAttempt.value !== attempt) return null
-    }
-    return launchChatSnapshot(gatewayId)
+    if (attempt == null) return launchChatSnapshot(gatewayId)
+    if (attempt.endpoint.stableId != gatewayId) return null
+    val restoration = synchronized(gatewayLifecycleIntentLock) { attempt.chatRestoration }
+    return combine(acceptedConnectAttempt, pendingGatewayTrust) { current, trust -> current === attempt && trust == null }
+      .mapLatest { current ->
+        if (!current) return@mapLatest null
+        restoration?.join()
+        if (restoration?.isCancelled == true || acceptedConnectAttempt.value !== attempt) return@mapLatest null
+        launchChatSnapshot(gatewayId)?.let { return@mapLatest it }
+        val ready =
+          combine(attempt.operatorReady, gatewayConnectionDisplay, chat.sessionKey, chat.sessionOwnerAgentId) { lease, display, _, _ ->
+            when {
+              display.targetStableId != gatewayId -> null
+              !display.isConnected && display.problem != null -> false
+              display.isConnected && lease?.isCurrent() == true && launchChatSnapshot(gatewayId) != null -> true
+              else -> null
+            }
+          }.first { it != null }
+        if (ready == true && acceptedConnectAttempt.value === attempt) launchChatSnapshot(gatewayId) else null
+      }.first()
   }
 
   internal fun launchChatSnapshot(gatewayId: String): ChatController.SessionActionSnapshot? {

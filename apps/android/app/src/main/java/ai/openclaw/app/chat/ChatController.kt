@@ -861,6 +861,15 @@ class ChatController internal constructor(
 
   // Drops stale history responses after session switches or refresh races.
   private val historyLoadGeneration = AtomicLong(0)
+
+  private class CacheHydration(
+    val generation: Long,
+    val ready: CompletableDeferred<Unit>,
+  ) {
+    var activeGeneration = generation
+  }
+
+  private var cacheHydration: CacheHydration? = null
   private val progressCardFetchGeneration = AtomicLong(0)
   private val legacyProgressCardRevision = AtomicInteger(0)
 
@@ -1106,7 +1115,8 @@ class ChatController internal constructor(
       clearSessionWindowWake()
       // A reconnect can reach a restarted Gateway with another clock; the next roster page samples it again.
       gatewayClockSample = null
-      historyLoadGeneration.incrementAndGet()
+      val retiredGeneration = historyLoadGeneration.getAndIncrement()
+      cacheHydration?.takeIf { it.activeGeneration == retiredGeneration }?.activeGeneration = retiredGeneration + 1
       clearHistoryWindow()
       _messages.value = _messages.value.map { it.retiringPrivateCommandDisplay() }
       restoreRunStateOnReconnect = true
@@ -1293,6 +1303,8 @@ class ChatController internal constructor(
     refreshHistoryForRecovery(forceHealth = true, cacheReady = cacheReady)
     // Only local hydration gates the handoff. Never await live history or network health here.
     cacheReady.await()
+    val rebound = synchronized(gatewayScopeApplyLock) { cacheHydration?.ready }
+    if (rebound !== cacheReady) rebound?.await()
     publishOutbox()
   }
 
@@ -1430,14 +1442,16 @@ class ChatController internal constructor(
     val nextKey = if (currentKey == appliedMainSessionKey) trimmed else currentKey
     appliedMainSessionKey = trimmed
     if (_sessionKey.value == nextKey) return
+    val cacheReady = if (loadHistory) CompletableDeferred<Unit>() else null
     val generation =
       beginHistoryLoad(
         nextKey,
         ownerAgentId = resolveAgentIdFromMainSessionKey(nextKey),
         refreshHealth = loadHistory,
+        cacheReady = cacheReady,
       )
     if (!loadHistory) return
-    bootstrap(sessionKey = nextKey, generation = generation)
+    bootstrap(sessionKey = nextKey, generation = generation, cacheReady = cacheReady)
   }
 
   /** Refreshes chat history, sessions, and model choices without clearing optimistic messages first. */
@@ -3321,6 +3335,7 @@ class ChatController internal constructor(
     rememberSelection: Boolean = false,
     refreshHealth: Boolean = true,
     refreshSessions: Boolean = true,
+    cacheReady: CompletableDeferred<Unit>? = null,
   ): Long {
     val owner = normalizeSessionSelectionOwner(key, ownerAgentId)
     // Commit selection and its reset together: a newer IO refresh must not finish
@@ -3328,6 +3343,7 @@ class ChatController internal constructor(
     val (generation, selectionChanged) =
       synchronized(gatewayScopeApplyLock) {
         val generation = historyLoadGeneration.incrementAndGet()
+        cacheHydration = cacheReady?.let { CacheHydration(generation, it) }
         clearHistoryWindow()
         clearSideAnswers()
         val changed = _sessionKey.value != key || _sessionOwnerAgentId.value != owner
@@ -4766,6 +4782,7 @@ class ChatController internal constructor(
         val key = normalizeRequestedSessionKey(_sessionKey.value)
         val previousGeneration = historyLoadGeneration.get()
         val generation = historyLoadGeneration.incrementAndGet()
+        cacheHydration = cacheReady?.let { CacheHydration(generation, it) }
         // Same-route refresh retains loaded pages. Disconnect/reset/branch paths
         // retire them instead; cached rows never supply cursor authority.
         if (reopenWindow) {
@@ -5346,6 +5363,7 @@ class ChatController internal constructor(
       // NodeRuntime owns the device-scoped key shape. Rebuild it from persisted routing proof so
       // offline sends target the same immutable session instead of the mutable `main` alias.
       onOfflineDefaultAgentRestored(requestAgentId)
+      if (_sessionKey.value != sessionKey) return
     }
 
     fun requestOwnerIsCurrent(): Boolean =
@@ -5363,12 +5381,14 @@ class ChatController internal constructor(
     synchronized(gatewayScopeApplyLock) {
       val projectedMessages = localDisplayMessages().toList()
       val visibleRowsAreOnlyProjected = _messages.value.all { message -> message in projectedMessages }
+      val activeGeneration = historyLoadGeneration.get()
+      val cacheGeneration = cacheHydration?.takeIf { it.activeGeneration == activeGeneration }?.generation ?: activeGeneration
       if (
         cached.isNotEmpty() &&
         visibleRowsAreOnlyProjected &&
         requestCacheScope == currentCacheScope() &&
         requestOwnerIsCurrent() &&
-        isCurrentHistoryLoad(sessionKey, _sessionKey.value, generation, historyLoadGeneration.get())
+        isCurrentHistoryLoad(sessionKey, _sessionKey.value, generation, cacheGeneration)
       ) {
         _messagesFromCache.value = true
         _messages.value = mergeOptimisticMessages(incoming = cached, optimistic = projectedMessages)
