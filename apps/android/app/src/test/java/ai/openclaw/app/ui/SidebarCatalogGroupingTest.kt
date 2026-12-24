@@ -341,6 +341,7 @@ class SidebarCatalogGroupingTest {
             onSelectCatalogSession = {},
             onCreateCatalogSession = {},
             onSelectDestination = {},
+            onOpenChat = {},
           )
         }
       }
@@ -436,6 +437,7 @@ class SidebarCatalogGroupingTest {
             onSelectCatalogSession = {},
             onCreateCatalogSession = {},
             onSelectDestination = {},
+            onOpenChat = {},
           )
         }
       }
@@ -523,6 +525,7 @@ class SidebarCatalogGroupingTest {
             onSelectCatalogSession = {},
             onCreateCatalogSession = {},
             onSelectDestination = {},
+            onOpenChat = {},
           )
         }
       }

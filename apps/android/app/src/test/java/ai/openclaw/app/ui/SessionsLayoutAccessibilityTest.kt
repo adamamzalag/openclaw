@@ -12,11 +12,15 @@ import ai.openclaw.app.chat.ChatController
 import ai.openclaw.app.closeNodeRuntimeTestFixture
 import ai.openclaw.app.i18n.NativeStringResources
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.sessions.SessionViewOptions
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
@@ -51,40 +55,37 @@ class SessionsLayoutAccessibilityTest {
   val composeRule = createComposeRule()
 
   @Test
-  fun viewOptionsAnnounceTheCurrentSortAndLayoutAcrossChoicesAndRestoration() =
-    withThreads { restoration, _, _ ->
-      fun assertOptions(
-        selected: List<String>,
-        unselected: List<String>,
-      ) {
+  fun layoutAndSortAnnounceTheirChoicesAndStayIndependentAcrossRestoration() =
+    withThreads { restoration, model, _ ->
+      fun assertLayout(label: String) {
         composeRule
-          .onNodeWithContentDescription("View options")
+          .onNodeWithContentDescription("Toggle thread layout")
           .performScrollTo()
           .assertHasClickAction()
-          .performClick()
-        selected.forEach { composeRule.onNodeWithText(it).assertIsDisplayed().assertIsSelected() }
-        unselected.forEach { composeRule.onNodeWithText(it).assertIsDisplayed().assertIsNotSelected() }
+          .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label))
       }
 
-      fun choose(label: String) {
-        composeRule.onNodeWithText(label).performClick()
+      fun restore() {
+        restoration.emulateSavedInstanceStateRestore()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(label).assertDoesNotExist()
       }
 
-      assertOptions(selected = listOf("Layout: Detailed", "Newest first"), unselected = listOf("Layout: Compact", "Oldest first"))
-      choose("Layout: Compact")
-      restoration.emulateSavedInstanceStateRestore()
-      composeRule.waitForIdle()
+      assertLayout("Layout: Detailed")
+      composeRule.onNodeWithContentDescription("Toggle thread layout").performClick()
+      restore()
+      assertLayout("Layout: Compact")
 
       // Sorting must not change the layout choice.
-      assertOptions(selected = listOf("Layout: Compact", "Newest first"), unselected = listOf("Layout: Detailed", "Oldest first"))
-      choose("Oldest first")
-      assertOptions(selected = listOf("Layout: Compact", "Oldest first"), unselected = listOf("Layout: Detailed", "Newest first"))
-      choose("Layout: Detailed")
-      restoration.emulateSavedInstanceStateRestore()
+      composeRule.onNodeWithText("Sort: Newest first").performClick()
+      composeRule.onNodeWithText("Last updated (newest)").assertIsSelected()
+      composeRule.onNodeWithText("Oldest first").assertIsNotSelected().performClick()
       composeRule.waitForIdle()
-      assertOptions(selected = listOf("Layout: Detailed", "Oldest first"), unselected = listOf("Layout: Compact", "Newest first"))
+      composeRule.onNodeWithText("Last updated (newest)").assertDoesNotExist()
+      restore()
+      assertLayout("Layout: Compact")
+      composeRule.onNodeWithText("Sort: Oldest first").assertIsDisplayed()
+      composeRule.onNodeWithContentDescription("Filter and sort, filters applied").assertIsDisplayed()
+      composeRule.runOnIdle { assertEquals(SessionViewOptions(newest = false), model.sessionViewOptions.value) }
     }
 
   @Test
@@ -150,13 +151,43 @@ class SessionsLayoutAccessibilityTest {
     }
 
   @Test
+  fun groupingByNoneStaysFlatAndStillHoldsWhileTouched() =
+    withThreads { _, model, runtime ->
+      val publish = rosterPublisher(model, runtime)
+      composeRule.runOnIdle { model.setSessionViewOptions(SessionViewOptions(folders = false)) }
+      publish(
+        """{"key":"agent:main:node-screenshot","agentId":"main","label":"Calm chat","updatedAt":2,"category":"Work"},
+          {"key":"agent:main:other","agentId":"main","label":"Other chat","updatedAt":1,"status":"failed","unread":true}""",
+      )
+
+      fun top(label: String): Float =
+        composeRule
+          .onNodeWithText(label)
+          .assertIsDisplayed()
+          .fetchSemanticsNode()
+          .positionInRoot.y
+      composeRule.onNodeWithText("Needs you").assertDoesNotExist()
+      composeRule.onNodeWithText("Work").assertDoesNotExist()
+      val shown = listOf("Calm chat", "Other chat").map(::top)
+      assertEquals(shown.sorted(), shown)
+      composeRule.onRoot().performTouchInput { down(Offset(centerX, height - 20f)) }
+      publish(
+        """{"key":"agent:main:other","agentId":"main","label":"Other chat","updatedAt":9},
+          {"key":"agent:main:node-screenshot","agentId":"main","label":"Calm chat","updatedAt":2,"category":"Work"}""",
+      )
+      assertEquals(shown, listOf("Calm chat", "Other chat").map(::top))
+      composeRule.onRoot().performTouchInput { up() }
+      val settled = listOf("Other chat", "Calm chat").map(::top)
+      assertEquals(settled.sorted(), settled)
+    }
+
+  @Test
   fun aThreadKeyedSearchCoexistsWithTheSearchField() =
     withThreads { _, model, runtime ->
       rosterPublisher(model, runtime)(
         """{"key":"agent:main:node-screenshot","agentId":"main","label":"Calm chat","updatedAt":2},
           {"key":"search","agentId":"main","label":"Oddly keyed chat","updatedAt":1}""",
       )
-      composeRule.onNodeWithContentDescription("Search threads").performClick()
       composeRule.onNodeWithTag("threads-search").assertIsDisplayed()
       composeRule.onNodeWithText("Oddly keyed chat").assertIsDisplayed()
     }

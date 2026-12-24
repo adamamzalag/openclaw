@@ -4,10 +4,12 @@ import ai.openclaw.app.SidebarLayoutMode
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.SIDEBAR_SESSION_PAGE_SIZE
 import ai.openclaw.app.chat.SIDEBAR_SESSION_SEE_LESS_THRESHOLD
+import ai.openclaw.app.ui.SessionFilter
 import ai.openclaw.app.ui.SidebarSessionActivity
 import ai.openclaw.app.ui.isHomeSession
 import ai.openclaw.app.ui.isSessionVisibleInNavigation
 import ai.openclaw.app.ui.navigationParentLinks
+import ai.openclaw.app.ui.resolveSessionBrowserEntries
 import ai.openclaw.app.ui.sidebarSessionActivity
 import ai.openclaw.app.ui.sortedForSessionSections
 
@@ -37,7 +39,7 @@ internal data class SidebarSessionPresentation(
   /** Uncategorized channel group chats (gateway kind "group"), not catalog folders. */
   val chatGroups: List<ChatSessionEntry>,
   val recent: List<ChatSessionEntry>,
-  /** Every unpinned conversation regardless of folder, newest family first. Home keeps its own page row. */
+  /** Every unpinned conversation regardless of folder, in the chosen order. Home keeps its own page row. */
   val recentAcrossFolders: List<ChatSessionEntry> = emptyList(),
   /** Child-to-parent links for rows shown under a listed parent rather than in a section. */
   val parentByKey: Map<String, String> = emptyMap(),
@@ -153,8 +155,15 @@ internal fun sidebarSessionPresentation(
   currentSessionKey: String = "",
   nowMs: Long = System.currentTimeMillis(),
   personalPins: Boolean = false,
+  status: SessionFilter = SessionFilter.Recent,
+  newest: Boolean = true,
 ): SidebarSessionPresentation {
-  val activeSessions = sidebarRecentSessions(sessions, currentSessionKey, nowMs, personalPins)
+  val activeSessions =
+    if (status == SessionFilter.Recent && newest) {
+      sidebarRecentSessions(sessions, currentSessionKey, nowMs, personalPins)
+    } else {
+      resolveSessionBrowserEntries(sessions, currentSessionKey, status, newest, nowMs, personalPins)
+    }
   // Catalog sections own their rows, so those rows neither nest here nor hold children here.
   val listed = activeSessions.filter { it.pinned == true || it.key !in excludedSessionKeys }
   val parentByKey = navigationParentLinks(listed)
@@ -174,7 +183,7 @@ internal fun sidebarSessionPresentation(
       .sortedForSessionSections(
         personalPins,
         compareByDescending<ChatSessionEntry> { it.pinned == true }
-          .thenByDescending(::threadActivity)
+          .thenBy { if (newest) -threadActivity(it) else threadActivity(it) }
           .thenBy { it.key },
       )
   val pinned = roots.filter { it.pinned == true }

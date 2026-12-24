@@ -1,5 +1,6 @@
 package ai.openclaw.app.ui
 
+import ai.openclaw.app.AndroidScreenshotFixture
 import ai.openclaw.app.ChatNotificationPreferences
 import ai.openclaw.app.ChatNotificationScope
 import ai.openclaw.app.ChatNotificationSettings
@@ -35,7 +36,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -55,6 +58,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -92,6 +96,10 @@ class SidebarSessionActionsTest {
   private lateinit var prefs: SecurePrefs
   private var previousScale: String? = null
 
+  private val destinations = mutableListOf<SidebarDestination>()
+  private var chatOpened = 0
+  private var folderMethods = emptySet<String>()
+
   /** Identifies the fixture's current socket; a lease belongs to the one it was captured on. */
   private var socket = 0
 
@@ -105,9 +113,9 @@ class SidebarSessionActionsTest {
     drainWithMainLooper { runtime.chat.sessions.first { it.isNotEmpty() } }
     val original = ReflectionHelpers.getField<suspend (String, String?) -> String>(runtime.chat, "requestGateway")
     val request: suspend (String, String?) -> String = { method, params ->
-      if (method == "sessions.patch" || method == "sessions.delete") {
+      if (method == "sessions.patch" || method == "sessions.delete" || method == "sessions.create") {
         requests.add(method to Json.parseToJsonElement(requireNotNull(params)).jsonObject)
-        """{"deleted":true}"""
+        if (method == "sessions.create") """{"key":"agent:main:dashboard:created"}""" else """{"deleted":true}"""
       } else {
         original(method, params)
       }
@@ -115,7 +123,13 @@ class SidebarSessionActionsTest {
     val scopedRequest: suspend (String, String, String?) -> String = { _, method, params -> request(method, params) }
     val lease: (ChatCacheScope?) -> GatewaySession.RequestLease = {
       val own = socket
-      GatewaySession.RequestLease("fixture", isCurrentImpl = { own == socket }, advertisedCapabilities = setOf("personal-session-pins")) { method, params, _, enqueue ->
+      GatewaySession.RequestLease(
+        "fixture",
+        isCurrentImpl = { own == socket },
+        advertisedMethods = folderMethods,
+        operatorScopes = listOf("operator.write"),
+        advertisedCapabilities = setOf("personal-session-pins"),
+      ) { method, params, _, enqueue ->
         enqueue {}
         request(method, params)
       }
@@ -146,7 +160,8 @@ class SidebarSessionActionsTest {
             onSelectSession = { selected += it.key },
             onSelectCatalogSession = {},
             onCreateCatalogSession = {},
-            onSelectDestination = {},
+            onSelectDestination = { destinations += it },
+            onOpenChat = { chatOpened += 1 },
           )
         }
       }
@@ -177,6 +192,48 @@ class SidebarSessionActionsTest {
     choose("Archive")
     assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","archived":true}""")
     composeRule.runOnIdle { assertTrue("Managing a row must not open it", selected.isEmpty()) }
+  }
+
+  /** Folder edits are refused unless the Gateway they were opened on is still the active one. */
+  private fun enableFolders(method: String) {
+    folderMethods = setOf(method)
+    val gateway = AndroidScreenshotFixture.gatewayId
+    // The live controller reads this revision from the runtime; the screenshot one leaves it at zero.
+    val revision: () -> Long = { runtime.gatewayCatalogRevision.value }
+    ReflectionHelpers.setField(runtime.chat, "currentGatewayCatalogRevision", revision)
+    composeRule.runOnIdle {
+      prefs.gatewayRegistry.upsert(GatewayRegistryEntry(gateway, GatewayRegistryEntryKind.MANUAL, gateway))
+      prefs.gatewayRegistry.setActive(gateway)
+    }
+    composeRule.waitForIdle()
+  }
+
+  @Test
+  fun moveToFolderFilesTheRowFromItsOwnMenu() {
+    enableFolders("sessions.patch")
+    composeRule.runOnIdle { publishRoster(notes.copy(category = "Work")) }
+    openMenu()
+    choose("Move to folder")
+    composeRule.onNode(isDialog()).assertIsDisplayed()
+    composeRule.onNode(hasText("Work") and hasAnyAncestor(isDialog())).performClick()
+    assertRequest("""{"key":"${release.key}","agentId":"main","category":"Work"}""")
+    composeRule.runOnIdle { assertTrue(selected.isEmpty()) }
+  }
+
+  @Test
+  fun newChatInFolderOpensThatChatInsteadOfHome() {
+    enableFolders("sessions.create")
+    composeRule.runOnIdle { sessions.value = listOf(release, notes.copy(category = "Work")) }
+    composeRule.onNodeWithContentDescription("Folder actions: Work").performScrollTo().performClick()
+    choose("New chat in folder")
+    composeRule.waitUntil(10_000) { chatOpened == 1 }
+    val create = requests.single { it.first == "sessions.create" }.second
+    assertEquals("Work", create.getValue("category").jsonPrimitive.content)
+    composeRule.runOnIdle {
+      assertEquals("agent:main:dashboard:created", runtime.chat.sessionKey.value)
+      // Home routes to the main chat, which would leave the chat just created.
+      assertTrue(destinations.isEmpty())
+    }
   }
 
   @Test

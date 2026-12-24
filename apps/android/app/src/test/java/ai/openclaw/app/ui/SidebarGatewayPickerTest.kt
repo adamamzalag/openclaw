@@ -1140,6 +1140,7 @@ class SidebarGatewayPickerTest {
                     onSelectCatalogSession = {},
                     onCreateCatalogSession = {},
                     onSelectDestination = {},
+                    onOpenChat = {},
                   )
                 }
                 Box(Modifier.weight(1f)) {

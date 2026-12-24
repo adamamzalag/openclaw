@@ -437,17 +437,51 @@ class SidebarNavigationAccessibilityTest {
     assertEquals(2, composeRule.onAllNodesWithText("Filed 1").fetchSemanticsNodes().size)
 
     val savedOrder = model.sessionGroupCatalog.value
-    composeRule.onNodeWithTag("sidebar-layout-menu").performClick()
-    composeRule.onNodeWithText("By folder").performClick()
+    composeRule.onNodeWithContentDescription("Filter and sort").performClick()
+    composeRule.onNodeWithText("Recent first").performScrollTo().assertIsSelected()
+    composeRule.onNodeWithText("By folder").performScrollTo().performClick()
+    composeRule.onNodeWithText("Done").performScrollTo().performClick()
     // Recent stays as the person last left it, whichever layout shows it.
     composeRule.onNodeWithText("Recent").performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
     composeRule.onNodeWithText("Work").performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
-    composeRule.onNodeWithText("Folders").assertDoesNotExist()
+    composeRule.onNodeWithContentDescription("New folder").assertExists()
+    composeRule.onNodeWithContentDescription("Folder actions: Work").assertExists()
     capture("by-folder")
     composeRule.runOnIdle {
       assertEquals(SidebarLayoutMode.ByFolder, newPrefs().sidebarLayoutMode.value)
       assertEquals(savedOrder, model.sessionGroupCatalog.value)
     }
+  }
+
+  @Test
+  fun aFilteredDrawerListsItsMatchesAndLeavesTheEverydayArrangementAlone() {
+    val snoozed = ChatSessionEntry(key = "agent:main:dashboard:later", displayName = "Later chat", updatedAtMs = 100, category = "Work", snoozedUntil = Long.MAX_VALUE / 2)
+    val loose = ChatSessionEntry(key = "agent:main:dashboard:loose", displayName = "Loose chat", updatedAtMs = 200)
+    val looseSnoozed = snoozed.copy(key = "agent:main:dashboard:loose-later", displayName = "Loose later", category = null)
+    prefs.setSidebarRecentExpanded(false)
+    showSidebar(sessions = listOf(snoozed, loose, looseSnoozed), activeSessionKey = loose.key, modalDrawer = true)
+    composeRule.onNodeWithText("Later chat").assertDoesNotExist()
+
+    composeRule.onNodeWithContentDescription("Filter and sort").performClick()
+    composeRule.onNodeWithText("Sidebar layout").assertExists()
+    composeRule.onNodeWithText("Snoozed").performClick()
+    // The arrangement choice would do nothing here.
+    composeRule.onNodeWithText("Sidebar layout").assertDoesNotExist()
+    composeRule.onNodeWithText("Done").performClick()
+    composeRule.waitForIdle()
+    capture("filtered")
+    composeRule.onNodeWithText("Later chat").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Loose later").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Loose chat").assertDoesNotExist()
+    composeRule.onNodeWithText("Recent").assertDoesNotExist()
+    composeRule.onNodeWithText("Ungrouped").performScrollTo().performClick()
+    composeRule.onNodeWithText("Loose later").assertDoesNotExist()
+
+    composeRule.onNodeWithContentDescription("Filter and sort, filters applied").performClick()
+    composeRule.onNodeWithText("Reset").performClick()
+    composeRule.onNodeWithText("Done").performClick()
+    composeRule.onNodeWithText("Recent").performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+    composeRule.runOnIdle { assertFalse(newPrefs().sidebarRecentExpanded.value) }
   }
 
   @Test
@@ -529,6 +563,7 @@ class SidebarNavigationAccessibilityTest {
             onSelectCatalogSession = {},
             onCreateCatalogSession = {},
             onSelectDestination = { selections += it },
+            onOpenChat = {},
           )
         }
       }

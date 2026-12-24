@@ -16,6 +16,7 @@ import ai.openclaw.app.gateway.StoredGatewayProxyCredentials
 import ai.openclaw.app.gateway.gatewayProxyDestination
 import ai.openclaw.app.gateway.hasGatewayDeviceTokens
 import ai.openclaw.app.node.parseHexColorArgb
+import ai.openclaw.app.ui.sessions.SessionViewOptions
 import ai.openclaw.app.voice.TalkChime
 import ai.openclaw.app.voice.VoiceWakePreferences
 import android.content.Context
@@ -331,8 +332,11 @@ class SecurePrefs(
   private val _modelRecents = MutableStateFlow(loadStringList(chatModelRecentsKey))
   val modelRecents: StateFlow<List<String>> = _modelRecents
 
-  // Custom session group names the user created locally; assigned groups also
-  // persist server-side via the session category field (mirrors web localStorage).
+  private val sessionViewOptionsMutable = MutableStateFlow(SessionViewOptions.decode(plainPrefs.getString("sessions.view", null)))
+  internal val sessionViewOptions: StateFlow<SessionViewOptions> = sessionViewOptionsMutable
+
+  internal fun setSessionViewOptions(options: SessionViewOptions) = sessionViewOptionsMutable.persist(options) { putString("sessions.view", options.encode()) }
+
   private val _sessionCustomGroups = MutableStateFlow(loadStringList(sessionCustomGroupsKey))
   val sessionCustomGroups: StateFlow<List<String>> = _sessionCustomGroups
 

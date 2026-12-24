@@ -36,6 +36,30 @@ class ThreadSectionsTest {
   }
 
   @Test
+  fun triageKeepsTheGatewaysFolderOrder() {
+    val rows =
+      listOf(
+        session("waiting", 1, category = "Zeta"),
+        session("alpha", 3, category = "Alpha"),
+        session("stray", 2, category = "Unsaved"),
+        session("loose", 4),
+      )
+    val sections =
+      buildSessionTreeSections(rows, knownGroups = listOf("Zeta", "Empty", "Alpha"), nowMs = 1_000L, catalogOrder = true, needsInput = { it.key == "waiting" }, triage = ThreadTriage())
+    assertEquals(
+      listOf(
+        "Needs you" to listOf("waiting"),
+        "Zeta" to emptyList(),
+        "Empty" to emptyList(),
+        "Alpha" to listOf("alpha"),
+        "Unsaved" to listOf("stray"),
+        "Recent" to listOf("loose"),
+      ),
+      sections.summary(),
+    )
+  }
+
+  @Test
   fun readFailuresAndOrdinaryUnreadRepliesDoNotAskForTheUser() {
     val rows =
       listOf(

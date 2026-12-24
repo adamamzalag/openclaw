@@ -5,6 +5,7 @@ import ai.openclaw.app.chat.isSessionRunActive
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.SessionDescendantState
 import ai.openclaw.app.ui.sessionParentLinks
+import ai.openclaw.app.ui.sidebar.sidebarSessionGroupSections
 
 internal data class SessionSection(
   val title: String?,
@@ -57,8 +58,9 @@ private fun ChatSessionEntry.isWorking(): Boolean = isSessionRunActive(hasActive
 
 private class ThreadFamilies(
   entries: List<ChatSessionEntry>,
+  nested: Boolean = true,
 ) {
-  private val parentByKey = sessionParentLinks(entries)
+  private val parentByKey = if (nested) sessionParentLinks(entries) else emptyMap()
   private val childrenByParent = entries.filter { it.key in parentByKey }.groupBy { parentByKey.getValue(it.key) }
   val roots = entries.filter { it.key !in parentByKey }
 
@@ -99,12 +101,16 @@ internal fun buildSessionTreeSections(
   collapsedSessionKeys: Set<String> = emptySet(),
   currentSessionKey: String = "",
   nowMs: Long = System.currentTimeMillis(),
+  /** False lists every thread once in the given order, without headings or nesting. */
+  groupByFolders: Boolean = true,
+  /** Folders follow [knownGroups], the Gateway's saved order, instead of the alphabet. */
+  catalogOrder: Boolean = false,
   needsInput: (ChatSessionEntry) -> Boolean = { false },
   triage: ThreadTriage? = null,
 ): List<SessionTreeSection> {
   val held = triage?.held.orEmpty()
-  if (entries.isEmpty() && held.isEmpty()) return emptyList()
-  val families = ThreadFamilies(entries)
+  if (entries.isEmpty() && held.isEmpty() && (!groupByFolders || knownGroups.isEmpty())) return emptyList()
+  val families = ThreadFamilies(entries, nested = groupByFolders)
   val visited = mutableSetOf<String>()
   val descendantStateByKey = mutableMapOf<String, SessionDescendantState>()
 
@@ -165,10 +171,11 @@ internal fun buildSessionTreeSections(
   }
 
   val sections =
-    if (triage == null) {
-      groupSessionEntries(families.roots, knownGroups = knownGroups)
-    } else {
-      triageSections(families, knownGroups, needsInput, triage)
+    when {
+      !groupByFolders -> listOf(SessionSection(title = null, entries = families.roots))
+      triage != null -> triageSections(families, knownGroups, catalogOrder, needsInput, triage)
+      catalogOrder -> catalogOrderedSections(families.roots, knownGroups)
+      else -> groupSessionEntries(families.roots, knownGroups = knownGroups)
     }
   return sections.map { section ->
     SessionTreeSection(
@@ -182,6 +189,7 @@ internal fun buildSessionTreeSections(
 private fun triageSections(
   families: ThreadFamilies,
   knownGroups: List<String>,
+  catalogOrder: Boolean,
   needsInput: (ChatSessionEntry) -> Boolean,
   triage: ThreadTriage,
 ): List<SessionSection> {
@@ -200,13 +208,13 @@ private fun triageSections(
   }
 
   // A folder keeps its heading, and its actions, while its threads are listed under their state.
+  val unpinned = families.roots.filter { it.pinned != true }
   val folders =
-    sessionFolderNames(
-      populated =
-        families.roots.filter { it.pinned != true }.mapNotNull { it.category?.trim()?.takeIf(String::isNotEmpty) } +
-          byPlacement.keys.filterIsInstance<ThreadPlacement.Folder>().map { it.name },
-      knownGroups = knownGroups,
-    )
+    if (catalogOrder) {
+      sidebarSessionGroupSections(unpinned, knownGroups).map { it.name }
+    } else {
+      sessionFolderNames(populated = unpinned.mapNotNull { it.category?.trim()?.takeIf(String::isNotEmpty) }, knownGroups = knownGroups)
+    }
   val sections =
     buildList {
       listOf(
@@ -222,6 +230,20 @@ private fun triageSections(
     }.filter { it.isCategory || it.entries.isNotEmpty() }
   // A list with nothing to separate needs no heading.
   return if (sections.singleOrNull()?.placement == ThreadPlacement.Recent) sections.map { it.copy(title = null) } else sections
+}
+
+private fun catalogOrderedSections(
+  roots: List<ChatSessionEntry>,
+  knownGroups: List<String>,
+): List<SessionSection> {
+  val (pinned, rest) = roots.partition { it.pinned == true }
+  val folders = sidebarSessionGroupSections(rest, knownGroups)
+  val other = rest.filter { it.category.isNullOrBlank() }
+  return buildList {
+    if (pinned.isNotEmpty()) add(SessionSection(nativeString("Pinned"), pinned))
+    folders.forEach { add(SessionSection(it.name, it.entries, isCategory = true)) }
+    if (other.isNotEmpty()) add(SessionSection(nativeString("Ungrouped").takeIf { pinned.isNotEmpty() || folders.isNotEmpty() }, other))
+  }
 }
 
 /** Populated folders plus stored empty ones, which stay visible as move targets. */

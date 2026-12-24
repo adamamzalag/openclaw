@@ -208,6 +208,7 @@ class SidebarDisclosureStateTest {
             onSelectCatalogSession = { selectedSessions += it },
             onCreateCatalogSession = {},
             onSelectDestination = { destinations += it },
+            onOpenChat = {},
           )
         }
       }

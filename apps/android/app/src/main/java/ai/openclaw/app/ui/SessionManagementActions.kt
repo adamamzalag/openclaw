@@ -50,6 +50,7 @@ internal enum class SessionManagementAction {
   MarkUnread,
   MuteAlerts,
   UnmuteAlerts,
+  MoveToFolder,
   Rename,
   Archive,
   Unarchive,
@@ -65,12 +66,14 @@ internal data class SessionManagementItem(
 /**
  * The Gateway only deletes archived sessions for a write-scoped operator, so active rows never offer it.
  * A null [alertsMuted] means this phone has no alert settings for the session's Gateway.
+ * [canMoveToFolder] is set by screens that host the folder picker.
  */
 internal fun sessionManagementItems(
   session: ChatSessionEntry,
   pinAccess: PersonalSessionPinAccess,
   nowMs: Long,
   alertsMuted: Boolean? = null,
+  canMoveToFolder: Boolean = false,
 ): List<SessionManagementItem> =
   buildList {
     if (session.sessionId.isNullOrBlank()) return@buildList
@@ -114,6 +117,7 @@ internal fun sessionManagementItems(
 
       null -> {}
     }
+    if (canMoveToFolder) add(SessionManagementItem(SessionManagementAction.MoveToFolder, nativeString("Move to folder")))
     add(SessionManagementItem(SessionManagementAction.Rename, nativeString("Rename…")))
     add(SessionManagementItem(SessionManagementAction.Archive, nativeString("Archive")))
   }
@@ -234,7 +238,11 @@ internal sealed interface SessionManagementSurface {
 internal class SessionManagementState(
   private val viewModel: MainViewModel,
   private val rendered: () -> SessionManagementRows,
+  /** Null on screens without a folder picker, which then do not offer the move. */
+  private val moveToFolder: () -> ((ChatSessionEntry) -> Unit)? = { null },
 ) {
+  val canMoveToFolder: Boolean get() = moveToFolder() != null
+
   var surface by mutableStateOf<SessionManagementSurface?>(null)
     private set
 
@@ -277,6 +285,7 @@ internal class SessionManagementState(
     close()
     when (action) {
       SessionManagementAction.Rename -> current(target)?.let { open(SessionManagementSurface.Rename(target, it.label ?: it.displayName.orEmpty())) }
+      SessionManagementAction.MoveToFolder -> current(target)?.let { session -> moveToFolder()?.invoke(session) }
       SessionManagementAction.Snooze -> open(SessionManagementSurface.Snooze(target, SessionSnooze.presets(System.currentTimeMillis())))
       SessionManagementAction.Delete -> open(SessionManagementSurface.Delete(target))
       SessionManagementAction.Pin, SessionManagementAction.Unpin -> patch(target, action) { ChatSessionPatch(key = it.key, ownerAgentId = it.ownerAgentId, pinned = action == SessionManagementAction.Pin) }
@@ -372,6 +381,7 @@ internal fun rememberSessionManagement(
   viewModel: MainViewModel,
   rows: List<ChatSessionEntry>,
   selection: ChatSelection? = null,
+  onMoveToFolder: ((ChatSessionEntry) -> Unit)? = null,
 ): SessionManagementState {
   val gatewayStableId by viewModel.activeGatewayStableId.collectAsState()
   val connectionRevision by viewModel.gatewayCatalogRevision.collectAsState()
@@ -382,7 +392,8 @@ internal fun rememberSessionManagement(
   val defaultAgentId by viewModel.gatewayDefaultAgentId.collectAsState()
   val rendered = SessionManagementRows(rows, gatewayStableId, connectionRevision, selection)
   val currentRendered by rememberUpdatedState(rendered)
-  val state = remember(viewModel) { SessionManagementState(viewModel) { currentRendered } }
+  val currentMoveToFolder by rememberUpdatedState(onMoveToFolder)
+  val state = remember(viewModel) { SessionManagementState(viewModel, rendered = { currentRendered }, moveToFolder = { currentMoveToFolder }) }
   LaunchedEffect(state, rendered, connected, handoff, operatorScopes, ownerAgentId, defaultAgentId) { state.closeIfStale() }
   return state
 }
@@ -470,7 +481,7 @@ private fun SessionManagementMenuItems(
 ) {
   val session = state.current(target) ?: return
   val alertsMuted = target.alertsMuted(session, state.notificationSettings())
-  sessionManagementItems(session, state.pinAccess(), System.currentTimeMillis(), alertsMuted).forEach { item ->
+  sessionManagementItems(session, state.pinAccess(), System.currentTimeMillis(), alertsMuted, state.canMoveToFolder).forEach { item ->
     SessionMenuItem(item.label, enabled = item.enabled) { state.select(target, item.action) }
   }
 }

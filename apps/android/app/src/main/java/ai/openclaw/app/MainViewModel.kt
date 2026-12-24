@@ -21,6 +21,8 @@ import ai.openclaw.app.chat.ChatSwarmGroup
 import ai.openclaw.app.chat.ChatThinkingLevelSelection
 import ai.openclaw.app.chat.ChatTranscriptAnchorState
 import ai.openclaw.app.chat.ChatWidgetResource
+import ai.openclaw.app.chat.FolderEdit
+import ai.openclaw.app.chat.FolderOwner
 import ai.openclaw.app.chat.GatewayDefaultAgentOwner
 import ai.openclaw.app.chat.MessageSpeechState
 import ai.openclaw.app.chat.SavedChatDrafts
@@ -69,6 +71,7 @@ import ai.openclaw.app.ui.chat.toCheckpointValues
 import ai.openclaw.app.ui.chat.toOutgoingAttachment
 import ai.openclaw.app.ui.chat.toPendingAttachments
 import ai.openclaw.app.ui.gatewayProxyAccountLockedMessage
+import ai.openclaw.app.ui.sessions.SessionViewOptions
 import ai.openclaw.app.voice.AndroidAudioInputSession
 import ai.openclaw.app.voice.AudioInputDeviceOption
 import ai.openclaw.app.voice.TalkChime
@@ -629,7 +632,9 @@ class MainViewModel internal constructor(
   val modelFavorites: StateFlow<List<String>> = prefs.modelFavorites
   val modelRecents: StateFlow<List<String>> = prefs.modelRecents
   internal val sessionGroupCatalog: StateFlow<SessionGroupCatalogSnapshot> =
-    runtimeState(initial = SessionGroupCatalogSnapshot()) { it.chat.sessionGroupCatalog }
+    combine(runtimeState(initial = SessionGroupCatalogSnapshot()) { it.chat.sessionGroupCatalog }, prefs.sessionCustomGroups) { catalog, local ->
+      if (catalog.localOnly) catalog.copy(names = local) else catalog
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, SessionGroupCatalogSnapshot())
   internal val sessionRosterHasMore: StateFlow<Boolean> = runtimeState(initial = false) { it.chat.sessionRosterHasMore }
   internal val sessionRosterLoadingMore: StateFlow<Boolean> = runtimeState(initial = false) { it.chat.sessionRosterLoadingMore }
   internal val sessionRosterLoadFailed: StateFlow<Boolean> = runtimeState(initial = false) { it.chat.sessionRosterLoadFailed }
@@ -646,7 +651,10 @@ class MainViewModel internal constructor(
 
   internal suspend fun loadMoreChatSessions(): Boolean = ensureRuntime().chat.loadMoreSessions()
 
-  val sessionCustomGroups: StateFlow<List<String>> = prefs.sessionCustomGroups
+  internal val sessionViewOptions = prefs.sessionViewOptions
+
+  internal fun setSessionViewOptions(options: SessionViewOptions) = prefs.setSessionViewOptions(options)
+
   val sidebarPageOrder: StateFlow<List<String>> = prefs.sidebarPageOrder
   val sidebarVisiblePages: StateFlow<List<String>> = prefs.sidebarVisiblePages
   val sidebarRecentExpanded: StateFlow<Boolean> = prefs.sidebarRecentExpanded
@@ -1943,32 +1951,21 @@ class MainViewModel internal constructor(
     }
   }
 
-  /** Remembers a custom session group locally so it renders as an empty section. */
-  fun addChatSessionGroup(name: String) {
-    val trimmed = name.trim()
-    if (trimmed.isEmpty()) return
-    prefs.setSessionCustomGroups(prefs.sessionCustomGroups.value + trimmed)
-  }
-
-  suspend fun renameChatSessionGroup(
-    from: String,
-    to: String,
-    expectedGatewayStableId: String?,
+  internal fun editFolder(
+    owner: FolderOwner,
+    edit: FolderEdit,
+    onCreated: () -> Unit = {},
   ) {
-    if (activeGatewayStableId.value != expectedGatewayStableId) return
-    val stored = prefs.sessionCustomGroups.value
-    // Web semantics: replace a stored name in place, otherwise remember the new name.
-    prefs.setSessionCustomGroups(if (from in stored) stored.map { if (it == from) to else it } else stored + to)
-    ensureRuntime().chat.renameSessionGroup(from = from, to = to, expectedGatewayId = expectedGatewayStableId)
-  }
-
-  suspend fun deleteChatSessionGroup(
-    group: String,
-    expectedGatewayStableId: String?,
-  ) {
-    if (activeGatewayStableId.value != expectedGatewayStableId) return
-    prefs.setSessionCustomGroups(prefs.sessionCustomGroups.value.filterNot { it == group })
-    ensureRuntime().chat.dissolveSessionGroup(group, expectedGatewayId = expectedGatewayStableId)
+    viewModelScope.launch {
+      runCatchingCancellable {
+        check(activeGatewayStableId.value == owner.gatewayId && gatewayCatalogRevision.value == owner.epoch) { nativeString("Gateway unavailable") }
+        ensureRuntime().chat.editFolder(owner, edit, { prefs.sessionCustomGroups.value }, prefs::setSessionCustomGroups)
+      }.onSuccess {
+        if (edit is FolderEdit.NewChat && owner.gatewayId == activeGatewayStableId.value && owner.epoch == gatewayCatalogRevision.value) onCreated()
+      }.onFailure {
+        Toast.makeText(nodeApp, it.message ?: nativeString("Folder change could not be verified. Refresh to check."), Toast.LENGTH_LONG).show()
+      }
+    }
   }
 
   suspend fun forkChatSession(

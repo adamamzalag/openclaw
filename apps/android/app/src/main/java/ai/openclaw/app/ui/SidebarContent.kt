@@ -27,6 +27,12 @@ import ai.openclaw.app.ui.design.ClawPrimaryButton
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.OpenClawMascot
 import ai.openclaw.app.ui.design.ProviderBrandIcon
+import ai.openclaw.app.ui.sessions.Choices
+import ai.openclaw.app.ui.sessions.NewFolderButton
+import ai.openclaw.app.ui.sessions.SessionFilterButton
+import ai.openclaw.app.ui.sessions.SessionFolderMenu
+import ai.openclaw.app.ui.sessions.SessionViewOptions
+import ai.openclaw.app.ui.sessions.sessionFolderActions
 import ai.openclaw.app.ui.sessions.threadsNeedingYou
 import ai.openclaw.app.ui.sidebar.SIDEBAR_RECENT_FIRST_LIMIT
 import ai.openclaw.app.ui.sidebar.attentionRows
@@ -62,7 +68,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -392,6 +397,8 @@ internal fun OpenClawSidebar(
   onSelectCatalogSession: (SessionCatalogEntry) -> Unit,
   onCreateCatalogSession: (String) -> Unit,
   onSelectDestination: (SidebarDestination) -> Unit,
+  /** Shows the chat that is already selected. [SidebarDestination.Home] would switch to the main chat instead. */
+  onOpenChat: () -> Unit,
 ) {
   val palette = sidebarPalette(ClawTheme.colors)
   var sessionNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -399,12 +406,13 @@ internal fun OpenClawSidebar(
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val scrollState = rememberScrollState()
   val agentPicker = agentPickerState(agents, selectedAgentId)
-  val localGroups by viewModel.sessionCustomGroups.collectAsState()
+  val options by viewModel.sessionViewOptions.collectAsState()
+  val active = options.status == SessionFilter.Recent
+  val folders = sessionFolderActions(viewModel, onOpenChat)
   val groupCatalog by viewModel.sessionGroupCatalog.collectAsState()
   val rosterHasMore by viewModel.sessionRosterHasMore.collectAsState()
   val rosterLoadingMore by viewModel.sessionRosterLoadingMore.collectAsState()
   val rosterLoadFailed by viewModel.sessionRosterLoadFailed.collectAsState()
-  val storedGroups = (groupCatalog.names + localGroups).distinct()
   val questions by viewModel.chatQuestions.collectAsState()
   val approvalInbox by viewModel.execApprovalInbox.collectAsState()
   val defaultAgentId by viewModel.gatewayDefaultAgentId.collectAsState()
@@ -438,16 +446,21 @@ internal fun OpenClawSidebar(
   // Folding or resizing moves this sidebar between drawer and pane; an unchosen default must not reorganize it.
   val initialLayoutMode = rememberSaveable { defaultSidebarLayoutMode(modalDrawer = showCloseButton) }
   val layoutMode = storedLayoutMode ?: initialLayoutMode
-  val recentFirst = layoutMode == SidebarLayoutMode.RecentFirst
+  // The quick switcher only arranges everyday chats; a filtered or ungrouped view lists its own matches.
+  val layoutApplies = active && options.folders
+  val recentFirst = layoutApplies && layoutMode == SidebarLayoutMode.RecentFirst
   val visibleLimits = remember(gatewayStableId, selectedAgentId) { mutableStateMapOf<String, Int>() }
   // Folders the user opened or closed against the layout's default: closed below Recent, open by folder.
-  var toggledFolders by rememberSaveable(gatewayStableId, selectedAgentId, layoutMode) { mutableStateOf(emptyList<String>()) }
+  var toggledFolders by rememberSaveable(gatewayStableId, selectedAgentId, recentFirst) { mutableStateOf(emptyList<String>()) }
   var expandedParentKeys by rememberSaveable(gatewayStableId, selectedAgentId) { mutableStateOf(emptyList<String>()) }
   var collapsedParentKeys by rememberSaveable(gatewayStableId, selectedAgentId) { mutableStateOf(emptyList<String>()) }
   var expandedCatalogIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   var pinnedExpanded by rememberSaveable { mutableStateOf(true) }
   var draggingSession by remember(showCloseButton) { mutableStateOf(false) }
-  val recentExpanded by viewModel.sidebarRecentExpanded.collectAsState()
+  val rememberedRecentExpanded by viewModel.sidebarRecentExpanded.collectAsState()
+  // Only the everyday Recent shelf is remembered; a filtered list opens showing its matches.
+  var filteredExpanded by rememberSaveable(options.status) { mutableStateOf(true) }
+  val recentExpanded = if (active) rememberedRecentExpanded else filteredExpanded
   var collapsedCatalogHostIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   var collapsedCatalogWorkspaceIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   val catalogSections = sidebarCatalogSections(catalogState.catalogs, expandedCatalogIds)
@@ -465,11 +478,33 @@ internal fun OpenClawSidebar(
   val gatewayPinAccess by viewModel.personalSessionPinAccess.collectAsState()
   val personalPins = gatewayPinAccess != PersonalSessionPinAccess.Unsupported
   val pinAccess = if (connection.isConnected) gatewayPinAccess else PersonalSessionPinAccess.ReadOnly
+  // Canonical debounced gateway search shared with the Sessions browser; the
+  // controller falls back to filtering cached rows when the gateway is offline.
+  val searchState =
+    rememberSessionBrowserSearchState(
+      viewModel = viewModel,
+      sessions = sessions,
+      query = query,
+      archived = options.status == SessionFilter.Archived,
+    )
+  val searchResults =
+    resolveSessionBrowserEntries(
+      entries = searchState.entries,
+      currentSessionKey = activeSessionKey,
+      filter = options.status,
+      recentFirst = options.newest,
+      nowMs = sessionNowMs,
+      personalPins = personalPins && options.folders,
+      searchQuery = searchState.query,
+    )
+  val populatedFolders = searchResults.mapNotNullTo(mutableSetOf()) { it.category?.trim() }
   val recentPresentation =
     sidebarSessionPresentation(
-      sessions = sessions,
-      knownGroups = storedGroups,
-      excludedSessionKeys = catalogSessionKeys,
+      sessions = searchState.entries,
+      knownGroups = if (active) folders.names else folders.names.filter(populatedFolders::contains),
+      excludedSessionKeys = if (active) catalogSessionKeys else emptySet(),
+      status = options.status,
+      newest = options.newest,
       currentSessionKey = activeSessionKey,
       nowMs = sessionNowMs,
       personalPins = personalPins,
@@ -512,7 +547,7 @@ internal fun OpenClawSidebar(
     normalizeSidebarSectionOrder(
       groupCatalog.sectionOrder,
       recentPresentation.groups.map { it.name },
-      if (catalogAvailable) catalogSections.map { it.catalog.id } else emptyList(),
+      if (active && catalogAvailable) catalogSections.map { it.catalog.id } else emptyList(),
     )
   // Recent-first lists Home only as a page, so its row carries the state its chat row would have shown.
   val homeRow = sessions.firstOrNull { recentFirst && isHomeSession(it.key, it) }
@@ -561,17 +596,8 @@ internal fun OpenClawSidebar(
     }
   }
 
-  // Canonical debounced gateway search shared with the Sessions browser; the
-  // controller falls back to filtering cached rows when the gateway is offline.
-  val searchState =
-    rememberSessionBrowserSearchState(
-      viewModel = viewModel,
-      sessions = sessions,
-      query = query,
-      archived = false,
-    )
   val manageableRows = remember(sessions, searchState.entries, visible) { if (visible) manageableSessionRows(sessions, searchState.entries) else emptyList() }
-  val sessionManagement = rememberSessionManagement(viewModel, manageableRows)
+  val sessionManagement = rememberSessionManagement(viewModel, manageableRows, onMoveToFolder = folders.pick)
   SessionManagementDialogs(sessionManagement)
   // The rows below are rebuilt for the other host, so an open menu has lost its anchor.
   LaunchedEffect(showCloseButton) { sessionManagement.closeMenu() }
@@ -691,13 +717,15 @@ internal fun OpenClawSidebar(
   @Composable
   fun RecentSection() {
     SidebarCollapsibleHeader(
-      label = nativeString("Recent"),
+      label = if (active) nativeString("Recent") else nativeString("Ungrouped"),
       modifier = Modifier.sidebarSelection(!recentExpanded && containsSelection(recentRows), palette),
       attention = if (recentExpanded) null else attentionFor(recentPresentation.withDescendants(recentRows).map { it.key }),
       expanded = recentExpanded,
       palette = palette,
       hiddenActivity = if (recentExpanded) null else recentPresentation.collapsedSectionChildActivity(recentRows),
-      onClick = { viewModel.setSidebarRecentExpanded(!viewModel.sidebarRecentExpanded.value) },
+      onClick = {
+        if (active) viewModel.setSidebarRecentExpanded(!viewModel.sidebarRecentExpanded.value) else filteredExpanded = !filteredExpanded
+      },
     )
     if (!recentExpanded) return
     when {
@@ -726,10 +754,19 @@ internal fun OpenClawSidebar(
   }
 
   @Composable
+  fun FoldersHeading() {
+    Row(modifier = Modifier.fillMaxWidth().padding(top = ClawTheme.spacing.xxs), verticalAlignment = Alignment.CenterVertically) {
+      SidebarSectionTitle(if (folders.local) nativeString("Folders on this device") else nativeString("Folders"), palette, Modifier.weight(1f))
+      NewFolderButton(folders)
+    }
+  }
+
+  @Composable
   fun FolderSection(
     token: String,
     label: String,
     entries: List<ChatSessionEntry>,
+    trailingContent: (@Composable () -> Unit)? = null,
     iconContent: (@Composable () -> Unit)? = null,
   ) {
     val expanded = (token in toggledFolders) == recentFirst
@@ -743,6 +780,7 @@ internal fun OpenClawSidebar(
       expanded = expanded,
       palette = palette,
       iconContent = iconContent,
+      trailingContent = trailingContent,
       hiddenActivity = recentPresentation.collapsedSectionChildActivity(hidden),
       // The roster is paged, so an unfinished count says so.
       countLabel = if (recentFirst) entries.size.toString() + (if (rosterHasMore) "+" else "") else null,
@@ -799,17 +837,6 @@ internal fun OpenClawSidebar(
       if (personalPins) viewModel.refreshChatSessionsAfterWake(wake)
     }
   }
-  val searchResults =
-    resolveSessionBrowserEntries(
-      entries = searchState.entries,
-      currentSessionKey = activeSessionKey,
-      filter = SessionFilter.Recent,
-      recentFirst = true,
-      nowMs = sessionNowMs,
-      personalPins = personalPins,
-      searchQuery = searchState.query,
-    )
-
   Column(
     modifier =
       Modifier
@@ -854,7 +881,19 @@ internal fun OpenClawSidebar(
           modifier = Modifier.size(20.dp),
         )
       }
-      SidebarLayoutMenu(layoutMode, palette, onSelect = viewModel::setSidebarLayoutMode)
+      SessionFilterButton(options, viewModel::setSessionViewOptions) {
+        if (layoutApplies) {
+          Choices(
+            nativeString("Sidebar layout"),
+            layoutMode,
+            listOf(
+              SidebarLayoutMode.RecentFirst to nativeString("Recent first"),
+              SidebarLayoutMode.ByFolder to nativeString("By folder"),
+            ),
+            viewModel::setSidebarLayoutMode,
+          )
+        }
+      }
       if (showCloseButton) {
         IconButton(onClick = onClose, modifier = Modifier.size(48.dp).testTag("sidebar-close")) {
           Icon(
@@ -897,6 +936,12 @@ internal fun OpenClawSidebar(
               color = palette.muted,
               modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
             )
+            if (options.modified && !searchState.loading) {
+              ClawPrimaryButton(text = nativeString("Reset filters"), onClick = {
+                query = ""
+                viewModel.setSessionViewOptions(SessionViewOptions())
+              })
+            }
           } else {
             // Search lists each match once, without pulling in children that did not match.
             SessionRows(searchResults, dragSource = null, nested = false)
@@ -962,121 +1007,139 @@ internal fun OpenClawSidebar(
               }
             }
           }
-          if (pinnedSessions.isNotEmpty() || draggingSession || pinHint != null) {
-            SidebarCollapsibleHeader(
-              label = nativeString("Pinned"),
-              attention = if (pinnedExpanded) null else attentionFor(recentPresentation.withDescendants(pinnedSessions).map { sidebarAttentionSessionKey(it.key, it.ownerAgentId ?: selectedAgentId ?: defaultAgentId) }),
-              expanded = pinnedExpanded,
-              palette = palette,
-              hiddenActivity = if (pinnedExpanded) null else recentPresentation.collapsedSectionChildActivity(pinnedSessions),
-              onClick = { pinnedExpanded = !pinnedExpanded },
-              modifier = Modifier.padding(top = ClawTheme.spacing.xxs).sidebarSelection(!pinnedExpanded && containsSelection(pinnedSessions), palette),
-            )
-            if (pinnedExpanded) {
-              pinHint?.let { SidebarCatalogStatus(it, palette) }
-              if (pinnedSessions.isNotEmpty()) SessionRows(pinnedSessions, SidebarSessionDragSource.Pinned)
+          if (!recentFirst) FoldersHeading()
+          if (searchResults.isEmpty() && !layoutApplies) {
+            // An unfinished archive may still hold matches; its own row below continues the search.
+            if (searchState.continuation?.partial != true) {
+              SidebarCatalogStatus(
+                if (searchState.loading) {
+                  nativeString("Loading threads…")
+                } else if (searchState.unavailable) {
+                  nativeString("Threads unavailable")
+                } else {
+                  nativeString("No matching threads")
+                },
+                palette,
+              )
             }
-          }
+            ClawPrimaryButton(text = nativeString("Reset filters"), onClick = { viewModel.setSessionViewOptions(SessionViewOptions()) })
+          } else if (!options.folders) {
+            SessionRows(searchResults, dragSource = null, nested = false)
+          } else {
+            if (pinnedSessions.isNotEmpty() || draggingSession || pinHint != null) {
+              SidebarCollapsibleHeader(
+                label = nativeString("Pinned"),
+                attention = if (pinnedExpanded) null else attentionFor(recentPresentation.withDescendants(pinnedSessions).map { sidebarAttentionSessionKey(it.key, it.ownerAgentId ?: selectedAgentId ?: defaultAgentId) }),
+                expanded = pinnedExpanded,
+                palette = palette,
+                hiddenActivity = if (pinnedExpanded) null else recentPresentation.collapsedSectionChildActivity(pinnedSessions),
+                onClick = { pinnedExpanded = !pinnedExpanded },
+                modifier = Modifier.padding(top = ClawTheme.spacing.xxs).sidebarSelection(!pinnedExpanded && containsSelection(pinnedSessions), palette),
+              )
+              if (pinnedExpanded) {
+                pinHint?.let { SidebarCatalogStatus(it, palette) }
+                if (pinnedSessions.isNotEmpty()) SessionRows(pinnedSessions, SidebarSessionDragSource.Pinned)
+              }
+            }
 
-          if (recentFirst) {
-            RecentSection()
-            if (recentPresentation.groups.isNotEmpty()) {
-              SidebarSectionTitle(nativeString("Folders"), palette, Modifier.padding(top = ClawTheme.spacing.xxs))
+            if (recentFirst) {
+              RecentSection()
+              FoldersHeading()
             }
-          }
-          for (token in if (recentFirst) sidebarRecentFirstSections(sectionOrder) else sectionOrder) {
-            when {
-              token.startsWith("catalog:") -> {
-                val section = catalogSections.firstOrNull { it.catalog.id == token.removePrefix("catalog:") }
-                if (section != null) {
-                  val catalog = section.catalog
-                  key("catalog:${catalog.id}") {
-                    SidebarCollapsibleHeader(
-                      label = catalog.label,
-                      modifier = Modifier.sidebarSelection(!section.expanded && selectedCatalogEntry?.catalogId == catalog.id, palette),
-                      attention = if (section.expanded) null else attentionFor(sidebarVisibleCatalogSessionKeys(listOf(catalog))),
-                      expanded = section.expanded,
-                      palette = palette,
-                      iconContent = {
-                        ProviderBrandIcon(provider = catalog.id, size = 18.dp)
-                      },
-                      trailingContent =
-                        if (
-                          sidebarCatalogSessionCreationEnabled(catalog, canMutateSessions) &&
-                          catalogState.continuingEntryId == null
-                        ) {
-                          {
-                            IconButton(
-                              onClick = { onCreateCatalogSession(catalog.id) },
-                              enabled = !sessionCreating,
-                              modifier = Modifier.size(40.dp),
-                            ) {
-                              Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = nativeString("New session"),
-                                tint = palette.text,
-                                modifier = Modifier.size(18.dp),
-                              )
-                            }
-                          }
-                        } else {
-                          null
-                        },
-                      onClick = {
-                        expandedCatalogIds = toggleSidebarExpansion(expandedCatalogIds, catalog.id)
-                      },
-                    )
-                    if (section.expanded) {
-                      SidebarSessionCatalog(
-                        attentionFor = ::attentionFor,
-                        state = catalogState,
-                        catalog = catalog,
-                        selectedEntry = selectedCatalogEntry,
-                        liveSessionsByKey = liveSessionsByKey,
-                        collapsedHostIds = collapsedCatalogHostIds.toSet(),
-                        collapsedWorkspaceIds = collapsedCatalogWorkspaceIds.toSet(),
+            for (token in if (recentFirst) sidebarRecentFirstSections(sectionOrder) else sectionOrder) {
+              when {
+                token.startsWith("catalog:") -> {
+                  val section = catalogSections.firstOrNull { it.catalog.id == token.removePrefix("catalog:") }
+                  if (section != null) {
+                    val catalog = section.catalog
+                    key("catalog:${catalog.id}") {
+                      SidebarCollapsibleHeader(
+                        label = catalog.label,
+                        modifier = Modifier.sidebarSelection(!section.expanded && selectedCatalogEntry?.catalogId == catalog.id, palette),
+                        attention = if (section.expanded) null else attentionFor(sidebarVisibleCatalogSessionKeys(listOf(catalog))),
+                        expanded = section.expanded,
                         palette = palette,
-                        onToggleHost = { stableId ->
-                          collapsedCatalogHostIds = toggleSidebarExpansion(collapsedCatalogHostIds, stableId)
+                        iconContent = {
+                          ProviderBrandIcon(provider = catalog.id, size = 18.dp)
                         },
-                        onToggleWorkspace = { stableId ->
-                          collapsedCatalogWorkspaceIds = toggleSidebarExpansion(collapsedCatalogWorkspaceIds, stableId)
+                        trailingContent =
+                          if (
+                            sidebarCatalogSessionCreationEnabled(catalog, canMutateSessions) &&
+                            catalogState.continuingEntryId == null
+                          ) {
+                            {
+                              IconButton(
+                                onClick = { onCreateCatalogSession(catalog.id) },
+                                enabled = !sessionCreating,
+                                modifier = Modifier.size(40.dp),
+                              ) {
+                                Icon(
+                                  imageVector = Icons.Default.Add,
+                                  contentDescription = nativeString("New session"),
+                                  tint = palette.text,
+                                  modifier = Modifier.size(18.dp),
+                                )
+                              }
+                            }
+                          } else {
+                            null
+                          },
+                        onClick = {
+                          expandedCatalogIds = toggleSidebarExpansion(expandedCatalogIds, catalog.id)
                         },
-                        onSelectSession = onSelectCatalogSession,
-                        onLoadMore = viewModel::loadMoreSessionCatalog,
-                        canMutateSessions = canMutateSessions,
-                        pinAccess = pinAccess,
-                        nowMs = sessionNowMs,
-                        onPinSession = setSessionPinned,
-                        onDragActiveChange = onRowDragActiveChange,
-                        sessionActions = ::sessionActions,
                       )
+                      if (section.expanded) {
+                        SidebarSessionCatalog(
+                          attentionFor = ::attentionFor,
+                          state = catalogState,
+                          catalog = catalog,
+                          selectedEntry = selectedCatalogEntry,
+                          liveSessionsByKey = liveSessionsByKey,
+                          collapsedHostIds = collapsedCatalogHostIds.toSet(),
+                          collapsedWorkspaceIds = collapsedCatalogWorkspaceIds.toSet(),
+                          palette = palette,
+                          onToggleHost = { stableId ->
+                            collapsedCatalogHostIds = toggleSidebarExpansion(collapsedCatalogHostIds, stableId)
+                          },
+                          onToggleWorkspace = { stableId ->
+                            collapsedCatalogWorkspaceIds = toggleSidebarExpansion(collapsedCatalogWorkspaceIds, stableId)
+                          },
+                          onSelectSession = onSelectCatalogSession,
+                          onLoadMore = viewModel::loadMoreSessionCatalog,
+                          canMutateSessions = canMutateSessions,
+                          pinAccess = pinAccess,
+                          nowMs = sessionNowMs,
+                          onPinSession = setSessionPinned,
+                          onDragActiveChange = onRowDragActiveChange,
+                          sessionActions = ::sessionActions,
+                        )
+                      }
                     }
                   }
                 }
-              }
 
-              token.startsWith("category:") -> {
-                val group = groupsByName[token.removePrefix("category:")] ?: continue
-                FolderSection(token, group.name, group.entries) {
-                  Icon(Icons.Outlined.Folder, contentDescription = null, tint = palette.muted, modifier = Modifier.size(ClawTheme.spacing.icon))
+                token.startsWith("category:") -> {
+                  val group = groupsByName[token.removePrefix("category:")] ?: continue
+                  FolderSection(token, group.name, group.entries, trailingContent = { SessionFolderMenu(group.name, folders) }) {
+                    Icon(Icons.Outlined.Folder, contentDescription = null, tint = palette.muted, modifier = Modifier.size(ClawTheme.spacing.icon))
+                  }
+                }
+
+                token == "groups" && recentPresentation.chatGroups.isNotEmpty() -> {
+                  FolderSection(token, nativeString("Groups"), recentPresentation.chatGroups)
+                }
+
+                token == "ungrouped" -> {
+                  RecentSection()
                 }
               }
-
-              token == "groups" && recentPresentation.chatGroups.isNotEmpty() -> {
-                FolderSection(token, nativeString("Groups"), recentPresentation.chatGroups)
-              }
-
-              token == "ungrouped" -> {
-                RecentSection()
-              }
+            }
+            if (active && catalogAvailable) {
+              if (catalogState.loading) SidebarCatalogStatus(nativeString("Loading"), palette, progress = true)
+              catalogErrorText?.let { SidebarCatalogStatus(it, palette) }
             }
           }
-          if (catalogAvailable) {
-            if (catalogState.loading) SidebarCatalogStatus(nativeString("Loading"), palette, progress = true)
-            catalogErrorText?.let { SidebarCatalogStatus(it, palette) }
-          }
-          if (rosterHasMore) {
+          if (rosterHasMore && options.status != SessionFilter.Archived) {
             if (rosterLoadFailed) {
               SidebarCatalogStatus(nativeString("Could not load more sessions. Try again."), palette)
             }
@@ -1087,6 +1150,12 @@ internal fun OpenClawSidebar(
               onClick = { if (!rosterLoadingMore) scope.launch { viewModel.loadMoreChatSessions() } },
             )
           }
+        }
+        // Archived chats page on their own, with or without a search.
+        searchState.continuation?.let { continuation ->
+          if (continuation.partial) SidebarCatalogStatus(nativeString("Sorting loaded threads only"), palette)
+          continuation.errorText()?.let { SidebarCatalogStatus(it, palette) }
+          SidebarActionRow(continuation.actionLabel(), Icons.Default.KeyboardArrowDown, palette, onClick = continuation.onLoad)
         }
       }
     }
@@ -1215,61 +1284,6 @@ private fun SidebarMorePagesRow(
             )
           },
           onClick = onReset,
-        )
-      }
-    }
-  }
-}
-
-/** Switches this device between a cross-folder Recent shelf and the Gateway's folder order. */
-@Composable
-private fun SidebarLayoutMenu(
-  mode: SidebarLayoutMode,
-  palette: SidebarPalette,
-  onSelect: (SidebarLayoutMode) -> Unit,
-) {
-  var open by remember { mutableStateOf(false) }
-
-  fun label(option: SidebarLayoutMode): String =
-    when (option) {
-      SidebarLayoutMode.RecentFirst -> nativeString("Recent first")
-      SidebarLayoutMode.ByFolder -> nativeString("By folder")
-    }
-  Box {
-    IconButton(
-      onClick = { open = true },
-      modifier =
-        Modifier
-          .size(ClawTheme.spacing.touchTarget)
-          .semantics { stateDescription = label(mode) }
-          .testTag("sidebar-layout-menu"),
-    ) {
-      Icon(
-        imageVector = Icons.AutoMirrored.Filled.Sort,
-        contentDescription = nativeString("Sidebar layout"),
-        tint = palette.text,
-        modifier = Modifier.size(20.dp),
-      )
-    }
-    AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = palette.elevated) {
-      SidebarLayoutMode.entries.forEach { option ->
-        DropdownMenuItem(
-          text = { Text(label(option), style = ClawTheme.type.body, maxLines = 1) },
-          modifier = Modifier.semantics { selected = option == mode },
-          trailingIcon = {
-            if (option == mode) {
-              Icon(
-                painter = painterResource(R.drawable.ic_web_check),
-                contentDescription = null,
-                tint = palette.text,
-                modifier = Modifier.size(ClawTheme.spacing.icon),
-              )
-            }
-          },
-          onClick = {
-            open = false
-            onSelect(option)
-          },
         )
       }
     }

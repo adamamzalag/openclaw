@@ -20,17 +20,23 @@ import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.design.sessionColorNames
 import ai.openclaw.app.ui.design.sessionColorStripe
+import ai.openclaw.app.ui.sessions.NewFolderButton
+import ai.openclaw.app.ui.sessions.SessionFilterButton
+import ai.openclaw.app.ui.sessions.SessionFolderMenu
+import ai.openclaw.app.ui.sessions.SessionSortSummary
 import ai.openclaw.app.ui.sessions.SessionTreeEntry
 import ai.openclaw.app.ui.sessions.SessionTreeSection
+import ai.openclaw.app.ui.sessions.SessionViewOptions
 import ai.openclaw.app.ui.sessions.ThreadTriage
 import ai.openclaw.app.ui.sessions.buildSessionTreeSections
+import ai.openclaw.app.ui.sessions.sessionFolderActions
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -43,8 +49,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,13 +57,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -86,13 +88,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -121,11 +120,17 @@ internal fun SessionsScreen(
   val activeGatewayStableId by viewModel.activeGatewayStableId.collectAsState()
   val isConnected by viewModel.isConnected.collectAsState()
   val coroutineScope = rememberCoroutineScope()
-  val searchFocusRequester = remember { FocusRequester() }
-  val keyboardController = LocalSoftwareKeyboardController.current
-  var filter by rememberSaveable { mutableStateOf(SessionFilter.Recent) }
+  val options by viewModel.sessionViewOptions.collectAsState()
+  val filter = options.status
+  val folders = sessionFolderActions(viewModel, onOpenChat)
+  var searchText by rememberSaveable { mutableStateOf("") }
+
+  fun resetFilters() {
+    searchText = ""
+    viewModel.setSessionViewOptions(SessionViewOptions())
+  }
   var compactLayout by rememberSaveable { mutableStateOf(false) }
-  var recentFirst by rememberSaveable { mutableStateOf(true) }
+  val layoutDescription = if (compactLayout) nativeString("Layout: Compact") else nativeString("Layout: Detailed")
   var sessionStatusNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
   var collapsedSessionKeys by
     rememberSaveable(activeGatewayStableId, stateSaver = CollapsedSessionKeysSaver) {
@@ -133,21 +138,8 @@ internal fun SessionsScreen(
     }
   var renameSessionTarget by
     rememberSaveable(stateSaver = SessionActionTargetSaver) { mutableStateOf<SessionActionTarget?>(null) }
-  var groupSessionTarget by
-    rememberSaveable(stateSaver = SessionActionTargetSaver) { mutableStateOf<SessionActionTarget?>(null) }
   var deleteSessionTarget by
     rememberSaveable(stateSaver = SessionActionTargetSaver) { mutableStateOf<SessionActionTarget?>(null) }
-  var searchText by rememberSaveable { mutableStateOf("") }
-  var searchVisible by rememberSaveable { mutableStateOf(false) }
-  // Only opening search takes focus; restoring an open field must not raise the keyboard.
-  var focusSearch by remember { mutableStateOf(false) }
-  var renameGroupTarget by key("rename-group-owner") {
-    rememberSaveable(stateSaver = SessionGroupActionTargetSaver) { mutableStateOf<SessionGroupActionTarget?>(null) }
-  }
-  var deleteGroupTarget by key("delete-group-owner") {
-    rememberSaveable(stateSaver = SessionGroupActionTargetSaver) { mutableStateOf<SessionGroupActionTarget?>(null) }
-  }
-  var newGroupDialogVisible by rememberSaveable { mutableStateOf(false) }
   val searchState =
     rememberSessionBrowserSearchState(
       viewModel = viewModel,
@@ -169,15 +161,14 @@ internal fun SessionsScreen(
       entries = searchState.entries,
       currentSessionKey = chatSessionKey,
       filter = filter,
-      recentFirst = recentFirst,
+      recentFirst = options.newest,
       nowMs = sessionStatusNowMs,
-      personalPins = personalPins,
+      personalPins = personalPins && options.folders,
       searchQuery = searchState.query,
     )
   val windowWake by viewModel.sessionWindowWake.collectAsState()
   val nextWake = SessionSnooze.nextWake(searchState.entries, sessionStatusNowMs, windowWake)
   val nextAttentionExpiry = listOfNotNull(nextSessionStatusExpiry(searchState.entries, sessionStatusNowMs), nextWake?.localMs).minOrNull()
-  val storedGroups by viewModel.sessionCustomGroups.collectAsState()
   val questions by viewModel.chatQuestions.collectAsState()
   val approvalInbox by viewModel.execApprovalInbox.collectAsState()
   val defaultAgentId by viewModel.gatewayDefaultAgentId.collectAsState()
@@ -196,39 +187,34 @@ internal fun SessionsScreen(
   val holdArrangement = touchingList || listState.isScrollInProgress
   // A plain holder: remembering what was shown must not itself recompose the list. Choosing another view or folding a family starts over.
   val shownSections =
-    remember(activeGatewayStableId, filter, recentFirst, searchState.query, collapsedSessionKeys) { arrayOfNulls<List<SessionTreeSection>>(1) }
+    remember(activeGatewayStableId, options, searchState.query, collapsedSessionKeys) { arrayOfNulls<List<SessionTreeSection>>(1) }
+  val showEmptyFolders = filter == SessionFilter.Recent && searchState.query.isEmpty()
   val sections =
     buildSessionTreeSections(
       entries = visibleSessions,
-      knownGroups = storedGroups,
+      knownGroups = if (showEmptyFolders) folders.names else folders.names.filter { name -> visibleSessions.any { it.category?.trim() == name } },
+      groupByFolders = options.folders,
+      catalogOrder = true,
       collapsedSessionKeys = collapsedSessionKeys,
       currentSessionKey = chatSessionKey,
       nowMs = sessionStatusNowMs,
       needsInput = { attentionStatus(it) != null },
       triage =
         if (filter == SessionFilter.Recent) {
-          ThreadTriage(recentFirst = recentFirst, held = shownSections[0].takeIf { holdArrangement })
+          ThreadTriage(recentFirst = options.newest, held = shownSections[0].takeIf { holdArrangement })
         } else {
           null
         },
     )
   SideEffect { shownSections[0] = sections }
-  // Stored group names stay offered as move targets even while they have no members.
-  val categories =
-    ((sessions + searchState.entries).mapNotNull { it.category?.trim()?.takeIf(String::isNotEmpty) } + storedGroups)
-      .distinctBy { it.lowercase() }
-      .sortedWith(String.CASE_INSENSITIVE_ORDER)
-
   LaunchedEffect(activeGatewayStableId) {
     renameSessionTarget = renameSessionTarget?.takeIf { it.matchesGateway(activeGatewayStableId) }
-    groupSessionTarget = groupSessionTarget?.takeIf { it.matchesGateway(activeGatewayStableId) }
     deleteSessionTarget = deleteSessionTarget?.takeIf { it.matchesGateway(activeGatewayStableId) }
-    renameGroupTarget = renameGroupTarget?.takeIf { it.gatewayStableId == activeGatewayStableId }
-    deleteGroupTarget = deleteGroupTarget?.takeIf { it.gatewayStableId == activeGatewayStableId }
   }
 
   LaunchedEffect(isConnected, activeGatewayStableId) {
     if (isConnected) {
+      viewModel.refreshSessionGroups()
       // Keep the paged roster active for the Drawer. Archived is a separate scoped list below.
       viewModel.refreshChatSessions(limit = 200)
     }
@@ -280,61 +266,50 @@ internal fun SessionsScreen(
             )
           }
           Text(text = nativeString("Threads"), style = ClawTheme.type.display, color = ClawTheme.colors.text, modifier = Modifier.weight(1f))
+          NewFolderButton(folders)
+          SessionFilterButton(options, viewModel::setSessionViewOptions)
           ClawPlainIconButton(
-            icon = Icons.Default.Search,
-            contentDescription = if (searchVisible) nativeString("Hide search") else nativeString("Search threads"),
-            onClick = {
-              if (searchVisible) searchText = "" else focusSearch = true
-              searchVisible = !searchVisible
-            },
-          )
-          ThreadViewOptions(
-            recentFirst = recentFirst,
-            compact = compactLayout,
-            onRecentFirstChange = { recentFirst = it },
-            onCompactChange = { compactLayout = it },
+            icon = Icons.Default.Storage,
+            contentDescription = nativeString("Toggle thread layout"),
+            modifier = Modifier.semantics { stateDescription = layoutDescription },
+            onClick = { compactLayout = !compactLayout },
           )
         }
+      }
+
+      item(key = "search") {
+        OutlinedTextField(
+          value = searchText,
+          onValueChange = { searchText = it },
+          modifier = Modifier.fillMaxWidth().testTag("threads-search"),
+          placeholder = { Text(text = nativeString("Search threads"), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted) },
+          singleLine = true,
+          trailingIcon = {
+            if (searchText.isNotEmpty()) {
+              IconButton(onClick = { searchText = "" }) {
+                Icon(imageVector = Icons.Default.Close, contentDescription = nativeString("Clear thread search"))
+              }
+            }
+          },
+        )
       }
 
       item {
-        // One line at every width; the tabs past the edge scroll into view.
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
-          horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxxs),
+        FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-          FilterPill(text = nativeString("Active"), active = filter == SessionFilter.Recent, onClick = { filter = SessionFilter.Recent })
-          FilterPill(text = nativeString("Current"), active = filter == SessionFilter.Current, showDot = sessions.any { it.key == chatSessionKey }, onClick = { filter = SessionFilter.Current })
-          FilterPill(text = nativeString("Snoozed"), active = filter == SessionFilter.Snoozed, onClick = { filter = SessionFilter.Snoozed })
-          FilterPill(text = nativeString("Archived"), active = filter == SessionFilter.Archived, onClick = { filter = SessionFilter.Archived })
-          FilterPill(text = nativeString("Automations"), active = filter == SessionFilter.Automations, onClick = { filter = SessionFilter.Automations })
-        }
-      }
-
-      if (searchVisible) {
-        item(key = "search") {
-          LaunchedEffect(Unit) {
-            if (!focusSearch) return@LaunchedEffect
-            focusSearch = false
-            searchFocusRequester.requestFocus()
-            keyboardController?.show()
+          SessionSortSummary(options, viewModel::setSessionViewOptions)
+          Text(layoutDescription, style = ClawTheme.type.caption, color = ClawTheme.colors.textSubtle)
+          TextButton(onClick = {
+            viewModel.setSessionViewOptions(options.copy(status = if (filter == SessionFilter.Archived) SessionFilter.Recent else SessionFilter.Archived))
+          }) {
+            Text(if (filter == SessionFilter.Archived) nativeString("Active") else nativeString("Archived"), style = ClawTheme.type.label)
           }
-          OutlinedTextField(
-            value = searchText,
-            onValueChange = { searchText = it },
-            modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester).testTag("threads-search"),
-            placeholder = { Text(text = nativeString("Search threads"), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted) },
-            singleLine = true,
-            trailingIcon = {
-              if (searchText.isNotEmpty()) {
-                IconButton(onClick = { searchText = "" }) {
-                  Icon(imageVector = Icons.Default.Close, contentDescription = nativeString("Clear thread search"))
-                }
-              }
-            },
-          )
         }
       }
+      if (folders.local) item { Text(nativeString("Folders on this device"), style = ClawTheme.type.caption) }
 
       if (searchState.continuation?.partial == true) {
         item(key = "session-partial-sort") {
@@ -373,7 +348,7 @@ internal fun SessionsScreen(
                 ClawEmptyState(
                   title = nativeString("No matching threads"),
                   body = nativeString("Try a different search or clear the current query."),
-                  action = { ClawPrimaryButton(text = nativeString("Clear Search"), onClick = { searchText = "" }) },
+                  action = { ClawPrimaryButton(text = if (options.modified) nativeString("Reset filters") else nativeString("Clear Search"), onClick = ::resetFilters) },
                 )
               }
 
@@ -381,7 +356,13 @@ internal fun SessionsScreen(
                 ClawEmptyState(
                   title = emptySessionTitle(filter),
                   body = emptySessionBody(filter),
-                  action = { ClawPrimaryButton(text = nativeString("Start Chat"), onClick = onOpenChat) },
+                  action = {
+                    if (options.modified) {
+                      ClawPrimaryButton(text = nativeString("Reset filters"), onClick = ::resetFilters)
+                    } else {
+                      ClawPrimaryButton(text = nativeString("Start Chat"), onClick = onOpenChat)
+                    }
+                  },
                 )
               }
             }
@@ -392,12 +373,7 @@ internal fun SessionsScreen(
           section.title?.let { title ->
             item(key = "section:${section.isCategory}:$title") {
               if (section.isCategory) {
-                SessionGroupHeader(
-                  title = title,
-                  onRename = { renameGroupTarget = SessionGroupActionTarget(activeGatewayStableId, title) },
-                  onNewGroup = { newGroupDialogVisible = true },
-                  onDelete = { deleteGroupTarget = SessionGroupActionTarget(activeGatewayStableId, title) },
-                )
+                SessionFolderMenu(title, folders, showTitle = true)
               } else {
                 Text(
                   text = title,
@@ -418,7 +394,6 @@ internal fun SessionsScreen(
               compact = compactLayout,
               attentionStatus = attentionStatus(session),
               pinAccess = if (isConnected) pinAccess else PersonalSessionPinAccess.ReadOnly,
-              categories = categories,
               expanded = session.key !in collapsedSessionKeys,
               onToggleExpanded = {
                 collapsedSessionKeys =
@@ -432,7 +407,7 @@ internal fun SessionsScreen(
               coroutineScope = coroutineScope,
               onOpenChat = onOpenChat,
               onRename = { renameSessionTarget = session.toActionTarget(activeGatewayStableId) },
-              onNewGroup = { groupSessionTarget = session.toActionTarget(activeGatewayStableId) },
+              onMove = { folders.pick(session) },
               onDelete = { deleteSessionTarget = session.toActionTarget(activeGatewayStableId) },
             )
           }
@@ -466,78 +441,6 @@ internal fun SessionsScreen(
               clearLabel = label.isEmpty(),
             ),
           )
-        }
-      },
-    )
-  }
-
-  groupSessionTarget?.let { session ->
-    SessionTextDialog(
-      title = nativeString("New group"),
-      stateKey = session.stateKey,
-      initialValue = "",
-      confirmLabel = nativeString("Create"),
-      allowEmpty = false,
-      onDismiss = { groupSessionTarget = null },
-      onConfirm = { value ->
-        groupSessionTarget = null
-        if (!session.matchesGateway(activeGatewayStableId)) return@SessionTextDialog
-        // Remember the name so the group survives locally even if the patch later empties it.
-        viewModel.addChatSessionGroup(value)
-        coroutineScope.launch {
-          viewModel.patchChatSession(ChatSessionPatch(key = session.key, ownerAgentId = session.ownerAgentId, category = value.trim()))
-        }
-      },
-    )
-  }
-
-  renameGroupTarget?.let { target ->
-    SessionTextDialog(
-      title = nativeString("Rename group"),
-      stateKey = "group-rename:${target.gatewayStableId}:${target.name}",
-      initialValue = target.name,
-      confirmLabel = nativeString("Rename"),
-      allowEmpty = false,
-      onDismiss = { renameGroupTarget = null },
-      onConfirm = { value ->
-        renameGroupTarget = null
-        if (target.gatewayStableId != viewModel.activeGatewayStableId.value) return@SessionTextDialog
-        val next = value.trim()
-        if (next.isNotEmpty() && next != target.name) {
-          coroutineScope.launch {
-            viewModel.renameChatSessionGroup(from = target.name, to = next, expectedGatewayStableId = target.gatewayStableId)
-          }
-        }
-      },
-    )
-  }
-
-  if (newGroupDialogVisible) {
-    SessionTextDialog(
-      title = nativeString("New group"),
-      stateKey = "group-new",
-      initialValue = "",
-      confirmLabel = nativeString("Create"),
-      allowEmpty = false,
-      onDismiss = { newGroupDialogVisible = false },
-      onConfirm = { value ->
-        newGroupDialogVisible = false
-        viewModel.addChatSessionGroup(value)
-      },
-    )
-  }
-
-  deleteGroupTarget?.let { target ->
-    val group = target.name
-    SessionDeleteDialog(
-      title = nativeString("Delete group?"),
-      text = nativeString("Threads in \"\$group\" are kept and move back to Ungrouped.", group),
-      onDismiss = { deleteGroupTarget = null },
-      onConfirm = {
-        deleteGroupTarget = null
-        if (target.gatewayStableId != viewModel.activeGatewayStableId.value) return@SessionDeleteDialog
-        coroutineScope.launch {
-          viewModel.deleteChatSessionGroup(group, expectedGatewayStableId = target.gatewayStableId)
         }
       },
     )
@@ -582,72 +485,6 @@ internal fun SessionDeleteDialog(
 }
 
 @Composable
-private fun FilterPill(
-  text: String,
-  active: Boolean,
-  showDot: Boolean = false,
-  onClick: () -> Unit,
-) {
-  Surface(
-    onClick = onClick,
-    modifier = Modifier.semantics { selected = active },
-    shape = RoundedCornerShape(ClawTheme.radii.pill),
-    color = if (active) ClawTheme.colors.accentSoft else Color.Transparent,
-    contentColor = if (active) ClawTheme.colors.text else ClawTheme.colors.textMuted,
-    border = BorderStroke(1.dp, if (active) ClawTheme.colors.accent.copy(alpha = 0.45f) else ClawTheme.colors.border),
-  ) {
-    Row(
-      modifier = Modifier.heightIn(min = ClawTheme.spacing.control).padding(horizontal = ClawTheme.spacing.xs),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxxs),
-    ) {
-      Text(text = text, style = ClawTheme.type.label, maxLines = 1)
-      if (showDot) {
-        Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(ClawTheme.colors.success))
-      }
-    }
-  }
-}
-
-/** Sort and density, kept off the list until asked for. */
-@Composable
-private fun ThreadViewOptions(
-  recentFirst: Boolean,
-  compact: Boolean,
-  onRecentFirstChange: (Boolean) -> Unit,
-  onCompactChange: (Boolean) -> Unit,
-) {
-  var open by remember { mutableStateOf(false) }
-
-  @Composable
-  fun Option(
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-  ) {
-    DropdownMenuItem(
-      text = { Text(label, style = ClawTheme.type.body) },
-      modifier = Modifier.semantics { selected = active },
-      trailingIcon = { if (active) Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(ClawTheme.spacing.icon)) },
-      onClick = {
-        open = false
-        onClick()
-      },
-    )
-  }
-  Box {
-    ClawPlainIconButton(icon = Icons.Default.Tune, contentDescription = nativeString("View options"), onClick = { open = true })
-    AppDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-      Option(nativeString("Newest first"), active = recentFirst) { onRecentFirstChange(true) }
-      Option(nativeString("Oldest first"), active = !recentFirst) { onRecentFirstChange(false) }
-      HorizontalDivider(color = ClawTheme.colors.border)
-      Option(nativeString("Layout: Detailed"), active = !compact) { onCompactChange(false) }
-      Option(nativeString("Layout: Compact"), active = compact) { onCompactChange(true) }
-    }
-  }
-}
-
-@Composable
 private fun SessionRow(
   entry: SessionTreeEntry,
   currentSessionKey: String,
@@ -657,14 +494,13 @@ private fun SessionRow(
   /** A question or approval waiting in this thread; it explains the row's place under "Needs you". */
   attentionStatus: String?,
   pinAccess: PersonalSessionPinAccess,
-  categories: List<String>,
   expanded: Boolean,
   onToggleExpanded: () -> Unit,
   viewModel: MainViewModel,
   coroutineScope: CoroutineScope,
   onOpenChat: () -> Unit,
   onRename: () -> Unit,
-  onNewGroup: () -> Unit,
+  onMove: () -> Unit,
   onDelete: () -> Unit,
 ) {
   val session = entry.session
@@ -867,28 +703,6 @@ private fun SessionRow(
             menuExpanded = false
             onDelete()
           }
-        } else if (submenu == SessionRowSubmenu.Group) {
-          SessionMenuItem(nativeString("← Back")) { submenu = null }
-          categories.forEach { category ->
-            SessionMenuItem(category) {
-              dismissMenu()
-              coroutineScope.launch {
-                viewModel.patchChatSession(ChatSessionPatch(key = session.key, ownerAgentId = session.ownerAgentId, category = category))
-              }
-            }
-          }
-          SessionMenuItem(nativeString("New group…")) {
-            dismissMenu()
-            onNewGroup()
-          }
-          if (!session.category.isNullOrBlank()) {
-            SessionMenuItem(nativeString("Remove from group")) {
-              dismissMenu()
-              coroutineScope.launch {
-                viewModel.patchChatSession(ChatSessionPatch(key = session.key, ownerAgentId = session.ownerAgentId, clearCategory = true))
-              }
-            }
-          }
         } else {
           val nextPinned = pinAccess.nextSessionPin(session, nowMs)
           SessionMenuItem(pinAccess.sessionPinLabel(session, nextPinned), enabled = nextPinned != null) {
@@ -939,7 +753,10 @@ private fun SessionRow(
               }
             }
           }
-          SessionMenuItem(nativeString("Move to group")) { submenu = SessionRowSubmenu.Group }
+          SessionMenuItem(nativeString("Move to folder")) {
+            dismissMenu()
+            onMove()
+          }
           if (canChangeArchived) {
             SessionMenuItem(nativeString("Archive")) {
               menuExpanded = false
@@ -955,7 +772,7 @@ private fun SessionRow(
   }
 }
 
-private enum class SessionRowSubmenu { Color, Group, Snooze }
+private enum class SessionRowSubmenu { Color, Snooze }
 
 private fun sessionColorLabel(name: String?): String =
   when (name) {
@@ -969,40 +786,6 @@ private fun sessionColorLabel(name: String?): String =
     "cyan" -> nativeString("Cyan")
     else -> nativeString("Default")
   }
-
-@Composable
-private fun SessionGroupHeader(
-  title: String,
-  onRename: () -> Unit,
-  onNewGroup: () -> Unit,
-  onDelete: () -> Unit,
-) {
-  var menuExpanded by remember { mutableStateOf(false) }
-  Box(modifier = Modifier.padding(top = 6.dp)) {
-    Text(
-      text = title,
-      style = ClawTheme.type.label,
-      color = ClawTheme.colors.textMuted,
-      modifier =
-        Modifier.combinedClickable(
-          onClick = {},
-          onLongClick = { menuExpanded = true },
-        ),
-    )
-    AppDropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-      listOf(
-        nativeString("Rename group…") to onRename,
-        nativeString("New group…") to onNewGroup,
-        nativeString("Delete group…") to onDelete,
-      ).forEach { (label, action) ->
-        SessionMenuItem(label) {
-          menuExpanded = false
-          action()
-        }
-      }
-    }
-  }
-}
 
 @Composable
 internal fun SessionMenuItem(
@@ -1038,7 +821,7 @@ internal fun SessionTextDialog(
         value = value,
         onValueChange = { value = it },
         singleLine = true,
-        label = { Text(if (allowEmpty) nativeString("Name") else nativeString("Group name")) },
+        label = { Text(if (allowEmpty) nativeString("Name") else nativeString("Folder name")) },
       )
     },
     confirmButton = {
@@ -1069,20 +852,9 @@ private fun SessionContinuationFooter(continuation: SessionBrowserContinuation) 
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
   ) {
-    val error =
-      when (continuation.status) {
-        SessionContinuationStatus.Ready, SessionContinuationStatus.Loading -> null
-        SessionContinuationStatus.LoadFailed -> nativeString("Could not load more sessions. Try again.")
-        SessionContinuationStatus.RefreshFailed -> nativeString("Check the Gateway connection and try again.")
-      }
-    error?.let { Text(text = it, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted) }
+    continuation.errorText()?.let { Text(text = it, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted) }
     ClawSecondaryButton(
-      text =
-        when (continuation.status) {
-          SessionContinuationStatus.Ready -> nativeString("Load more sessions")
-          SessionContinuationStatus.Loading -> nativeString("Loading")
-          SessionContinuationStatus.LoadFailed, SessionContinuationStatus.RefreshFailed -> nativeString("Retry")
-        },
+      text = continuation.actionLabel(),
       onClick = continuation.onLoad,
       enabled = continuation.status != SessionContinuationStatus.Loading,
     )
@@ -1100,7 +872,21 @@ internal data class SessionBrowserContinuation(
   val status: SessionContinuationStatus,
   val partial: Boolean,
   val onLoad: () -> Unit,
-)
+) {
+  fun errorText(): String? =
+    when (status) {
+      SessionContinuationStatus.Ready, SessionContinuationStatus.Loading -> null
+      SessionContinuationStatus.LoadFailed -> nativeString("Could not load more sessions. Try again.")
+      SessionContinuationStatus.RefreshFailed -> nativeString("Check the Gateway connection and try again.")
+    }
+
+  fun actionLabel(): String =
+    when (status) {
+      SessionContinuationStatus.Ready -> nativeString("Load more sessions")
+      SessionContinuationStatus.Loading -> nativeString("Loading")
+      SessionContinuationStatus.LoadFailed, SessionContinuationStatus.RefreshFailed -> nativeString("Retry")
+    }
+}
 
 private data class SessionBrowserRequest(
   val id: Long,
@@ -1495,19 +1281,6 @@ internal data class SessionActionTarget(
 
   fun matchesGateway(activeGatewayStableId: String?): Boolean = gatewayStableId == activeGatewayStableId
 }
-
-private data class SessionGroupActionTarget(
-  val gatewayStableId: String?,
-  val name: String,
-)
-
-private val SessionGroupActionTargetSaver =
-  Saver<SessionGroupActionTarget?, ArrayList<String>>(
-    save = { target -> target?.let { arrayListOf(it.gatewayStableId.orEmpty(), it.name) } ?: arrayListOf() },
-    restore = { values ->
-      if (values.size == 2) SessionGroupActionTarget(values[0].ifEmpty { null }, values[1]) else null
-    },
-  )
 
 private const val SESSION_ACTION_TARGET_STATE_FIELDS = 11
 

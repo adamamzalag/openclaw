@@ -101,6 +101,7 @@ class SidebarCollapsibleHeaderTest {
                 onSelectCatalogSession = {},
                 onCreateCatalogSession = {},
                 onSelectDestination = {},
+                onOpenChat = {},
               )
             }
           }

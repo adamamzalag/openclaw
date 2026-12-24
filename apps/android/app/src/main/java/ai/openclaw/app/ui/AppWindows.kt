@@ -3,6 +3,7 @@ package ai.openclaw.app.ui
 import ai.openclaw.app.i18n.nativeString
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -14,9 +15,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.material3.AlertDialog as PlatformAlertDialog
@@ -121,12 +124,15 @@ internal fun AppModalBottomSheet(
   contentColor: Color,
   modifier: Modifier = Modifier,
   properties: ModalBottomSheetProperties = ModalBottomSheetProperties(),
+  shape: Shape = BottomSheetDefaults.ExpandedShape,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val density = LocalDensity.current
   PlatformModalBottomSheet(
     onDismissRequest = onDismissRequest,
     sheetState = sheetState,
+    shape = shape,
+    tonalElevation = 0.dp,
     containerColor = containerColor,
     contentColor = contentColor,
     modifier = modifier,

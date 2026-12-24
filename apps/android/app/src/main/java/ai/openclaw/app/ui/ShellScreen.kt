@@ -322,6 +322,7 @@ fun ShellScreen(
                 viewModel.createSessionCatalogEntry(catalogId)
               },
               onSelectDestination = selectSidebarDestination,
+              onOpenChat = openChat,
             )
           },
         ) {

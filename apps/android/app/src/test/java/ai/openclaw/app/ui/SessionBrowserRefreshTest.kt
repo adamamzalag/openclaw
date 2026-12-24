@@ -30,6 +30,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
@@ -520,7 +521,8 @@ class SessionBrowserRefreshTest {
     withArchivedThreads(ArchiveGateway(201)) { _, _ ->
       assertEquals("Thread 1", firstListedThread())
       tap("Sort: Newest first")
-      tap("Oldest first")
+      compose.onNodeWithText("Oldest first").performScrollTo().performClick()
+      compose.waitForIdle()
       shows("Sorting loaded threads only")
       assertEquals("Thread 200", firstListedThread())
       tap("Load more sessions")
@@ -583,7 +585,7 @@ class SessionBrowserRefreshTest {
       scrollTo("Thread 201")
 
       gateway.reads.clear()
-      tap("Recent")
+      tap("Active")
       tap("Archived")
       compose.waitUntil(5_000) { runCatching { scrollTo("Load more sessions") }.isSuccess }
       assertEquals(listOf(null to 200), gateway.windows)
