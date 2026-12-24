@@ -1,7 +1,11 @@
 package ai.openclaw.app
 
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.chat.SESSION_UNREAD_ACK_CAPABILITY
 import ai.openclaw.app.chat.chatTerminalPayload
+import ai.openclaw.app.gateway.ErrorShape
+import ai.openclaw.app.gateway.GatewayRequestRejected
+import ai.openclaw.app.gateway.GatewaySession
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -25,6 +29,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -225,6 +232,7 @@ class ConversationNotificationsTest {
 
   @After
   fun clearConversationNotification() {
+    ConversationReplyNotifier.resetForTesting()
     notificationManager()
       .activeNotifications
       .filter { it.tag == target.notificationTag }
@@ -267,6 +275,158 @@ class ConversationNotificationsTest {
         gateway.close()
       }
     }
+
+  @Test
+  fun missingFactsKeepReplyOnlyWhileExcludedSessionsStaySilent() =
+    runBlocking {
+      shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+      val runtime = NodeRuntime(context, SecurePrefs(context, context.getSharedPreferences("reply-facts", Context.MODE_PRIVATE)), initialForeground = false, initialReconnectSuppressed = true)
+      val gateway = NodeRuntimeGatewayTestFixture(runtime)
+      val methods = setOf("agents.list", "users.self", "sessions.list", "sessions.patch")
+      val caps = setOf(SESSION_UNREAD_ACK_CAPABILITY)
+      var viewer: String? = null
+      var failList = false
+      val visible = "agent:main:visible"
+      val hidden = "agent:main:hidden"
+
+      fun notice() = notificationManager().activeNotifications.singleOrNull()?.notification
+
+      fun reply(
+        key: String,
+        run: String,
+      ) {
+        runtime.chat.handleGatewayEvent("chat", chatTerminalPayload(key, run, seq = 1, assistantText = run))
+      }
+      gateway.respond = { request ->
+        when (request.method) {
+          "users.self" -> {
+            viewer?.let { """{"profile":{"id":"$it"}}""" } ?: throw GatewayRequestRejected(ErrorShape("FORBIDDEN", "Unavailable"))
+          }
+
+          "sessions.list" -> {
+            if (failList) {
+              throw GatewayRequestRejected(ErrorShape("UNAVAILABLE", "Unavailable"))
+            } else {
+              """{"sessions":[{"key":"$hidden","sessionId":"h","hiddenFromInvolvingMe":true},{"key":"$visible","sessionId":"v","hiddenFromInvolvingMe":false,"updatedAt":42,"unread":true}]}"""
+            }
+          }
+
+          else -> {
+            null
+          }
+        }
+      }
+      try {
+        gateway.connect(methods, capabilities = caps)
+        gateway.request("users.self")
+        gateway.awaitWire()
+        reply(visible, "no-profile")
+        assertNotNull(notice()?.actions?.single()?.remoteInputs)
+        viewer = "one"
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "one" }
+        reply(hidden, "hidden")
+        reply("agent:main:excluded", "excluded")
+        reply(visible, "visible")
+        gateway.await { notificationManager().activeNotifications.any { it.notification.actions.size == 2 } }
+        assertEquals(1, notificationManager().activeNotifications.size)
+        failList = true
+        reply(visible, "no-list")
+        gateway.await { notice()?.actions?.size == 1 }
+        assertNotNull(notice()?.actions?.single()?.remoteInputs)
+        viewer = "two"
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "two" && notificationManager().activeNotifications.isEmpty() }
+        reply(visible, "another")
+        gateway.await { notificationManager().activeNotifications.size == 1 }
+        gateway.connect(methods, endpoint = gateway.addGateway(), capabilities = caps)
+        gateway.await { notificationManager().activeNotifications.isEmpty() }
+      } finally {
+        gateway.close()
+      }
+    }
+
+  @Test
+  fun disconnectDuringFactsLookupPostsReplyOnlyWhileGatewayOrViewerChangeStaysSilent() =
+    runBlocking {
+      shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+      val runtime = NodeRuntime(context, SecurePrefs(context, context.getSharedPreferences("reply-lookup-race", Context.MODE_PRIVATE)), initialForeground = false, initialReconnectSuppressed = true)
+      val gateway = NodeRuntimeGatewayTestFixture(runtime)
+      val methods = setOf("agents.list", "users.self", "sessions.list", "sessions.patch")
+      val caps = setOf(SESSION_UNREAD_ACK_CAPABILITY)
+      var viewer = "one"
+      val visible = "agent:main:visible"
+      var lookupStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+      var releaseLookup = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+      fun reply(run: String) {
+        runtime.chat.handleGatewayEvent("chat", chatTerminalPayload(visible, run, seq = 1, assistantText = run))
+      }
+      gateway.respond = { request ->
+        when (request.method) {
+          "users.self" -> {
+            """{"profile":{"id":"$viewer"}}"""
+          }
+
+          "sessions.list" -> {
+            lookupStarted.complete(Unit)
+            releaseLookup.await()
+            """{"sessions":[{"key":"$visible","sessionId":"v","hiddenFromInvolvingMe":false,"updatedAt":42,"unread":true}]}"""
+          }
+
+          else -> {
+            null
+          }
+        }
+      }
+      try {
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "one" }
+        reply("drop-mid-lookup")
+        lookupStarted.await()
+        runtime.disconnect()
+        releaseLookup.complete(Unit)
+        gateway.await { notificationManager().activeNotifications.size == 1 }
+        val posted = notificationManager().activeNotifications.single().notification
+        assertEquals(1, posted.actions.size)
+        assertNotNull(posted.actions.single().remoteInputs)
+
+        ConversationReplyNotifier.resetForTesting()
+        notificationManager().cancelAll()
+        lookupStarted = kotlinx.coroutines.CompletableDeferred()
+        releaseLookup = kotlinx.coroutines.CompletableDeferred()
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "one" }
+        reply("viewer-switch-mid-lookup")
+        lookupStarted.await()
+        viewer = "two"
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "two" }
+        releaseLookup.complete(Unit)
+        gateway.awaitWire()
+        assertTrue(notificationManager().activeNotifications.isEmpty())
+      } finally {
+        releaseLookup.complete(Unit)
+        gateway.close()
+      }
+    }
+
+  @Test
+  fun privateHistoryKeepsOnlyLastFiveRunsAndClearsOnOpen() {
+    for (i in 1..6) postAssistantReply(target.copy(runId = "run-$i"), "Private $i")
+    val notice = postAssistantReply(target.copy(runId = "run-6"), "Edited")
+    assertEquals(listOf("Private 2", "Private 3", "Private 4", "Private 5", "Edited"), messagingStyle(notice).messages.map { it.text.toString() })
+    assertFalse(notice.publicVersion.extras.containsKey(Notification.EXTRA_MESSAGES))
+    ConversationReplyNotifier(context).cancel(target.toComposerOwner())
+    assertEquals(
+      "Fresh",
+      messagingStyle(postAssistantReply(target, "Fresh"))
+        .messages
+        .single()
+        .text
+        .toString(),
+    )
+  }
 
   @Test
   fun assistantReplyBuildsPrivateConversationNotificationWithRemoteInput() {
@@ -779,6 +939,121 @@ class ConversationNotificationsTest {
     val notice = "Could not queue message for later delivery."
     assertEquals(notice, notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
     assertEquals("$notice\n\nRetry this reply", notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+  }
+
+  @Test
+  fun markReadRequiresCurrentPublicationAndConfirmedReadback() =
+    runBlocking {
+      shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+      val notifier = ConversationReplyNotifier(context)
+      val owner = target.toComposerOwner()
+      var marker: Long? = null
+      var unread = true
+      var applyPatch = false
+      var duringPatch: () -> Unit = {}
+      var patches = 0
+      val lease =
+        GatewaySession.RequestLease(
+          target.gatewayStableId,
+          advertisedMethods = setOf("sessions.patch"),
+          advertisedCapabilities = setOf(SESSION_UNREAD_ACK_CAPABILITY),
+        ) { method, params, _, admit ->
+          when (method) {
+            "sessions.list" -> {
+              assertEquals(JsonPrimitive(true), Json.parseToJsonElement(requireNotNull(params)).jsonObject["involvingMe"])
+              """{"sessions":[{"key":"${target.sessionKey}","agentId":"main","sessionId":"durable","updatedAt":10,"unread":$unread,"markedUnreadAt":$marker,"hiddenFromInvolvingMe":false}]}"""
+            }
+
+            "sessions.patch" -> {
+              admit { patches++ }
+              assertEquals(
+                Json.parseToJsonElement("""{"key":"${target.sessionKey}","agentId":"main","expectedSessionId":"durable","unread":false,"expectedMarkedUnreadAt":$marker}"""),
+                Json.parseToJsonElement(requireNotNull(params)),
+              )
+              if (applyPatch) {
+                unread = false
+                marker = null
+              }
+              duringPatch()
+              """{"ok":true,"key":"${target.sessionKey}"}"""
+            }
+
+            else -> {
+              error(method)
+            }
+          }
+        }
+      val connection = NotificationConnection("viewer", lease) { true }
+
+      suspend fun publish(): Intent {
+        val facts = requireNotNull(connection.session(owner))
+        assertTrue(ConversationReplyNotifier(context).show(owner, target.runId, "Private", connection = connection, facts = facts))
+        val notification = currentNotification()
+        assertEquals(2, notification.actions.size)
+        val action = notification.actions.single { it.semanticAction == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ }
+        assertTrue(action.isAuthenticationRequired)
+        assertTrue(action.actionIntent.isImmutable)
+        assertNull(action.remoteInputs)
+        return shadowOf(action.actionIntent).savedIntent
+      }
+      val stale = publish()
+      val fresh = publish()
+      assertNull(notifier.claim(stale))
+      assertNull(notifier.claim(Intent(fresh).setIdentifier("forged")))
+      assertNull(notifier.claim(Intent(fresh).setData(Uri.parse("openclaw://altered"))))
+      assertNull(notifier.claim(Intent(fresh).apply { removeExtra("ai.openclaw.app.extra.CONVERSATION_PUBLICATION_GENERATION") }))
+      assertNull(notifier.claim(Intent(fresh).putExtra("ai.openclaw.app.extra.CONVERSATION_RUN_ID", "other")))
+      val claim = requireNotNull(notifier.claim(fresh))
+      assertNull(notifier.claim(fresh))
+      assertFalse(notifier.markRead(claim))
+      assertTrue(isPosted(target))
+      val oldMarker = requireNotNull(notifier.claim(publish()))
+      marker = 21
+      assertFalse(notifier.markRead(oldMarker))
+      assertEquals(1, patches)
+      applyPatch = true
+      duringPatch = { postAssistantReply(target.copy(runId = "new"), "Newer") }
+      assertFalse(notifier.markRead(requireNotNull(notifier.claim(publish()))))
+      assertTrue(isPosted(target))
+      unread = true
+      duringPatch = {}
+      assertTrue(notifier.markRead(requireNotNull(notifier.claim(publish()))))
+      assertFalse(isPosted(target))
+      assertEquals(3, patches)
+    }
+
+  @Test
+  fun swipeAndReplyFeedbackClearPrivateLinesWithoutBreakingRecovery() {
+    val first = postAssistantReply(target, "Earlier")
+    val notifier = ConversationReplyNotifier(context)
+    notifier.claim(shadowOf(first.deleteIntent).savedIntent)
+    assertFalse(notifier.show(target.toComposerOwner(), target.runId, "Duplicate"))
+    val second = postAssistantReply(target.copy(runId = "second"), "Second")
+    assertEquals(
+      "Second",
+      messagingStyle(second)
+        .messages
+        .single()
+        .text
+        .toString(),
+    )
+    val reply = replyFrom(second)
+    notifier.beginReply(reply.target)
+    try {
+      notifier.claim(shadowOf(second.deleteIntent).savedIntent)
+      assertTrue(notifier.completeReply(reply, "Draft", ConversationNotificationReplyOutcome.NotAdmitted) { true })
+    } finally {
+      notifier.endReply(reply.target)
+    }
+    val latest = postAssistantReply(target.copy(runId = "third"), "Last")
+    assertEquals(
+      "Last",
+      messagingStyle(latest)
+        .messages
+        .single()
+        .text
+        .toString(),
+    )
   }
 
   private fun postAssistantReply(

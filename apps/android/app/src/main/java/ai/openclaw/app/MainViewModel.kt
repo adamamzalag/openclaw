@@ -1199,6 +1199,32 @@ class MainViewModel internal constructor(
     _requestedHomeDestination.value = destination
   }
 
+  internal fun attentionOpened(owner: ChatComposerOwner? = null) {
+    if (owner == null || isCurrentChatComposerOwner(owner)) runtimeRef.value?.attention?.opened(owner)
+  }
+
+  internal fun openAttentionNotification(target: AttentionTarget) {
+    launchGatewayConnectionOperation { runtime, isCurrent ->
+      when (val selection = runtime.openAttentionTarget(target, isCurrent)) {
+        is GatewayTargetSelection.Selected -> {
+          if (isCurrent() && selection.isCurrent()) {
+            runtime.finishGatewayConnectionOperation(isCurrent, unlessHandedOff = true)
+            requestedSettingsRouteState.value = if (target.owner == null) SettingsRoute.Approvals else null
+            _requestedHomeDestination.value = if (target.owner == null) HomeDestination.Settings else HomeDestination.Chat
+          }
+        }
+
+        GatewayTargetSelection.Unavailable -> {
+          showUnavailableGateway(isCurrent)
+        }
+
+        GatewayTargetSelection.Retired -> {
+          return@launchGatewayConnectionOperation
+        }
+      }
+    }
+  }
+
   internal fun openConversationNotification(target: ConversationNotificationTarget) {
     // Like the picker, an explicit open supersedes older queued UI navigation.
     // Runtime selection separately protects already accepted connections.

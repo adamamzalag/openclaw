@@ -56,6 +56,7 @@ import ai.openclaw.app.gateway.InvokeResult
 import ai.openclaw.app.gateway.NativeControlUiCredential
 import ai.openclaw.app.gateway.NetworkMonitor
 import ai.openclaw.app.gateway.NodeEventSendOutcome
+import ai.openclaw.app.gateway.QuestionRecord
 import ai.openclaw.app.gateway.ReverseProxyBrowserSessions
 import ai.openclaw.app.gateway.browserOrigin
 import ai.openclaw.app.gateway.browserSessionOrigin
@@ -1806,6 +1807,8 @@ class NodeRuntime internal constructor(
   private fun wearProxyBridge(): WearProxyBridge? = (appContext as? NodeApp)?.wearProxyBridge
 
   private fun clearOperatorGatewayState(retirePendingCronRuns: Boolean) {
+    notificationConnection = null
+    attention.discardCandidates()
     invalidateNodeCapabilityApprovalState()
     _serverName.value = null
     _remoteAddress.value = null
@@ -1880,6 +1883,7 @@ class NodeRuntime internal constructor(
     resolvedExecApprovalIds.clear()
     synchronized(execApprovalsStateLock) {
       execApprovalsSnapshotReady = false
+      loadedApprovalKinds.value = emptySet()
       execApprovalExpiryJob?.cancel()
       execApprovalExpiryJob = null
       if (retirePendingCronRuns) {
@@ -2046,6 +2050,109 @@ class NodeRuntime internal constructor(
     chatSessionDeletionListeners.values.forEach { listener -> listener(deletion) }
   }
 
+  @Volatile
+  private var notificationConnection: NotificationConnection? = null
+
+  @Volatile
+  private var notificationGatewayId: String? = null
+
+  @Volatile
+  private var notificationViewer: String? = null
+  private val loadedApprovalKinds = MutableStateFlow<Set<GatewayApprovalKind>>(emptySet())
+  private val notificationQueue = Mutex()
+  private val foregroundRevision = AtomicLong()
+
+  private fun pendingAttention(source: NotificationConnection) = attentionTargets(source, execApprovalInbox.value.approvals, chat.questions.value, gatewayDefaultAgentId.value, mainSessionKey.value)
+
+  internal val attention: AttentionNotifications by lazy {
+    AttentionNotifications(
+      appContext,
+      scope,
+      { notificationConnection },
+      { _isForeground.value },
+      ::pendingAttention,
+      snapshotReady = { kind -> if (kind == null) chat.questionsSnapshotReady.value else kind in loadedApprovalKinds.value },
+    ) { request ->
+      if (request.kind == null) {
+        chat.questions.value.any { it.record.id == request.id && it.record.questions.isNotEmpty() && !it.submitting }
+      } else {
+        execApprovalInbox.value.approvals.any { it.id == request.id && it.kind == request.kind && it.resolvingDecision == null && it.errorText == null }
+      }
+    }
+  }
+
+  private fun selectNotificationGateway(stableId: String) {
+    synchronized(gatewayDataScopeLock) {
+      if (notificationGatewayId != stableId) {
+        retireNotifications()
+        notificationGatewayId = stableId
+      }
+    }
+  }
+
+  private fun retireNotifications() {
+    val gatewayId = notificationGatewayId ?: return
+    notificationConnection = null
+    notificationViewer = null
+    notificationGatewayId = null
+    attention.retire()
+    ConversationReplyNotifier(appContext).retire(gatewayId)
+  }
+
+  private fun publishReply(
+    owner: ChatComposerOwner,
+    runId: String,
+    text: String,
+  ) {
+    if (_isForeground.value) return
+    val revision = foregroundRevision.get()
+    val source = notificationConnection
+    val notifier = ConversationReplyNotifier(appContext)
+    val session = conversationSession(owner)
+
+    fun sameContext(): Boolean =
+      !_isForeground.value && revision == foregroundRevision.get() &&
+        (source == null || (notificationGatewayId == owner.gatewayStableId && notificationViewer == source.viewer))
+
+    fun show(
+      facts: NotificationSession?,
+      connection: NotificationConnection?,
+    ) {
+      notifier.show(owner, runId, text, session, conversationAgentName(owner), connection, facts) {
+        sameContext() && (connection == null || connection === notificationConnection)
+      }
+    }
+    if (source == null) {
+      show(null, null)
+      return
+    }
+    notifier.invalidateMark(owner)
+    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+      notificationQueue.withLock {
+        if (!sameContext()) return@withLock
+        val lookup = source.lookup(owner)
+        if (!sameContext()) return@withLock
+        when (lookup) {
+          NotificationSessionLookup.ConfirmedHiddenOrExcluded -> {
+            return@withLock
+          }
+
+          NotificationSessionLookup.Unavailable -> {
+            show(null, null)
+          }
+
+          is NotificationSessionLookup.Resolved -> {
+            if (!source.isCurrent()) {
+              show(null, null)
+            } else if (session?.sessionId == null || session.sessionId == lookup.facts.sessionId) {
+              show(lookup.facts, source)
+            }
+          }
+        }
+      }
+    }
+  }
+
   private fun conversationSession(owner: ChatComposerOwner): ChatSessionEntry? {
     if (owner.gatewayStableId != chatCacheGatewayId()) return null
     return chat.sessions.value.firstOrNull { it.key == owner.sessionKey && it.ownerAgentId == owner.agentId }
@@ -2096,18 +2203,7 @@ class NodeRuntime internal constructor(
           recordModelRecent = prefs::recordModelRecent,
           onSessionDeleted = ::publishChatSessionDeletion,
           onOfflineDefaultAgentRestored = { prepareMainSessionKey(it, MainSessionUpdate.Sync) },
-          onAssistantReplyFinalized = { owner, runId, text ->
-            if (!_isForeground.value) {
-              ConversationReplyNotifier(appContext).show(
-                owner,
-                runId,
-                text,
-                session = conversationSession(owner),
-                agentDisplayName = conversationAgentName(owner),
-                isCurrent = { !_isForeground.value },
-              )
-            }
-          },
+          onAssistantReplyFinalized = ::publishReply,
         )
       }
 
@@ -3155,7 +3251,11 @@ class NodeRuntime internal constructor(
 
     if (mode == NodeRuntimeMode.Live) {
       invalidateVoiceWakeWordsForGateway()
+      runCatching { attention.sweep() }
       scope.launch { clearOpenConversationNotifications() }
+      scope.launch {
+        combine(execApprovalInbox, chat.questions, loadedApprovalKinds, chat.questionsSnapshotReady) { _, _, _, _ -> Unit }.collect { attention.reconcile() }
+      }
       scope.launch {
         mobileUiHandler.isConnected.collect { connected ->
           if (connected == lastMobileUiConnected) return@collect
@@ -3234,6 +3334,10 @@ class NodeRuntime internal constructor(
       synchronized(gatewayLifecycleIntentLock) {
         (_isForeground.value != value).also {
           _isForeground.value = value
+          if (it && value) {
+            foregroundRevision.incrementAndGet()
+            attention.discardCandidates()
+          }
           if (!value) {
             foregroundDiscoveryReconnectId = null
             disconnectSecondaryGatewayConnections()
@@ -5316,6 +5420,7 @@ class NodeRuntime internal constructor(
     if (!isCurrentConnectAttempt(connectAttemptId)) return
     connectWithAuth(endpoint = endpoint, auth = auth) {
       acceptedConnectAttempt.value?.browserTrust?.complete(true)
+      selectNotificationGateway(endpoint.stableId)
       connectedEndpoint = endpoint
       connectingEndpoint = null
       updateStatus {
@@ -5558,6 +5663,9 @@ class NodeRuntime internal constructor(
   }
 
   private suspend fun clearGatewayChat(stableId: String) {
+    synchronized(gatewayDataScopeLock) {
+      if (notificationGatewayId == stableId) retireNotifications()
+    }
     chat.clearGatewayCache(stableId) {
       clientDatabases.commitGatewayRemoval(stableId, requireCacheRemoval = true)
       externalTranscriptCache?.clearGateway(stableId)
@@ -5811,6 +5919,7 @@ class NodeRuntime internal constructor(
 
   private fun recordConnectedGateway() {
     val endpoint = connectedEndpoint ?: return
+    selectNotificationGateway(endpoint.stableId)
     registerGateway(endpoint)
     prefs.gatewayRegistry.markConnected(endpoint.stableId, System.currentTimeMillis())
   }
@@ -6068,6 +6177,24 @@ class NodeRuntime internal constructor(
       canAdmit = canAdmit,
     )
 
+  internal suspend fun openAttentionTarget(
+    target: AttentionTarget,
+    isCurrent: () -> Boolean,
+  ): GatewayTargetSelection {
+    val source = notificationConnection ?: return GatewayTargetSelection.Retired
+
+    fun valid() = isCurrent() && source === notificationConnection && pendingAttention(source)[target.request] == target
+    if (!valid() || !source.isCurrent()) return GatewayTargetSelection.Retired
+    val selection = switchToGateway(target.gateway, isCurrent)
+    if (selection !is GatewayTargetSelection.Selected) return selection
+    if (!selection.awaitReady()) return GatewayTargetSelection.Unavailable
+    target.owner?.let { owner ->
+      if (runCatching { source.session(owner) }.getOrNull() == null) return GatewayTargetSelection.Unavailable
+      if (!valid() || !selection.isCurrent() || !selection.selectSession(owner.sessionKey, owner.agentId, ::valid)) return GatewayTargetSelection.Retired
+    }
+    return if (valid() && source.isCurrent()) selection else GatewayTargetSelection.Retired
+  }
+
   internal suspend fun openConversationNotificationTarget(
     target: ConversationNotificationTarget,
     isCurrent: () -> Boolean,
@@ -6274,6 +6401,10 @@ class NodeRuntime internal constructor(
     if (wearRealtimeTalkControllerLazy.isInitialized()) {
       wearRealtimeTalkController.handleGatewayEvent(event, payloadJson)
     }
+    if (event == "question.requested" && payloadJson != null) {
+      val record = runCatching { json.decodeFromString<QuestionRecord>(payloadJson) }.getOrNull()
+      if (record?.status == "pending") attention.requested(AttentionRequest(null, record.id, record.createdAtMs), record.expiresAtMs)
+    }
     chat.handleGatewayEvent(event, payloadJson)
     if (event == "chat" && !payloadJson.isNullOrBlank()) {
       runCatching { json.parseToJsonElement(payloadJson) }
@@ -6441,6 +6572,10 @@ class NodeRuntime internal constructor(
         if (kind != GatewayApprovalKind.Exec && captureGatewayMethods().approvalRpcFamily != GatewayApprovalRpcFamily.Canonical) return
         val approvalId = parseExecApprovalEventId(payloadJson)
         val discovered = payloadJson?.let { runCatching { parseGatewayExecApprovalListEntry(json.parseToJsonElement(it), kind) }.getOrNull() }
+        val origin = captureGatewayDataScope() ?: return
+        if (discovered != null && discovered.createdAtMs != null && discovered.expiresAtMs != null) {
+          attention.requested(AttentionRequest(kind, discovered.id, discovered.createdAtMs), discovered.expiresAtMs)
+        }
         approvalId?.let { id ->
           resolvedExecApprovalIds.remove(id)
           synchronized(execApprovalsStateLock) {
@@ -6450,16 +6585,18 @@ class NodeRuntime internal constructor(
           }
         }
         scope.launch {
+          if (!isGatewayDataScopeCurrent(origin)) return@launch
           if (approvalId == null) {
             refreshExecApprovalsFromGateway()
           } else {
-            refreshExecApprovalFromGateway(approvalId, discovered)
+            refreshExecApprovalFromGateway(approvalId, discovered, origin)
           }
         }
       }
 
       "exec.approval.resolved", "plugin.approval.resolved", "openclaw.approval.resolved" -> {
         val approvalId = parseExecApprovalEventId(payloadJson) ?: return
+        attention.resolved(kind, approvalId)
         val methodsSnapshot = captureGatewayMethods()
         when (methodsSnapshot.approvalRpcFamily) {
           GatewayApprovalRpcFamily.Canonical -> {
@@ -7195,7 +7332,21 @@ class NodeRuntime internal constructor(
           ?.get("id")
           .asStringOrNull()
       lease.commitIfCurrent {
-        publishGatewayData(gatewayScope) { chat.setReactionViewerId(profileId) }
+        publishGatewayData(gatewayScope) {
+          if (profileId.isNullOrBlank()) return@publishGatewayData
+          if (notificationViewer != null && notificationViewer != profileId) retireNotifications()
+          notificationGatewayId = gatewayScope.stableId
+          notificationViewer = profileId
+          if (notificationConnection?.isCurrent() != true) {
+            val revision = gatewayMethodsEpoch.value
+            notificationConnection =
+              NotificationConnection(profileId, lease) {
+                notificationConnection?.lease === lease && notificationConnection?.viewer == profileId && gatewayMethodsEpoch.value == revision && isGatewayDataScopeCurrent(gatewayScope)
+              }
+            attention.reconcile()
+          }
+          chat.setReactionViewerId(profileId)
+        }
       }
       profileId
     } catch (cancelled: CancellationException) {
@@ -8482,6 +8633,7 @@ class NodeRuntime internal constructor(
       // always come from the canonical reviewer projection.
       val discovered = mutableListOf<GatewayExecApprovalSummary>()
       val failedKinds = mutableSetOf<GatewayApprovalKind>()
+      val loadedKinds = mutableSetOf<GatewayApprovalKind>()
       for (kind in GatewayApprovalKind.entries) {
         if (!isGatewayDataScopeCurrent(gatewayScope)) return
         val method = "${kind.eventPrefix}.approval.list"
@@ -8489,6 +8641,7 @@ class NodeRuntime internal constructor(
         try {
           val res = requestGatewayData(gatewayScope, method, "{}")
           discovered += parseGatewayExecApprovalListPayload(res, json, kind)
+          loadedKinds += kind
         } catch (err: CancellationException) {
           throw err
         } catch (_: Throwable) {
@@ -8523,7 +8676,7 @@ class NodeRuntime internal constructor(
               (lookup as? GatewayExecApprovalSnapshot.Pending)
                 ?.summary
                 ?.takeIf { it.kind == row.kind }
-                ?.copy(sessionKey = row.sessionKey ?: existing[row.id]?.sessionKey)
+                ?.withAttribution(row, existing[row.id])
                 ?: row.copy(errorText = execApprovalLoadDetailsFailureMessage())
             val current = existing[row.id]
             val pendingWrite = pendingExecApprovalWrite(row.id, gatewayScope.stableId)
@@ -8551,6 +8704,7 @@ class NodeRuntime internal constructor(
         rows = rows,
         terminalApprovals = terminalApprovals,
         failedKinds = failedKinds,
+        loadedKinds = loadedKinds,
       )
     } catch (err: CancellationException) {
       throw err
@@ -8573,8 +8727,9 @@ class NodeRuntime internal constructor(
   private suspend fun refreshExecApprovalFromGateway(
     id: String,
     discovered: GatewayExecApprovalSummary? = null,
+    origin: GatewayDataScope? = captureGatewayDataScope(),
   ) {
-    val gatewayScope = captureGatewayDataScope() ?: return
+    val gatewayScope = origin ?: return
     if (!operatorConnected) return
     if (id in resolvedExecApprovalIds) return
     try {
@@ -8585,7 +8740,7 @@ class NodeRuntime internal constructor(
           gatewayScope = gatewayScope,
           methodsSnapshot = methodsSnapshot,
           id = id,
-          createdAtMs = current?.createdAtMs ?: discovered?.createdAtMs ?: System.currentTimeMillis(),
+          createdAtMs = discovered?.createdAtMs ?: current?.createdAtMs ?: System.currentTimeMillis(),
         )
       when (lookup) {
         is GatewayExecApprovalSnapshot.Pending -> {
@@ -8595,8 +8750,7 @@ class NodeRuntime internal constructor(
               invalidateExecApprovalRefreshes()
               val pendingWrite = pendingExecApprovalWrite(id, gatewayScope.stableId)
               upsertExecApproval(
-                lookup.summary.copy(
-                  sessionKey = discovered?.sessionKey ?: current?.sessionKey ?: lookup.summary.sessionKey,
+                lookup.summary.withAttribution(discovered, current).copy(
                   resolvingDecision = current?.resolvingDecision ?: pendingWrite?.decision,
                   errorText =
                     current?.errorText
@@ -8904,11 +9058,18 @@ class NodeRuntime internal constructor(
             invalidateExecApprovalRefreshes()
             pendingExecApprovalWrites.remove(pendingWrite.id)
             val row =
-              snapshot.summary.copy(
-                sessionKey = pendingWrite.sessionKey ?: snapshot.summary.sessionKey,
-                resolvingDecision = null,
-                errorText = execApprovalStillPendingMessage(),
-              )
+              snapshot.summary
+                .withAttribution(
+                  null,
+                  snapshot.summary.copy(
+                    kind = pendingWrite.kind,
+                    createdAtMs = pendingWrite.createdAtMs,
+                    sessionKey = pendingWrite.sessionKey,
+                  ),
+                ).copy(
+                  resolvingDecision = null,
+                  errorText = execApprovalStillPendingMessage(),
+                )
             val retained = mutableExecApprovalInbox.value.approvals.filterNot { it.id == pendingWrite.id }
             val nextRows =
               (retained + row)
@@ -8999,8 +9160,7 @@ class NodeRuntime internal constructor(
           if (replaced) {
             rows.map { current ->
               if (current.id == row.id) {
-                row.copy(
-                  sessionKey = row.sessionKey ?: current.sessionKey,
+                row.withAttribution(null, current).copy(
                   resolvingDecision = current.resolvingDecision ?: row.resolvingDecision,
                   errorText = current.errorText ?: row.errorText,
                 )
@@ -9047,6 +9207,7 @@ class NodeRuntime internal constructor(
     rows: List<GatewayExecApprovalSummary>,
     terminalApprovals: List<GatewayExecApprovalSnapshot.Terminal>,
     failedKinds: Set<GatewayApprovalKind>,
+    loadedKinds: Set<GatewayApprovalKind>,
   ) {
     publishGatewayData(gatewayScope) {
       synchronized(execApprovalsStateLock) {
@@ -9074,6 +9235,7 @@ class NodeRuntime internal constructor(
               errorText = if (failedKinds.isEmpty()) null else execApprovalLoadFailureMessage(),
             )
           }
+          loadedApprovalKinds.value = loadedKinds
           scheduleExecApprovalExpiryPrune(nextRows)
         }
       }

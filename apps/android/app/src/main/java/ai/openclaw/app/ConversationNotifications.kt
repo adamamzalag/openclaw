@@ -56,7 +56,7 @@ private const val notificationIntentReplyPath = "reply-v2"
 private const val legacyNotificationIntentReplyPath = "reply"
 private const val conversationChannelGroupId = "openclaw.chat.group"
 private const val conversationChannelId = "openclaw.chat.replies"
-private const val conversationAttentionChannelId = "openclaw.chat.attention"
+internal const val conversationAttentionChannelId = "openclaw.chat.attention"
 private const val conversationNotificationId = 1
 private const val conversationNotificationTagPrefix = "openclaw.chat."
 private const val conversationShortcutPrefix = "openclaw-chat-"
@@ -69,6 +69,8 @@ private const val maxPendingConversationLaunches = 32
 private const val conversationLaunchRequestCode = 0
 private const val conversationReplyRequestCode = 1
 private const val conversationGenerationRequestCode = 2
+private const val actionMarkRead = "ai.openclaw.app.action.MARK_READ_CONVERSATION_NOTIFICATION"
+private const val actionDismiss = "ai.openclaw.app.action.DISMISS_CONVERSATION_NOTIFICATION"
 
 internal data class ConversationNotificationTarget(
   val gatewayStableId: String,
@@ -229,7 +231,7 @@ private fun String?.validLaunchToken(): String? {
     ?.takeIf { normalized -> normalized == value }
 }
 
-private fun fullStableDigest(vararg parts: String): String {
+internal fun fullStableDigest(vararg parts: String): String {
   val digest = MessageDigest.getInstance("SHA-256")
   parts.forEach { part ->
     digest.update(part.toByteArray(Charsets.UTF_8))
@@ -356,6 +358,36 @@ private suspend fun boundedConversationReplyStep(
     null
   }
 
+private data class NotificationLine(
+  val runId: String,
+  val text: String,
+  val timestamp: Long,
+)
+
+internal class ConversationPublication(
+  val target: ConversationNotificationTarget,
+  val generation: PendingIntent,
+  val connection: NotificationConnection?,
+  val session: NotificationSession?,
+  val nonce: String = UUID.randomUUID().toString(),
+) {
+  var claimed = false
+  var retired = false
+}
+
+private data class ConversationHistoryKey(
+  val owner: ChatComposerOwner,
+  val viewer: String?,
+  val sessionId: String?,
+)
+
+private data class ConversationHistory(
+  val publication: ConversationPublication,
+  val key: ConversationHistoryKey,
+  val lines: List<NotificationLine>,
+  val seen: List<String>,
+)
+
 internal class ConversationReplyNotifier(
   private val context: Context,
 ) {
@@ -365,14 +397,42 @@ internal class ConversationReplyNotifier(
     assistantText: String,
     session: ChatSessionEntry? = null,
     agentDisplayName: String? = null,
+    connection: NotificationConnection? = null,
+    facts: NotificationSession? = null,
     isCurrent: () -> Boolean = { true },
   ): Boolean =
     synchronized(publicationLock) {
       val target = ConversationNotificationTarget.from(owner, runId) ?: return@synchronized false
       val text = assistantText.trim().takeIf(String::isNotEmpty) ?: return@synchronized false
       if (!isCurrent() || !canPostNotifications()) return@synchronized false
+      val sessionId = facts?.sessionId ?: session?.sessionId
+      val key = ConversationHistoryKey(owner, connection?.viewer, sessionId)
+      val isStillPosted =
+        runCatching {
+          notificationManager().activeNotifications.any {
+            it.tag == target.notificationTag && it.id == conversationNotificationId
+          }
+        }.getOrDefault(false)
+      val prior =
+        histories[target.conversationDigest]?.takeIf {
+          isStillPosted && it.key == key
+        }
+      val lines = prior?.lines.orEmpty().toMutableList()
+      val index = lines.indexOfFirst { it.runId == target.runId }
+      if (index < 0 && (target.runId in prior?.seen.orEmpty() || target.runId in dismissedRuns[key].orEmpty())) {
+        return@synchronized false
+      }
+      val bounded = text.take(2_048)
+      val preview = bounded.substring(0, bounded.offsetByCodePoints(0, minOf(1_024, bounded.codePointCount(0, bounded.length))))
+      if (index < 0) {
+        lines.add(NotificationLine(target.runId, preview, System.currentTimeMillis()))
+      } else {
+        lines[index] = lines[index].copy(text = preview)
+      }
+      val history = lines.takeLast(5)
       val agentName = agentDisplayName?.trim()?.takeIf(String::isNotEmpty) ?: nativeString("OpenClaw")
       val generation = checkNotNull(publicationGeneration(target, PendingIntent.FLAG_CANCEL_CURRENT))
+      val publication = ConversationPublication(target, generation, connection, facts)
       try {
         val contentIntent = contentPendingIntent(target)
         val assistant = assistantPerson(agentName)
@@ -382,19 +442,40 @@ internal class ConversationReplyNotifier(
             .MessagingStyle(Person.Builder().setName(nativeString("You")).build())
             .setConversationTitle(title)
             .setGroupConversation(false)
-            .addMessage(text, System.currentTimeMillis(), assistant)
+        history.forEach { style.addMessage(it.text, it.timestamp, assistant) }
         runCatching { ensureConversationShortcut(target, title, assistant) }
         post(
           target,
           baseBuilder(target, title, contentIntent, generation)
             .setStyle(style)
-            .setContentText(text)
+            .setContentText(history.last().text)
+            .setDeleteIntent(publicationIntent(publication, dismiss = true))
             .addPerson(assistant)
             .addAction(replyAction(target, generation))
-            .build(),
+            .apply {
+              if (connection?.supportsMarkRead == true && facts?.owner == owner && facts.unread == true && facts.updatedAt != null) {
+                addAction(
+                  NotificationCompat.Action
+                    .Builder(0, nativeString("Mark as read"), publicationIntent(publication))
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+                    .setAuthenticationRequired(true)
+                    .setAllowGeneratedReplies(false)
+                    .build(),
+                )
+              }
+            }.build()
+            .apply {
+              // MessagingStyle may choose an earlier line for the collapsed summary when timestamps tie.
+              extras.putCharSequence(Notification.EXTRA_TEXT, history.last().text)
+            },
         )
+        histories.remove(target.conversationDigest)
+        histories[target.conversationDigest] =
+          ConversationHistory(publication, key, history, (prior?.seen.orEmpty() + target.runId).distinct().takeLast(32))
+        if (histories.size > 64) histories.remove(histories.keys.first())
         true
       } catch (err: Throwable) {
+        histories.remove(target.conversationDigest)
         // Cancel only this token: cancelling an obsolete token can remove its replacement's lookup key.
         if (generation == publicationGeneration(target, PendingIntent.FLAG_NO_CREATE)) generation.cancel()
         throw err
@@ -408,6 +489,8 @@ internal class ConversationReplyNotifier(
     synchronized(publicationLock) {
       val target = ConversationNotificationTarget.from(owner, runId = "any") ?: return
       if (!isCurrent()) return
+      // Reading the conversation ends its message history even while a Reply still holds the notice.
+      histories.remove(target.conversationDigest)
       val generation = publicationGeneration(target, PendingIntent.FLAG_NO_CREATE)
       val replies = repliesInFlight[target.conversationDigest]
       if (replies == null) {
@@ -463,6 +546,7 @@ internal class ConversationReplyNotifier(
       if (!isCurrent() || generation != publicationGeneration(target, PendingIntent.FLAG_NO_CREATE)) {
         return@synchronized false
       }
+      histories.remove(target.conversationDigest)
       if (!canPostNotifications()) return@synchronized false
       val contentIntent = contentPendingIntent(target)
       val text =
@@ -489,6 +573,86 @@ internal class ConversationReplyNotifier(
       )
       true
     }
+
+  private fun publicationIntent(
+    publication: ConversationPublication,
+    dismiss: Boolean = false,
+  ): PendingIntent {
+    val intent =
+      Intent(context, ConversationMarkReadReceiver::class.java)
+        .setAction(if (dismiss) actionDismiss else actionMarkRead)
+        .setData(conversationNotificationIntentData(if (dismiss) "dismiss-v1" else "mark-read-v1", publication.target))
+        .setIdentifier(publication.nonce)
+        .putConversationTarget(publication.target)
+        .putExtra(extraPublicationGeneration, publication.generation)
+    return PendingIntent.getBroadcast(context, if (dismiss) 4 else 3, intent, PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE)
+  }
+
+  fun invalidateMark(owner: ChatComposerOwner) {
+    val digest = ConversationNotificationTarget.from(owner, "any")?.conversationDigest ?: return
+    synchronized(publicationLock) { histories[digest]?.publication?.retired = true }
+  }
+
+  fun retire(gatewayId: String) {
+    synchronized(publicationLock) {
+      val owners =
+        (
+          histories.values.map { it.key.owner } +
+            dismissedRuns.keys.map { it.owner }
+        ).filter { it.gatewayStableId == gatewayId }.toSet()
+      dismissedRuns.keys.removeAll { it.owner.gatewayStableId == gatewayId }
+      owners.forEach { owner ->
+        val target = ConversationNotificationTarget.from(owner, "any") ?: return@forEach
+        histories.remove(target.conversationDigest)
+        publicationGeneration(target, PendingIntent.FLAG_NO_CREATE)?.cancel()
+        notificationManager().cancel(target.notificationTag, conversationNotificationId)
+      }
+    }
+  }
+
+  fun claim(intent: Intent): ConversationPublication? =
+    synchronized(publicationLock) {
+      val dismiss = intent.action == actionDismiss
+      if (!dismiss && intent.action != actionMarkRead) return null
+      val target = intent.readConversationTarget() ?: return null
+      val publication = histories[target.conversationDigest]?.publication ?: return null
+      if (publication.target != target || publication.nonce != intent.identifier) return null
+      if (intent.data != conversationNotificationIntentData(if (dismiss) "dismiss-v1" else "mark-read-v1", target)) return null
+      if (IntentCompat.getParcelableExtra(intent, extraPublicationGeneration, PendingIntent::class.java) != publication.generation) return null
+      if (publicationGeneration(target, PendingIntent.FLAG_NO_CREATE) != publication.generation) return null
+      if (dismiss) {
+        histories.remove(target.conversationDigest)?.let { dismissed ->
+          val runs = dismissedRuns.remove(dismissed.key) ?: linkedSetOf()
+          runs.addAll(dismissed.seen)
+          while (runs.size > 32) runs.remove(runs.first())
+          dismissedRuns[dismissed.key] = runs
+          if (dismissedRuns.size > 64) dismissedRuns.remove(dismissedRuns.keys.first())
+        }
+        return null
+      }
+      if (publication.retired || publication.claimed || publication.session == null || publication.connection?.supportsMarkRead != true) return null
+      publication.claimed = true
+      publication
+    }
+
+  suspend fun markRead(publication: ConversationPublication): Boolean {
+    val connection = publication.connection ?: return false
+    val target = publication.target
+
+    fun admit(effect: () -> Unit): Boolean =
+      synchronized(publicationLock) {
+        if (publication.retired || !publication.claimed || histories[target.conversationDigest]?.publication !== publication ||
+          publication.generation != publicationGeneration(target, PendingIntent.FLAG_NO_CREATE) ||
+          target.conversationDigest in repliesInFlight
+        ) {
+          return false
+        }
+        effect()
+        true
+      }
+    if (!connection.markRead(publication.session ?: return false, ::admit) || !connection.isCurrent()) return false
+    return admit { cancel(target.toComposerOwner()) }
+  }
 
   private fun post(
     target: ConversationNotificationTarget,
@@ -632,7 +796,7 @@ internal class ConversationReplyNotifier(
     return context.hasPermission(Manifest.permission.POST_NOTIFICATIONS)
   }
 
-  private fun ensureChannels() {
+  internal fun ensureChannels() {
     val manager = notificationManager()
     manager.createNotificationChannelGroup(NotificationChannelGroup(conversationChannelGroupId, nativeString("Chats")))
     manager.createNotificationChannels(
@@ -666,12 +830,38 @@ internal class ConversationReplyNotifier(
     var deferredCancel: DeferredCancel? = null
   }
 
-  private companion object {
+  companion object {
     // Android enqueues notifications asynchronously; rotate and check generations in the same owner as every effect.
-    val publicationLock = Any()
+    private val publicationLock = Any()
+    private val histories = linkedMapOf<String, ConversationHistory>()
+    private val dismissedRuns = linkedMapOf<ConversationHistoryKey, LinkedHashSet<String>>()
 
     // Guarded by publicationLock.
-    val repliesInFlight = mutableMapOf<String, RepliesInFlight>()
+    private val repliesInFlight = mutableMapOf<String, RepliesInFlight>()
+
+    internal fun resetForTesting() {
+      synchronized(publicationLock) {
+        histories.clear()
+        dismissedRuns.clear()
+        repliesInFlight.clear()
+      }
+    }
+  }
+}
+
+class ConversationMarkReadReceiver : BroadcastReceiver() {
+  override fun onReceive(
+    context: Context,
+    intent: Intent,
+  ) {
+    val notifier = ConversationReplyNotifier(context.applicationContext)
+    val publication = runCatching { notifier.claim(intent) }.getOrNull() ?: return
+    val app = context.applicationContext as? NodeApp ?: return
+    val pending = goAsync()
+    app
+      .launchRuntimeTask {
+        runCatching { withTimeoutOrNull(5_000) { notifier.markRead(publication) } }
+      }.invokeOnCompletion { pending.finish() }
   }
 }
 

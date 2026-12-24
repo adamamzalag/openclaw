@@ -49,7 +49,22 @@ data class GatewayExecApprovalSummary(
   val externalResolutionLabel: String? = null,
   val externalResolutionDecisions: List<String> = emptyList(),
   val scope: GatewayApprovalScope? = null,
+  val conflictingSession: Boolean = false,
 )
+
+// Discovery can supply missing attribution, but cannot redirect a canonical review or a reused id.
+internal fun GatewayExecApprovalSummary.withAttribution(
+  discovery: GatewayExecApprovalSummary?,
+  previous: GatewayExecApprovalSummary?,
+): GatewayExecApprovalSummary {
+  val matching =
+    listOfNotNull(this, discovery, previous).filter {
+      it.id == id && it.kind == kind && createdAtMs != null && it.createdAtMs == createdAtMs
+    }
+  val routes = matching.mapNotNull { it.sessionKey }.distinct()
+  val conflict = conflictingSession || routes.size > 1
+  return copy(sessionKey = routes.singleOrNull()?.takeUnless { conflict }, conflictingSession = conflict)
+}
 
 internal data class GatewayExecApprovalInboxState(
   val approvals: List<GatewayExecApprovalSummary> = emptyList(),

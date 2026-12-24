@@ -121,9 +121,7 @@ class NodeApp : Application() {
    */
   fun peekRuntime(): NodeRuntime? = synchronized(runtimeLock) { runtimeInstance }
 
-  internal fun launchRuntimeTask(block: suspend () -> Unit) {
-    runtimeScope.launch { block() }
-  }
+  internal fun launchRuntimeTask(block: suspend () -> Unit) = runtimeScope.launch { block() }
 
   /** Clears pairing auth without racing lazy process-runtime construction. */
   suspend fun resetGatewaySetupAuth(stableId: String): Boolean {
