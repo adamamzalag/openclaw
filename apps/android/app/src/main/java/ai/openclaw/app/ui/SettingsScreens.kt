@@ -176,6 +176,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -583,6 +584,12 @@ private fun ApprovalsSettingsScreen(
   val pendingRunCount by viewModel.pendingRunCount.collectAsState()
   val issueCount = inbox.approvals.count { it.errorText != null } + pendingToolCalls.count { it.isError == true }
 
+  val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow
+    .collectAsState()
+  val windowFocused = LocalWindowInfo.current.isWindowFocused
+  LaunchedEffect(lifecycle, windowFocused, inbox.approvals) {
+    if (lifecycle.isAtLeast(Lifecycle.State.RESUMED) && windowFocused) viewModel.approvalsOpened()
+  }
   SettingsRefreshOnConnect(isConnected) { viewModel.refreshExecApprovals() }
 
   SettingsDetailFrame(subtitle = nativeString("Review actions that need your attention."), route = SettingsRoute.Approvals, onBack = onBack) {
@@ -1036,7 +1043,7 @@ private fun playVoiceSetupTone() {
   Handler(Looper.getMainLooper()).postDelayed({ tone.release() }, 300L)
 }
 
-private const val NOTIFICATION_PICKER_RESULT_LIMIT = 40
+internal const val NOTIFICATION_PICKER_RESULT_LIMIT = 40
 
 @Composable
 private fun NotificationSettingsScreen(
@@ -1175,6 +1182,7 @@ private fun NotificationSettingsScreen(
         },
       )
     }
+    ChatNotificationSettingsSection(viewModel = viewModel, sessions = sessions)
   }
 }
 
@@ -1184,6 +1192,11 @@ private fun subagentTitle(key: String): String? {
   val shortId = token.take(8).uppercase(Locale.ROOT)
   return nativeString("Subagent · \$shortId", shortId)
 }
+
+internal fun notificationThreadTitle(session: ChatSessionEntry): String =
+  sessionPresentationTitle(session) {
+    if (isHomeSession(session.key, session)) nativeString("Main thread") else subagentTitle(session.key) ?: session.key
+  }
 
 private val uuidPattern = Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
@@ -1195,12 +1208,7 @@ private fun NotificationDestinationPanel(
 ) {
   var expanded by remember { mutableStateOf(false) }
   val mainThread = nativeString("Main thread")
-  val threadTitle: (ChatSessionEntry) -> String = { session ->
-    sessionPresentationTitle(session) {
-      if (isHomeSession(session.key, session)) mainThread else subagentTitle(session.key) ?: session.key
-    }
-  }
-  val selectedTitle = selectedKey?.let { key -> sessions.firstOrNull { it.key == key }?.let(threadTitle) ?: key }
+  val selectedTitle = selectedKey?.let { key -> sessions.firstOrNull { it.key == key }?.let(::notificationThreadTitle) ?: key }
   ClawPanel(verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
     Text(text = nativeString("Send Alerts To"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
     Text(text = selectedTitle ?: mainThread, style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
@@ -1217,7 +1225,7 @@ private fun NotificationDestinationPanel(
           onDismissRequest = { expanded = false },
           items =
             sessions.map { session ->
-              FoldAwareMenuItem(session.key, threadTitle(session), {
+              FoldAwareMenuItem(session.key, notificationThreadTitle(session), {
                 expanded = false
                 onSelectedKeyChange(session.key)
               })
@@ -2441,7 +2449,7 @@ private fun AppLanguageRow(
 }
 
 @Composable
-private fun SettingsSelectionCheck() {
+internal fun SettingsSelectionCheck() {
   Icon(
     imageVector = Icons.Default.Check,
     contentDescription = nativeString("Selected"),
@@ -2954,7 +2962,7 @@ private fun ExecApprovalContext(approval: GatewayExecApprovalSummary) {
 }
 
 @Composable
-private fun ExecApprovalCard(
+internal fun ExecApprovalCard(
   approval: GatewayExecApprovalSummary,
   onResolve: (String, String) -> Unit,
 ) {
@@ -3532,7 +3540,7 @@ internal fun SettingsTogglePanel(rows: List<SettingsToggleRow>) {
 }
 
 @Composable
-private fun SettingsToggleListRow(row: SettingsToggleRow) {
+internal fun SettingsToggleListRow(row: SettingsToggleRow) {
   Row(
     modifier =
       Modifier

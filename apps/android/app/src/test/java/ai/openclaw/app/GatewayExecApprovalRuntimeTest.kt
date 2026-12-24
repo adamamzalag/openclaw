@@ -62,6 +62,32 @@ class GatewayExecApprovalRuntimeTest {
   }
 
   @Test
+  fun fullRefreshRetainsCanonicalOnlySourceSession() =
+    runBlocking {
+      val gateway = createGateway(unifiedMethods)
+      val detail = Json.parseToJsonElement(approval("pending", null, "approval-1")).jsonObject
+      val attributed = JsonObject(detail + ("sourceSessionKey" to JsonPrimitive("agent:main:private")))
+      gateway.respond = {
+        when (it.method) {
+          "exec.approval.list" -> """[{"id":"approval-1","createdAtMs":100,"expiresAtMs":4000000000000}]"""
+          "approval.get" -> """{"approval":$attributed}"""
+          else -> null
+        }
+      }
+      gateway.runtime.refreshExecApprovals()
+      waitUntil {
+        gateway.runtime.execApprovalInbox.value.approvals
+          .isNotEmpty()
+      }
+      assertEquals(
+        "agent:main:private",
+        gateway.runtime.execApprovalInbox.value.approvals
+          .single()
+          .sessionKey,
+      )
+    }
+
+  @Test
   fun globalApprovalKindsKeepSessionAttributionAcrossDetailRefreshAndResolve() =
     runBlocking {
       val gateway = createGateway(unifiedMethods + setOf("plugin.approval.list", "openclaw.approval.list"))

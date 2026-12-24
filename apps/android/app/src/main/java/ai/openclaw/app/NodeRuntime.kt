@@ -56,6 +56,7 @@ import ai.openclaw.app.gateway.InvokeResult
 import ai.openclaw.app.gateway.NativeControlUiCredential
 import ai.openclaw.app.gateway.NetworkMonitor
 import ai.openclaw.app.gateway.NodeEventSendOutcome
+import ai.openclaw.app.gateway.QuestionRecord
 import ai.openclaw.app.gateway.ReverseProxyBrowserSessions
 import ai.openclaw.app.gateway.browserOrigin
 import ai.openclaw.app.gateway.browserSessionOrigin
@@ -190,6 +191,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -216,6 +218,7 @@ private const val CRON_JOBS_MAX_PAGES = 100
 private const val CRON_JOBS_MAX_COUNT = CRON_JOBS_PAGE_SIZE * CRON_JOBS_MAX_PAGES
 private const val USAGE_INCOMPLETE_RETRY_DELAY_MS = 5_000L
 private const val USAGE_INCOMPLETE_RETRY_LIMIT = 3
+private const val CHAT_NOTIFICATION_CHECK_TIMEOUT_MS = 5_000L
 private const val OperatorAdminScope = "operator.admin"
 private const val OperatorPairingScope = "operator.pairing"
 private const val OperatorReadScope = "operator.read"
@@ -1210,6 +1213,37 @@ class NodeRuntime internal constructor(
   @Volatile
   private var appearancePreferenceScopeOwner: GatewayAppearanceScopeOwner? = null
 
+  private class ChatNotificationViewerOwner(
+    val scope: ChatNotificationScope,
+    val lease: GatewaySession.RequestLease,
+    val involvement: ChatNotificationInvolvementTracker,
+  )
+
+  /** The connection and viewer that were current when an event arrived. */
+  internal class ChatNotificationOrigin(
+    val lease: GatewaySession.RequestLease,
+    val viewerGeneration: Long,
+  )
+
+  private val chatNotificationViewerMutex = Mutex()
+
+  // The fair lock keeps alerts in arrival order.
+  private val replyNotificationMutex = Mutex()
+
+  @Volatile
+  private var chatNotificationViewerOwner: ChatNotificationViewerOwner? = null
+
+  @Volatile
+  private var chatNotificationViewerGeneration = 0L
+
+  @Volatile
+  private var chatNotificationActiveLease: GatewaySession.RequestLease? = null
+
+  @Volatile
+  private var sessionEventsLease: GatewaySession.RequestLease? = null
+  private val chatNotificationSettingsState = MutableStateFlow<ChatNotificationSettings?>(null)
+  internal val chatNotificationSettings: StateFlow<ChatNotificationSettings?> = chatNotificationSettingsState.asStateFlow()
+
   private val appearancePreferenceRefreshGuard = LatestGatewayRefreshGuard()
   private val appearancePreferenceWriteMutexes = appearancePreferenceKeys.associateWith { Mutex() }
   private val _modelCatalog = MutableStateFlow<List<GatewayModelSummary>>(emptyList())
@@ -1363,6 +1397,8 @@ class NodeRuntime internal constructor(
 
   private val _isForeground = MutableStateFlow(initialForeground)
   val isForeground: StateFlow<Boolean> = _isForeground.asStateFlow()
+  private val chatVisibleState = MutableStateFlow(false)
+  internal val chatVisible: StateFlow<Boolean> = chatVisibleState.asStateFlow()
 
   private data class TalkPttOwnership(
     val captureId: String,
@@ -1462,6 +1498,8 @@ class NodeRuntime internal constructor(
           ChatReactionAccess(role = hello.authRole, scopes = operatorScopes.toSet(), sessionCap = hello.authSessionCap),
         )
         synchronized(gatewayDataScopeLock) { appearancePreferenceScopeOwner = null }
+        retireChatNotificationViewer()
+        chatNotificationActiveLease = operatorSession.captureRequestLease()
         replaceGatewayMethods(hello.methods)
         replaceGatewayCapabilities(hello.capabilities, personalPinGrant(hello, operatorScopes))
         // Pairing capabilities require positive hello advertisement; an unknown catalog grants none.
@@ -1542,11 +1580,7 @@ class NodeRuntime internal constructor(
     publishOperatorConnection(connected = true, status = "Connected")
     // Bootstrap can connect the node before operator access is ready.
     refreshNodesDevices()
-    scope.launch {
-      val gatewayScope = captureGatewayDataScope() ?: return@launch
-      val lease = operatorSession.captureRequestLease(gatewayScope.stableId) ?: return@launch
-      refreshCurrentProfileId(gatewayScope, lease)
-    }
+    refreshChatNotificationViewer()
     scope.launch {
       subscribeOperatorSessionEvents()
       refreshBrandingFromGateway()
@@ -1804,6 +1838,8 @@ class NodeRuntime internal constructor(
   private fun wearProxyBridge(): WearProxyBridge? = (appContext as? NodeApp)?.wearProxyBridge
 
   private fun clearOperatorGatewayState(retirePendingCronRuns: Boolean) {
+    notificationConnection = null
+    attention.discardCandidates()
     invalidateNodeCapabilityApprovalState()
     _serverName.value = null
     _remoteAddress.value = null
@@ -1815,6 +1851,8 @@ class NodeRuntime internal constructor(
     _operatorScopes.value = emptyList()
     _operatorRoleAllowsAdmin.value = null
     chat.setReactionAccess(ChatReactionAccess())
+    chatNotificationActiveLease = null
+    retireChatNotificationViewer()
     _devicePairingCapabilities.value = GatewayDevicePairingCapabilities()
     _gatewayAccentArgb.value = null
     _gatewaySourcePreviewConfig.value = null
@@ -1878,6 +1916,7 @@ class NodeRuntime internal constructor(
     resolvedExecApprovalIds.clear()
     synchronized(execApprovalsStateLock) {
       execApprovalsSnapshotReady = false
+      loadedApprovalKinds.value = emptySet()
       execApprovalExpiryJob?.cancel()
       execApprovalExpiryJob = null
       if (retirePendingCronRuns) {
@@ -1891,7 +1930,9 @@ class NodeRuntime internal constructor(
 
   private suspend fun subscribeOperatorSessionEvents() {
     try {
-      operatorSession.request(GatewayMethod.SessionsSubscribe.rawValue, null)
+      val lease = operatorSession.captureRequestLease()
+      val response = operatorSession.request(GatewayMethod.SessionsSubscribe.rawValue, null)
+      if (parseJsonParamsObject(response).boolean("subscribed")) sessionEventsLease = lease
     } catch (err: Throwable) {
       Log.d("OpenClawRuntime", "sessions.subscribe failed: ${err.message ?: err::class.java.simpleName}")
     }
@@ -2044,9 +2085,209 @@ class NodeRuntime internal constructor(
     chatSessionDeletionListeners.values.forEach { listener -> listener(deletion) }
   }
 
+  @Volatile
+  private var notificationConnection: NotificationConnection? = null
+
+  @Volatile
+  private var notificationGatewayId: String? = null
+
+  @Volatile
+  private var notificationViewer: String? = null
+  private val loadedApprovalKinds = MutableStateFlow<Set<GatewayApprovalKind>>(emptySet())
+  private val foregroundRevision = AtomicLong()
+  private val chatNotificationPreferenceRevision = AtomicLong()
+
+  private fun pendingAttention(source: NotificationConnection) = attentionTargets(source, execApprovalInbox.value.approvals, chat.questions.value, gatewayDefaultAgentId.value, mainSessionKey.value)
+
+  internal val attention: AttentionNotifications by lazy {
+    AttentionNotifications(
+      appContext,
+      scope,
+      { notificationConnection },
+      { _isForeground.value },
+      ::pendingAttention,
+      ::attentionAllowed,
+      snapshotReady = { kind -> if (kind == null) chat.questionsSnapshotReady.value else kind in loadedApprovalKinds.value },
+    ) { request ->
+      if (request.kind == null) {
+        chat.questions.value.any { it.record.id == request.id && it.record.questions.isNotEmpty() && !it.submitting }
+      } else {
+        execApprovalInbox.value.approvals.any { it.id == request.id && it.kind == request.kind && it.resolvingDecision == null && it.errorText == null }
+      }
+    }
+  }
+
+  private fun selectNotificationGateway(stableId: String) {
+    synchronized(gatewayDataScopeLock) {
+      if (notificationGatewayId != stableId) {
+        retireNotifications()
+        notificationGatewayId = stableId
+      }
+    }
+  }
+
+  /** Runs while the lease and gateway scope are both held current. */
+  private fun bindNotificationConnection(
+    gatewayScope: GatewayDataScope,
+    lease: GatewaySession.RequestLease,
+    profileId: String,
+  ) {
+    if (notificationViewer != null && notificationViewer != profileId) retireNotifications()
+    notificationGatewayId = gatewayScope.stableId
+    notificationViewer = profileId
+    if (notificationConnection?.isCurrent() == true) return
+    val revision = gatewayMethodsEpoch.value
+    notificationConnection =
+      NotificationConnection(profileId, lease) {
+        notificationConnection?.lease === lease && notificationConnection?.viewer == profileId && gatewayMethodsEpoch.value == revision && isGatewayDataScopeCurrent(gatewayScope)
+      }
+    attention.reconcile()
+  }
+
+  private fun retireNotifications() {
+    val gatewayId = notificationGatewayId ?: return
+    notificationConnection = null
+    notificationViewer = null
+    notificationGatewayId = null
+    attention.retire()
+    ConversationReplyNotifier(appContext).retire(gatewayId)
+  }
+
   private fun conversationSession(owner: ChatComposerOwner): ChatSessionEntry? {
     if (owner.gatewayStableId != chatCacheGatewayId()) return null
     return chat.sessions.value.firstOrNull { it.key == owner.sessionKey && it.ownerAgentId == owner.agentId }
+  }
+
+  private fun conversationAgentName(owner: ChatComposerOwner): String? {
+    if (owner.gatewayStableId != chatCacheGatewayId()) return null
+    return gatewayAgents.value.firstOrNull { it.id == owner.agentId }?.name
+  }
+
+  private fun notifyAssistantReply(
+    owner: ChatComposerOwner,
+    runId: String,
+    text: String,
+  ) {
+    if (_isForeground.value) return
+    val origin = captureChatNotificationOrigin(owner) ?: return
+    val revision = foregroundRevision.get()
+    val session = conversationSession(owner)
+    val notifier = ConversationReplyNotifier(appContext)
+    // The earlier notice no longer covers everything unread, even if this reply stays silent.
+    notifier.invalidateMark(owner)
+    // Starting undispatched joins the fair queue in arrival order.
+    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+      try {
+        replyNotificationMutex.withLock {
+          // The caller can hold the chat scope lock; leave its stack before the policy takes runtime locks.
+          yield()
+          val prefRevision = chatNotificationPreferenceRevision.get()
+          if (!shouldNotify(ChatNotificationCategory.Reply, owner, origin)) return@withLock
+          postAllowedReply(notifier, owner, runId, text, session, origin, revision, prefRevision)
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (err: Throwable) {
+        Log.w("OpenClawRuntime", "Reply notification failed: ${err::class.java.simpleName}")
+      }
+    }
+  }
+
+  /** The policy already allowed this reply, so missing session facts only cost it Mark as read. */
+  private suspend fun postAllowedReply(
+    notifier: ConversationReplyNotifier,
+    owner: ChatComposerOwner,
+    runId: String,
+    text: String,
+    session: ChatSessionEntry?,
+    origin: ChatNotificationOrigin,
+    revision: Long,
+    prefRevision: Long,
+  ) {
+    val allowed = chatNotificationSettingsState.value
+    val source = notificationConnection
+    val lookup = source?.lookup(owner) ?: NotificationSessionLookup.Unavailable
+    if (excludesAllowedChat(lookup, allowed)) return
+    val facts = (lookup as? NotificationSessionLookup.Resolved)?.facts?.takeIf { source?.isCurrent() == true }
+    if (facts != null && session?.sessionId != null && session.sessionId != facts.sessionId) return
+    val connection = source.takeIf { facts != null }
+    val live = isChatNotificationOriginCurrent(origin)
+    val event = ChatNotificationEvent(ChatNotificationCategory.Reply, owner.agentId, owner.sessionKey)
+    notifier.show(owner, runId, text, session, conversationAgentName(owner), connection, facts) {
+      // Runs under the notifier's publication lock, so nothing here may take another lock.
+      !_isForeground.value && revision == foregroundRevision.get() &&
+        (connection == null || connection === notificationConnection) &&
+        if (live) {
+          isChatNotificationOriginCurrent(origin) && stillAllowsChatEvent(allowed, event)
+        } else {
+          // The socket dropped after approval. Until another one connects, the same viewer is still signed in.
+          source != null && chatNotificationActiveLease == null &&
+            chatNotificationPreferenceRevision.get() == prefRevision &&
+            notificationGatewayId == owner.gatewayStableId && notificationViewer == source.viewer
+        }
+    }
+  }
+
+  private fun stillAllowsChatEvent(
+    allowed: ChatNotificationSettings?,
+    event: ChatNotificationEvent,
+  ): Boolean {
+    val current = chatNotificationSettingsState.value ?: return false
+    // Involvement was checked for the scope in force then; a narrower one needs its own check.
+    return current.scope == allowed?.scope && current.preferences.sessionScope == allowed.preferences.sessionScope &&
+      shouldNotifyChatEvent(current.preferences, event, ChatNotificationInvolvement.Involved)
+  }
+
+  /** Session facts can veto an allowed alert, but only "Involving me" cares whether the viewer is involved. */
+  private fun excludesAllowedChat(
+    lookup: NotificationSessionLookup,
+    settings: ChatNotificationSettings?,
+  ): Boolean =
+    when (lookup) {
+      NotificationSessionLookup.Incognito, NotificationSessionLookup.AgentMismatch -> true
+      NotificationSessionLookup.ConfirmedHiddenOrExcluded -> settings?.preferences?.sessionScope != ChatNotificationSessionScope.All
+      NotificationSessionLookup.Unavailable, is NotificationSessionLookup.Resolved -> false
+    }
+
+  /** The policy decides last: nothing suspends between its answer and publication. */
+  private suspend fun attentionAllowed(
+    source: NotificationConnection,
+    target: AttentionTarget,
+  ): Boolean {
+    val category = if (target.request.kind == null) ChatNotificationCategory.Question else ChatNotificationCategory.Approval
+    val origin = captureChatNotificationOrigin(target.gateway) ?: return false
+    val owner = target.owner
+    if (owner == null) {
+      val agentId =
+        execApprovalInbox.value.approvals
+          .firstOrNull { it.id == target.request.id && it.kind == target.request.kind }
+          ?.agentId
+      return shouldNotifyWithoutConversation(category, agentId, origin)
+    }
+    val lookup = source.lookup(owner)
+    return shouldNotify(category, owner, origin) && !excludesAllowedChat(lookup, chatNotificationSettingsState.value)
+  }
+
+  private suspend fun clearOpenConversationNotifications() {
+    val notifier = ConversationReplyNotifier(appContext)
+    combine(
+      _isForeground,
+      chatVisibleState,
+      gatewayConnectionHandoff,
+      chat.selectionGeneration,
+      chat.composerDefaultAgentOwner,
+    ) { foreground, visible, handoff, generation, _ ->
+      (handoff to generation).takeIf { foreground && visible && !handoff.pending }
+    }.collect { selection ->
+      val (handoff, generation) = selection ?: return@collect
+      val owner = chat.selectedConversationOwner() ?: return@collect
+      val isBeingRead = {
+        chatVisibleState.value && _isForeground.value && gatewayConnectionHandoff.value == handoff &&
+          chat.isSelectedConversation(owner, generation)
+      }
+      notifier.cancel(owner, isBeingRead)
+      attention.opened(owner, isBeingRead)
+    }
   }
 
   internal val chat: ChatController =
@@ -2069,11 +2310,7 @@ class NodeRuntime internal constructor(
           recordModelRecent = prefs::recordModelRecent,
           onSessionDeleted = ::publishChatSessionDeletion,
           onOfflineDefaultAgentRestored = { prepareMainSessionKey(it, MainSessionUpdate.Sync) },
-          onAssistantReplyFinalized = { owner, runId, text ->
-            if (!_isForeground.value) {
-              ConversationReplyNotifier(appContext).show(owner, runId, text, conversationSession(owner))
-            }
-          },
+          onAssistantReplyFinalized = ::notifyAssistantReply,
         )
       }
 
@@ -2992,6 +3229,8 @@ class NodeRuntime internal constructor(
     _gatewaySourcePreviewConfig.value = AndroidScreenshotFixture.sourcePreviewConfig
     updateGatewayDefaultAgentId("main")
     _gatewayAgents.value = AndroidScreenshotFixture.agents
+    chatNotificationSettingsState.value =
+      ChatNotificationSettings(ChatNotificationScope(AndroidScreenshotFixture.gatewayId, viewerProfileId = null), ChatNotificationPreferences())
     _modelCatalog.value = AndroidScreenshotFixture.models
     _providerModelCatalog.value = AndroidScreenshotFixture.models
     _modelAuthProviders.value = AndroidScreenshotFixture.providers
@@ -3121,6 +3360,11 @@ class NodeRuntime internal constructor(
 
     if (mode == NodeRuntimeMode.Live) {
       invalidateVoiceWakeWordsForGateway()
+      runCatching { attention.sweep() }
+      scope.launch { clearOpenConversationNotifications() }
+      scope.launch {
+        combine(execApprovalInbox, chat.questions, loadedApprovalKinds, chat.questionsSnapshotReady) { _, _, _, _ -> Unit }.collect { attention.reconcile() }
+      }
       scope.launch {
         mobileUiHandler.isConnected.collect { connected ->
           if (connected == lastMobileUiConnected) return@collect
@@ -3199,6 +3443,10 @@ class NodeRuntime internal constructor(
       synchronized(gatewayLifecycleIntentLock) {
         (_isForeground.value != value).also {
           _isForeground.value = value
+          if (it && value) {
+            foregroundRevision.incrementAndGet()
+            attention.discardCandidates()
+          }
           if (!value) {
             foregroundDiscoveryReconnectId = null
             disconnectSecondaryGatewayConnections()
@@ -3773,6 +4021,148 @@ class NodeRuntime internal constructor(
     refreshAcceptedGatewayConnection(refreshOperator = false)
   }
 
+  internal fun refreshChatNotificationViewer() {
+    scope.launch { currentChatNotificationViewer(reclassify = true) }
+  }
+
+  internal fun updateChatNotificationPreferences(
+    expectedScope: ChatNotificationScope,
+    transform: (ChatNotificationPreferences) -> ChatNotificationPreferences,
+  ) {
+    synchronized(gatewayDataScopeLock) {
+      val current = chatNotificationSettingsState.value?.takeIf { it.scope == expectedScope } ?: return
+      val updated = current.copy(preferences = transform(current.preferences))
+      if (updated == current) return
+      prefs.saveChatNotificationPreferences(expectedScope, updated.preferences)
+      chatNotificationPreferenceRevision.incrementAndGet()
+      chatNotificationSettingsState.value = updated
+    }
+  }
+
+  internal fun captureChatNotificationOrigin(owner: ChatComposerOwner): ChatNotificationOrigin? = owner.gatewayStableId?.let(::captureChatNotificationOrigin)
+
+  private fun captureChatNotificationOrigin(gatewayStableId: String): ChatNotificationOrigin? {
+    val viewerGeneration = chatNotificationViewerGeneration
+    val lease = chatNotificationActiveLease?.takeIf { it.endpointStableId == gatewayStableId && it.isCurrent() } ?: return null
+    return ChatNotificationOrigin(lease, viewerGeneration)
+  }
+
+  // The notifier calls this under its publication lock, so it must not take another lock.
+  private fun isChatNotificationOriginCurrent(origin: ChatNotificationOrigin): Boolean = chatNotificationViewerGeneration == origin.viewerGeneration && origin.lease.isCurrent()
+
+  /** Capture [origin] before suspending so queued work cannot reach a replacement viewer. */
+  internal suspend fun shouldNotify(
+    category: ChatNotificationCategory,
+    owner: ChatComposerOwner,
+    origin: ChatNotificationOrigin? = captureChatNotificationOrigin(owner),
+  ): Boolean {
+    if (!owner.routingVerified || origin == null || origin.lease.endpointStableId != owner.gatewayStableId) return false
+    val event = ChatNotificationEvent(category, owner.agentId, owner.sessionKey)
+    return decideChatNotification(origin) { viewer ->
+      val policy = chatNotificationPreferences(viewer, origin) ?: return@decideChatNotification false
+      if (!shouldNotifyChatEvent(policy, event, ChatNotificationInvolvement.Involved)) return@decideChatNotification false
+      val involvement =
+        when (policy.sessionScope) {
+          ChatNotificationSessionScope.All -> ChatNotificationInvolvement.Unverified
+          ChatNotificationSessionScope.InvolvingMe -> viewer.involvement.involvement(event.agentId, event.sessionKey)
+        }
+      val settledPolicy = chatNotificationPreferences(viewer, origin) ?: return@decideChatNotification false
+      shouldNotifyChatEvent(settledPolicy, event, involvement)
+    }
+  }
+
+  /** Without a conversation there is nothing to mute or verify; the category and agent choices still apply. */
+  private suspend fun shouldNotifyWithoutConversation(
+    category: ChatNotificationCategory,
+    agentId: String?,
+    origin: ChatNotificationOrigin,
+  ): Boolean =
+    decideChatNotification(origin) { viewer ->
+      chatNotificationPreferences(viewer, origin)?.let { allowsChatNotification(it, category, agentId) } == true
+    }
+
+  private suspend fun decideChatNotification(
+    origin: ChatNotificationOrigin,
+    decide: suspend (ChatNotificationViewerOwner) -> Boolean,
+  ): Boolean {
+    if (!isChatNotificationOriginCurrent(origin)) return false
+    return try {
+      withTimeoutOrNull(CHAT_NOTIFICATION_CHECK_TIMEOUT_MS) {
+        val viewer = currentChatNotificationViewer()?.takeIf { it.scope.gatewayStableId == origin.lease.endpointStableId }
+        viewer != null && decide(viewer)
+      } == true
+    } catch (_: CancellationException) {
+      // A retired connection cancels its requests; that must not stop a caller handling later alerts.
+      currentCoroutineContext().ensureActive()
+      false
+    }
+  }
+
+  private fun chatNotificationPreferences(
+    viewer: ChatNotificationViewerOwner,
+    origin: ChatNotificationOrigin,
+  ): ChatNotificationPreferences? =
+    synchronized(gatewayDataScopeLock) {
+      if (!isChatNotificationOriginCurrent(origin) || !viewer.lease.isCurrent()) return null
+      chatNotificationSettingsState.value?.takeIf { it.scope == viewer.scope }?.preferences
+    }
+
+  private fun retireChatNotificationViewer() {
+    synchronized(gatewayDataScopeLock) {
+      chatNotificationViewerGeneration += 1
+      chatNotificationViewerOwner = null
+      chatNotificationSettingsState.value = null
+    }
+  }
+
+  private suspend fun currentChatNotificationViewer(reclassify: Boolean = false): ChatNotificationViewerOwner? =
+    chatNotificationViewerMutex.withLock {
+      chatNotificationViewerOwner
+        ?.takeIf { it.lease.isCurrent() && !(reclassify && it.scope.viewerProfileId == null) }
+        ?.let { return@withLock it }
+      val gatewayScope = captureGatewayDataScope() ?: return@withLock null
+      val lease = operatorSession.captureRequestLease(gatewayScope.stableId) ?: return@withLock null
+      val request: ChatNotificationRequest = { method, params ->
+        json.parseToJsonElement(requestAppearancePreference(gatewayScope, lease, method, params.toString())).asObjectOrNull()
+      }
+      val profileId = refreshCurrentProfileId(gatewayScope, lease)?.takeIf(String::isNotBlank)
+      val viewer =
+        if (profileId != null) {
+          ChatNotificationViewer.Profile(profileId)
+        } else {
+          try {
+            resolveProfilelessChatNotificationViewer(::gatewayAdvertisesMethod, request)
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Throwable) {
+            null
+          }
+        } ?: return@withLock null
+      val scope = ChatNotificationScope(gatewayScope.stableId, profileId)
+      val involvement =
+        ChatNotificationInvolvementTracker(
+          viewer = viewer,
+          receivesSessionChanges = { sessionEventsLease?.isCurrent() == true },
+          request = request,
+        )
+      val owner = ChatNotificationViewerOwner(scope, lease, involvement)
+      var published = false
+      lease.commitIfCurrent {
+        published =
+          publishGatewayData(gatewayScope) {
+            chatNotificationViewerOwner = owner
+            chatNotificationSettingsState.value =
+              ChatNotificationSettings(
+                scope = scope,
+                // Load under the lock so reclassifying cannot undo a concurrent edit.
+                preferences = prefs.loadChatNotificationPreferences(scope),
+                canVerifyInvolvement = viewer != ChatNotificationViewer.Unidentified,
+              )
+          }
+      }
+      owner.takeIf { published }
+    }
+
   fun setNotificationForwardingEnabled(value: Boolean) {
     if (prefs.notificationForwardingEnabled.value == value) return
     notificationOutbox.updatePolicy { prefs.setNotificationForwardingEnabled(value) }
@@ -3822,6 +4212,10 @@ class NodeRuntime internal constructor(
         end = normalizedEnd,
       )
     }
+  }
+
+  internal fun setChatVisible(visible: Boolean) {
+    chatVisibleState.value = visible
   }
 
   fun setVoiceScreenActive(active: Boolean) {
@@ -5277,6 +5671,7 @@ class NodeRuntime internal constructor(
     if (!isCurrentConnectAttempt(connectAttemptId)) return
     connectWithAuth(endpoint = endpoint, auth = auth) {
       acceptedConnectAttempt.value?.browserTrust?.complete(true)
+      selectNotificationGateway(endpoint.stableId)
       connectedEndpoint = endpoint
       connectingEndpoint = null
       updateStatus {
@@ -5519,6 +5914,9 @@ class NodeRuntime internal constructor(
   }
 
   private suspend fun clearGatewayChat(stableId: String) {
+    synchronized(gatewayDataScopeLock) {
+      if (notificationGatewayId == stableId) retireNotifications()
+    }
     chat.clearGatewayCache(stableId) {
       clientDatabases.commitGatewayRemoval(stableId, requireCacheRemoval = true)
       externalTranscriptCache?.clearGateway(stableId)
@@ -5734,6 +6132,7 @@ class NodeRuntime internal constructor(
           prefs.clearGatewayCustomHeaders(normalized)
           prefs.clearGatewayTlsFingerprint(normalized)
           prefs.clearNotificationForwardingSessionKey(normalized)
+          prefs.clearChatNotificationPreferences(normalized)
         }.onFailure { err ->
           runCatching { clientDatabases.cancelGatewayRemoval(normalized) }
           Log.e("OpenClawRuntime", "Failed to retire forgotten gateway authentication", err)
@@ -5772,6 +6171,7 @@ class NodeRuntime internal constructor(
 
   private fun recordConnectedGateway() {
     val endpoint = connectedEndpoint ?: return
+    selectNotificationGateway(endpoint.stableId)
     registerGateway(endpoint)
     prefs.gatewayRegistry.markConnected(endpoint.stableId, System.currentTimeMillis())
   }
@@ -6029,6 +6429,26 @@ class NodeRuntime internal constructor(
       canAdmit = canAdmit,
     )
 
+  internal suspend fun openAttentionTarget(
+    target: AttentionTarget,
+    isCurrent: () -> Boolean,
+  ): GatewayTargetSelection {
+    val source = notificationConnection ?: return GatewayTargetSelection.Retired
+
+    fun valid() = isCurrent() && source === notificationConnection && pendingAttention(source)[target.request] == target
+    if (!valid() || !source.isCurrent()) return GatewayTargetSelection.Retired
+    val selection = switchToGateway(target.gateway, isCurrent)
+    if (selection !is GatewayTargetSelection.Selected) return selection
+    if (!selection.awaitReady()) return GatewayTargetSelection.Unavailable
+    target.owner?.let { owner ->
+      val lookup = source.lookup(owner)
+      val unverified = lookup == NotificationSessionLookup.Unavailable && chatNotificationSettingsState.value?.preferences?.sessionScope != ChatNotificationSessionScope.All
+      if (unverified || excludesAllowedChat(lookup, chatNotificationSettingsState.value)) return GatewayTargetSelection.Unavailable
+      if (!valid() || !selection.isCurrent() || !selection.selectSession(owner.sessionKey, owner.agentId, ::valid)) return GatewayTargetSelection.Retired
+    }
+    return if (valid() && source.isCurrent()) selection else GatewayTargetSelection.Retired
+  }
+
   internal suspend fun openConversationNotificationTarget(
     target: ConversationNotificationTarget,
     isCurrent: () -> Boolean,
@@ -6151,6 +6571,7 @@ class NodeRuntime internal constructor(
         )
       }
     }
+    if (event == "sessions.changed" || event == "seqGap") chatNotificationViewerOwner?.involvement?.invalidate()
     if (event == "update.available") {
       _gatewayUpdateAvailable.value = parseGatewayUpdateAvailable(payloadJson)
     }
@@ -6234,6 +6655,10 @@ class NodeRuntime internal constructor(
     }
     if (wearRealtimeTalkControllerLazy.isInitialized()) {
       wearRealtimeTalkController.handleGatewayEvent(event, payloadJson)
+    }
+    if (event == "question.requested" && payloadJson != null) {
+      val record = runCatching { json.decodeFromString<QuestionRecord>(payloadJson) }.getOrNull()
+      if (record?.status == "pending") attention.requested(AttentionRequest(null, record.id, record.createdAtMs), record.expiresAtMs)
     }
     chat.handleGatewayEvent(event, payloadJson)
     if (event == "chat" && !payloadJson.isNullOrBlank()) {
@@ -6402,6 +6827,10 @@ class NodeRuntime internal constructor(
         if (kind != GatewayApprovalKind.Exec && captureGatewayMethods().approvalRpcFamily != GatewayApprovalRpcFamily.Canonical) return
         val approvalId = parseExecApprovalEventId(payloadJson)
         val discovered = payloadJson?.let { runCatching { parseGatewayExecApprovalListEntry(json.parseToJsonElement(it), kind) }.getOrNull() }
+        val origin = captureGatewayDataScope() ?: return
+        if (discovered != null && discovered.createdAtMs != null && discovered.expiresAtMs != null) {
+          attention.requested(AttentionRequest(kind, discovered.id, discovered.createdAtMs), discovered.expiresAtMs)
+        }
         approvalId?.let { id ->
           resolvedExecApprovalIds.remove(id)
           synchronized(execApprovalsStateLock) {
@@ -6411,16 +6840,18 @@ class NodeRuntime internal constructor(
           }
         }
         scope.launch {
+          if (!isGatewayDataScopeCurrent(origin)) return@launch
           if (approvalId == null) {
             refreshExecApprovalsFromGateway()
           } else {
-            refreshExecApprovalFromGateway(approvalId, discovered)
+            refreshExecApprovalFromGateway(approvalId, discovered, origin)
           }
         }
       }
 
       "exec.approval.resolved", "plugin.approval.resolved", "openclaw.approval.resolved" -> {
         val approvalId = parseExecApprovalEventId(payloadJson) ?: return
+        attention.resolved(kind, approvalId)
         val methodsSnapshot = captureGatewayMethods()
         when (methodsSnapshot.approvalRpcFamily) {
           GatewayApprovalRpcFamily.Canonical -> {
@@ -7156,7 +7587,16 @@ class NodeRuntime internal constructor(
           ?.get("id")
           .asStringOrNull()
       lease.commitIfCurrent {
-        publishGatewayData(gatewayScope) { chat.setReactionViewerId(profileId) }
+        publishGatewayData(gatewayScope) {
+          // Retire the previous viewer's policy before anything can post through the new viewer's connection.
+          val policyViewer = chatNotificationViewerOwner
+          if (policyViewer != null && policyViewer.scope.viewerProfileId != profileId) {
+            retireChatNotificationViewer()
+            refreshChatNotificationViewer()
+          }
+          if (!profileId.isNullOrBlank()) bindNotificationConnection(gatewayScope, lease, profileId)
+          chat.setReactionViewerId(profileId)
+        }
       }
       profileId
     } catch (cancelled: CancellationException) {
@@ -8443,6 +8883,7 @@ class NodeRuntime internal constructor(
       // always come from the canonical reviewer projection.
       val discovered = mutableListOf<GatewayExecApprovalSummary>()
       val failedKinds = mutableSetOf<GatewayApprovalKind>()
+      val loadedKinds = mutableSetOf<GatewayApprovalKind>()
       for (kind in GatewayApprovalKind.entries) {
         if (!isGatewayDataScopeCurrent(gatewayScope)) return
         val method = "${kind.eventPrefix}.approval.list"
@@ -8450,6 +8891,7 @@ class NodeRuntime internal constructor(
         try {
           val res = requestGatewayData(gatewayScope, method, "{}")
           discovered += parseGatewayExecApprovalListPayload(res, json, kind)
+          loadedKinds += kind
         } catch (err: CancellationException) {
           throw err
         } catch (_: Throwable) {
@@ -8484,7 +8926,7 @@ class NodeRuntime internal constructor(
               (lookup as? GatewayExecApprovalSnapshot.Pending)
                 ?.summary
                 ?.takeIf { it.kind == row.kind }
-                ?.copy(sessionKey = row.sessionKey ?: existing[row.id]?.sessionKey)
+                ?.withAttribution(row, existing[row.id])
                 ?: row.copy(errorText = execApprovalLoadDetailsFailureMessage())
             val current = existing[row.id]
             val pendingWrite = pendingExecApprovalWrite(row.id, gatewayScope.stableId)
@@ -8512,6 +8954,7 @@ class NodeRuntime internal constructor(
         rows = rows,
         terminalApprovals = terminalApprovals,
         failedKinds = failedKinds,
+        loadedKinds = loadedKinds,
       )
     } catch (err: CancellationException) {
       throw err
@@ -8534,8 +8977,9 @@ class NodeRuntime internal constructor(
   private suspend fun refreshExecApprovalFromGateway(
     id: String,
     discovered: GatewayExecApprovalSummary? = null,
+    origin: GatewayDataScope? = captureGatewayDataScope(),
   ) {
-    val gatewayScope = captureGatewayDataScope() ?: return
+    val gatewayScope = origin ?: return
     if (!operatorConnected) return
     if (id in resolvedExecApprovalIds) return
     try {
@@ -8546,7 +8990,7 @@ class NodeRuntime internal constructor(
           gatewayScope = gatewayScope,
           methodsSnapshot = methodsSnapshot,
           id = id,
-          createdAtMs = current?.createdAtMs ?: discovered?.createdAtMs ?: System.currentTimeMillis(),
+          createdAtMs = discovered?.createdAtMs ?: current?.createdAtMs ?: System.currentTimeMillis(),
         )
       when (lookup) {
         is GatewayExecApprovalSnapshot.Pending -> {
@@ -8556,8 +9000,7 @@ class NodeRuntime internal constructor(
               invalidateExecApprovalRefreshes()
               val pendingWrite = pendingExecApprovalWrite(id, gatewayScope.stableId)
               upsertExecApproval(
-                lookup.summary.copy(
-                  sessionKey = discovered?.sessionKey ?: current?.sessionKey ?: lookup.summary.sessionKey,
+                lookup.summary.withAttribution(discovered, current).copy(
                   resolvingDecision = current?.resolvingDecision ?: pendingWrite?.decision,
                   errorText =
                     current?.errorText
@@ -8865,11 +9308,18 @@ class NodeRuntime internal constructor(
             invalidateExecApprovalRefreshes()
             pendingExecApprovalWrites.remove(pendingWrite.id)
             val row =
-              snapshot.summary.copy(
-                sessionKey = pendingWrite.sessionKey ?: snapshot.summary.sessionKey,
-                resolvingDecision = null,
-                errorText = execApprovalStillPendingMessage(),
-              )
+              snapshot.summary
+                .withAttribution(
+                  null,
+                  snapshot.summary.copy(
+                    kind = pendingWrite.kind,
+                    createdAtMs = pendingWrite.createdAtMs,
+                    sessionKey = pendingWrite.sessionKey,
+                  ),
+                ).copy(
+                  resolvingDecision = null,
+                  errorText = execApprovalStillPendingMessage(),
+                )
             val retained = mutableExecApprovalInbox.value.approvals.filterNot { it.id == pendingWrite.id }
             val nextRows =
               (retained + row)
@@ -8960,8 +9410,7 @@ class NodeRuntime internal constructor(
           if (replaced) {
             rows.map { current ->
               if (current.id == row.id) {
-                row.copy(
-                  sessionKey = row.sessionKey ?: current.sessionKey,
+                row.withAttribution(null, current).copy(
                   resolvingDecision = current.resolvingDecision ?: row.resolvingDecision,
                   errorText = current.errorText ?: row.errorText,
                 )
@@ -9008,6 +9457,7 @@ class NodeRuntime internal constructor(
     rows: List<GatewayExecApprovalSummary>,
     terminalApprovals: List<GatewayExecApprovalSnapshot.Terminal>,
     failedKinds: Set<GatewayApprovalKind>,
+    loadedKinds: Set<GatewayApprovalKind>,
   ) {
     publishGatewayData(gatewayScope) {
       synchronized(execApprovalsStateLock) {
@@ -9035,6 +9485,7 @@ class NodeRuntime internal constructor(
               errorText = if (failedKinds.isEmpty()) null else execApprovalLoadFailureMessage(),
             )
           }
+          loadedApprovalKinds.value = loadedKinds
           scheduleExecApprovalExpiryPrune(nextRows)
         }
       }

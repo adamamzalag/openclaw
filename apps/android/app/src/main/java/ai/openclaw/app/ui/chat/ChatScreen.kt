@@ -74,6 +74,7 @@ import ai.openclaw.app.resolveAgentIdFromMainSessionKey
 import ai.openclaw.app.selectedChatModelSendBlockingReason
 import ai.openclaw.app.ui.AppModalBottomSheet
 import ai.openclaw.app.ui.ChatExecApprovalCard
+import ai.openclaw.app.ui.ExecApprovalCard
 import ai.openclaw.app.ui.FoldAwareDropdownMenu
 import ai.openclaw.app.ui.FoldAwareMenuItem
 import ai.openclaw.app.ui.ProviderSignInDialog
@@ -553,11 +554,10 @@ internal fun ChatScreen(
       providerSignIn = null
     }
   }
-  val pendingApproval =
-    approvalInbox.approvals.firstOrNull { approval ->
-      val key = approval.sessionKey?.takeIf { it.isNotBlank() } ?: return@firstOrNull false
-      approval.kind == GatewayApprovalKind.Exec &&
-        sidebarAttentionSessionKey(key, approval.agentId ?: effectiveGatewayDefaultAgentId) == sidebarAttentionSessionKey(sessionKey, sessionAgentId)
+  val pendingApprovals =
+    approvalInbox.approvals.filter { approval ->
+      val key = approval.sessionKey?.takeIf { it.isNotBlank() } ?: return@filter false
+      sidebarAttentionSessionKey(key, approval.agentId ?: effectiveGatewayDefaultAgentId) == sidebarAttentionSessionKey(sessionKey, sessionAgentId)
     }
   val activeAgentId = sessionAgentId
   val activeAgent = gatewayAgents.firstOrNull { it.id == activeAgentId }
@@ -1020,7 +1020,7 @@ internal fun ChatScreen(
         },
       healthOk = healthOk,
       pendingRunCount = pendingRunCount,
-      waitingForApproval = pendingApproval != null,
+      waitingForApproval = pendingApprovals.isNotEmpty(),
       sessionCreating = sessionCreating,
       newChatEnabled = newChatEnabled,
       workspaceGit = workspaceGit,
@@ -1066,9 +1066,13 @@ internal fun ChatScreen(
     )
   }
   val conversationStatus: @Composable () -> Unit = {
-    if (pendingApproval != null) {
+    pendingApprovals.forEach { pendingApproval ->
       key(composerOwner, pendingApproval.id) {
-        ChatExecApprovalCard(pendingApproval, viewModel.chatComposerAgentName(composerOwner), viewModel::resolveExecApproval)
+        if (pendingApproval.kind == GatewayApprovalKind.Exec) {
+          ChatExecApprovalCard(pendingApproval, viewModel.chatComposerAgentName(composerOwner), viewModel::resolveExecApproval)
+        } else {
+          ExecApprovalCard(pendingApproval, viewModel::resolveExecApproval)
+        }
       }
     }
     errorText?.takeIf { it.isNotBlank() }?.let { error ->
@@ -1144,7 +1148,7 @@ internal fun ChatScreen(
     },
     localSendAdmission = pendingSendAdmissionIds.lastOrNull(),
     activeRunCount = selectedActiveRun.count,
-    waitingForApproval = pendingApproval != null,
+    waitingForApproval = pendingApprovals.isNotEmpty(),
     activeRunId = selectedActiveRun.runId,
     activeRunClockKey = selectedActiveRun.clockKey,
     activeRunOutputTokens = selectedActiveRun.outputTokens,

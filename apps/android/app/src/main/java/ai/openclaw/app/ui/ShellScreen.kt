@@ -94,6 +94,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -101,6 +102,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.window.layout.DisplayFeature
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -196,6 +198,18 @@ fun ShellScreen(
           viewModel.setVoiceScreenActive(conversationScreenActive)
         }
         conversationScreenWasActive = conversationScreenActive
+      }
+
+      val pendingConversationNavigations by viewModel.pendingConversationNavigations.collectAsState()
+      val windowFocused = LocalWindowInfo.current.isWindowFocused
+      val shellUnobstructed =
+        !commandOpen && pendingTrust == null && gatewayAddition == null &&
+          (permanentSidebar || (sidebarDrawerState.currentValue == DrawerValue.Closed && sidebarDrawerState.targetValue == DrawerValue.Closed))
+      val chatSurfaceVisible = nav.activeTab == Tab.Chat && shellUnobstructed && windowFocused
+      // Resume follows onNewIntent, so a tapped notification is already pending before the previous chat counts as read.
+      LifecycleResumeEffect(chatSurfaceVisible, requestedHomeDestination, pendingConversationNavigations, runtimeInitialized) {
+        viewModel.setChatVisible(chatSurfaceVisible)
+        onPauseOrDispose { viewModel.setChatVisible(false) }
       }
 
       BackHandler(
@@ -316,9 +330,7 @@ fun ShellScreen(
                 onOpenDashboard = nav::openSessionDashboard,
                 onOpenGatewaySettings = { nav.openSettingsRoute(SettingsRoute.Gateway) },
                 onOpenProvidersModels = { nav.openDetailTab(Tab.ProvidersModels) },
-                allowDesktopHandoffPresentation =
-                  !commandOpen && pendingTrust == null && gatewayAddition == null &&
-                    (permanentSidebar || (sidebarDrawerState.currentValue == DrawerValue.Closed && sidebarDrawerState.targetValue == DrawerValue.Closed)),
+                allowDesktopHandoffPresentation = shellUnobstructed,
               )
             }
 

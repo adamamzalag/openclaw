@@ -1,19 +1,37 @@
 package ai.openclaw.app
 
+import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.chat.SESSION_UNREAD_ACK_CAPABILITY
 import ai.openclaw.app.chat.chatTerminalPayload
+import ai.openclaw.app.gateway.ErrorShape
+import ai.openclaw.app.gateway.GatewayRequestRejected
+import ai.openclaw.app.gateway.GatewaySession
 import android.Manifest
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Person
+import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutManager
 import android.net.Uri
+import android.os.Bundle
+import android.os.Looper
 import android.os.Parcel
+import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,6 +51,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadows.ShadowPendingIntent
+import org.robolectric.util.ReflectionHelpers
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
@@ -213,6 +232,7 @@ class ConversationNotificationsTest {
 
   @After
   fun clearConversationNotification() {
+    ConversationReplyNotifier.resetForTesting()
     notificationManager()
       .activeNotifications
       .filter { it.tag == target.notificationTag }
@@ -232,13 +252,15 @@ class ConversationNotificationsTest {
       val garden = "agent:main:garden"
       val sessions = """{"sessions":[{"key":"$trip","label":"Trip plans","displayName":"Travel"},{"key":"$garden","displayName":"Garden"}]}"""
 
-      fun reply(
+      suspend fun reply(
         key: String,
         run: String,
       ): String {
+        val target = ConversationNotificationTarget(gateway.endpoint.stableId, "main", key, run)
+        notificationManager().cancelAll()
         chat.handleGatewayEvent("chat", chatTerminalPayload(key, run, seq = 1, assistantText = "Done"))
-        val id = ConversationNotificationTarget(gateway.endpoint.stableId, "main", key, run).shortcutId
-        val shortcut = shortcuts.dynamicShortcuts.single { it.id == id }
+        gateway.await { isPosted(target) }
+        val shortcut = shortcuts.dynamicShortcuts.single { it.id == target.shortcutId }
         return shortcut.shortLabel.toString()
       }
 
@@ -246,7 +268,7 @@ class ConversationNotificationsTest {
         gateway.respond = { if (it.method == "sessions.list") sessions else null }
         gateway.connect()
         chat.refreshSessions()
-        gateway.await { chat.sessions.value.any { it.key == trip } }
+        gateway.await { chat.sessions.value.any { it.key == trip } && runtime.chatNotificationSettings.value != null }
         assertEquals("Trip plans", reply(trip, "one"))
         assertEquals("Garden", reply(garden, "two"))
         runtime.switchChatSession("agent:other:main", "other")
@@ -255,6 +277,163 @@ class ConversationNotificationsTest {
         gateway.close()
       }
     }
+
+  @Test
+  fun missingFactsKeepReplyOnlyWhileExcludedSessionsStaySilent() =
+    runBlocking {
+      shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+      val runtime = NodeRuntime(context, SecurePrefs(context, context.getSharedPreferences("reply-facts", Context.MODE_PRIVATE)), initialForeground = false, initialReconnectSuppressed = true)
+      val gateway = NodeRuntimeGatewayTestFixture(runtime)
+      val methods = setOf("agents.list", "users.self", "sessions.list", "sessions.patch")
+      val caps = setOf(SESSION_UNREAD_ACK_CAPABILITY)
+      var viewer: String? = null
+      var failList = false
+      val visible = "agent:main:visible"
+      val hidden = "agent:main:hidden"
+
+      fun notice() = notificationManager().activeNotifications.singleOrNull()?.notification
+
+      fun reply(
+        key: String,
+        run: String,
+      ) {
+        runtime.chat.handleGatewayEvent("chat", chatTerminalPayload(key, run, seq = 1, assistantText = run))
+      }
+      gateway.respond = { request ->
+        when (request.method) {
+          "users.self" -> {
+            viewer?.let { """{"profile":{"id":"$it"}}""" } ?: throw GatewayRequestRejected(ErrorShape("FORBIDDEN", "Unavailable"))
+          }
+
+          "sessions.list" -> {
+            // Only the facts lookup asks for archived chats; the policy lookup still answers.
+            if (failList && "archived" in request.params) {
+              throw GatewayRequestRejected(ErrorShape("UNAVAILABLE", "Unavailable"))
+            } else {
+              """{"sessions":[{"key":"$hidden","sessionId":"h","hiddenFromInvolvingMe":true},{"key":"$visible","sessionId":"v","hiddenFromInvolvingMe":false,"updatedAt":42,"unread":true}]}"""
+            }
+          }
+
+          else -> {
+            null
+          }
+        }
+      }
+      try {
+        gateway.connect(methods, capabilities = caps)
+        gateway.request("users.self")
+        gateway.awaitWire()
+        reply(visible, "no-profile")
+        gateway.await { notice() != null }
+        assertNotNull(notice()?.actions?.single()?.remoteInputs)
+        viewer = "one"
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "one" }
+        reply(hidden, "hidden")
+        reply("agent:main:excluded", "excluded")
+        reply(visible, "visible")
+        gateway.await { notificationManager().activeNotifications.any { it.notification.actions.size == 2 } }
+        assertEquals(1, notificationManager().activeNotifications.size)
+        failList = true
+        reply(visible, "no-list")
+        gateway.await { notice()?.actions?.size == 1 }
+        assertNotNull(notice()?.actions?.single()?.remoteInputs)
+        viewer = "two"
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "two" && notificationManager().activeNotifications.isEmpty() }
+        reply(visible, "another")
+        gateway.await { notificationManager().activeNotifications.size == 1 }
+        gateway.connect(methods, endpoint = gateway.addGateway(), capabilities = caps)
+        gateway.await { notificationManager().activeNotifications.isEmpty() }
+      } finally {
+        gateway.close()
+      }
+    }
+
+  @Test
+  fun disconnectDuringFactsLookupPostsReplyOnlyWhileGatewayOrViewerChangeStaysSilent() =
+    runBlocking {
+      shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+      val runtime = NodeRuntime(context, SecurePrefs(context, context.getSharedPreferences("reply-lookup-race", Context.MODE_PRIVATE)), initialForeground = false, initialReconnectSuppressed = true)
+      val gateway = NodeRuntimeGatewayTestFixture(runtime)
+      val methods = setOf("agents.list", "users.self", "sessions.list", "sessions.patch")
+      val caps = setOf(SESSION_UNREAD_ACK_CAPABILITY)
+      var viewer = "one"
+      val visible = "agent:main:visible"
+      var lookupStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+      var releaseLookup = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+      fun reply(run: String) {
+        runtime.chat.handleGatewayEvent("chat", chatTerminalPayload(visible, run, seq = 1, assistantText = run))
+      }
+      gateway.respond = { request ->
+        when (request.method) {
+          "users.self" -> {
+            """{"profile":{"id":"$viewer"}}"""
+          }
+
+          "sessions.list" -> {
+            // The policy lookup answers first; only the facts lookup of an allowed reply waits.
+            if ("archived" in request.params) {
+              lookupStarted.complete(Unit)
+              releaseLookup.await()
+            }
+            """{"sessions":[{"key":"$visible","sessionId":"v","hiddenFromInvolvingMe":false,"updatedAt":42,"unread":true}]}"""
+          }
+
+          else -> {
+            null
+          }
+        }
+      }
+      try {
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "one" }
+        reply("drop-mid-lookup")
+        lookupStarted.await()
+        runtime.disconnect()
+        releaseLookup.complete(Unit)
+        gateway.await { notificationManager().activeNotifications.size == 1 }
+        val posted = notificationManager().activeNotifications.single().notification
+        assertEquals(1, posted.actions.size)
+        assertNotNull(posted.actions.single().remoteInputs)
+
+        ConversationReplyNotifier.resetForTesting()
+        notificationManager().cancelAll()
+        lookupStarted = kotlinx.coroutines.CompletableDeferred()
+        releaseLookup = kotlinx.coroutines.CompletableDeferred()
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "one" }
+        reply("viewer-switch-mid-lookup")
+        lookupStarted.await()
+        viewer = "two"
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "two" }
+        releaseLookup.complete(Unit)
+        gateway.awaitWire()
+        assertTrue(notificationManager().activeNotifications.isEmpty())
+      } finally {
+        releaseLookup.complete(Unit)
+        gateway.close()
+      }
+    }
+
+  @Test
+  fun privateHistoryKeepsOnlyLastFiveRunsAndClearsOnOpen() {
+    for (i in 1..6) postAssistantReply(target.copy(runId = "run-$i"), "Private $i")
+    val notice = postAssistantReply(target.copy(runId = "run-6"), "Edited")
+    assertEquals(listOf("Private 2", "Private 3", "Private 4", "Private 5", "Edited"), messagingStyle(notice).messages.map { it.text.toString() })
+    assertFalse(notice.publicVersion.extras.containsKey(Notification.EXTRA_MESSAGES))
+    ConversationReplyNotifier(context).cancel(target.toComposerOwner())
+    assertEquals(
+      "Fresh",
+      messagingStyle(postAssistantReply(target, "Fresh"))
+        .messages
+        .single()
+        .text
+        .toString(),
+    )
+  }
 
   @Test
   fun assistantReplyBuildsPrivateConversationNotificationWithRemoteInput() {
@@ -270,6 +449,283 @@ class ConversationNotificationsTest {
     assertEquals("Reply", action.title.toString())
     assertEquals(1, action.remoteInputs.size)
   }
+
+  @Test
+  fun chatNotificationUsesMonochromeIconOnPrivateAndLockScreenVersions() {
+    val notification = postAssistantReply(target, "Synthetic reply")
+
+    assertEquals(R.drawable.ic_notification, notification.smallIcon.resId)
+    assertEquals(R.drawable.ic_notification, notification.publicVersion.smallIcon.resId)
+  }
+
+  @Test
+  fun chatNotificationNamesItsChatAndAgentOnlyWhenUnlocked() {
+    shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val notifier = ConversationReplyNotifier(context)
+    val travel = target.copy(sessionKey = "agent:main:travel")
+    val session = ChatSessionEntry(key = travel.sessionKey, updatedAtMs = null, label = "Trip plans")
+
+    assertTrue(notifier.show(travel.toComposerOwner(), travel.runId, "Private itinerary", session, agentDisplayName = " Arlona "))
+
+    val notification = notificationFor(travel)
+    assertEquals("Trip plans", conversationTitle(notification))
+    assertEquals("Arlona", senderName(notification))
+    assertRedacted(notification.publicVersion)
+
+    assertTrue(notifier.completeReply(replyFrom(notification), "Continue", ConversationNotificationReplyOutcome.Admitted) { true })
+    val outcome = notificationFor(travel)
+    assertEquals("Trip plans", outcome.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    assertRedacted(outcome.publicVersion)
+  }
+
+  @Test
+  fun chatNotificationFallsBackWhenMetadataIsMissing() {
+    shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val notifier = ConversationReplyNotifier(context)
+    val unnamed = target.copy(sessionKey = "agent:main:unnamed")
+    val agentOnly = target.copy(sessionKey = "agent:main:agent-only")
+
+    assertTrue(notifier.show(unnamed.toComposerOwner(), unnamed.runId, "Synthetic reply", agentDisplayName = " "))
+    assertTrue(notifier.show(agentOnly.toComposerOwner(), agentOnly.runId, "Synthetic reply", agentDisplayName = "Arlona"))
+    val home = postAssistantReply(target, "Synthetic reply")
+
+    assertEquals("OpenClaw", conversationTitle(notificationFor(unnamed)))
+    assertEquals("OpenClaw", senderName(notificationFor(unnamed)))
+    assertEquals("Arlona", conversationTitle(notificationFor(agentOnly)))
+    assertEquals("Arlona", senderName(notificationFor(agentOnly)))
+    assertEquals("Main thread", conversationTitle(home))
+  }
+
+  @Test
+  fun chatChannelsShareOneGroupAndUpgradeTheExistingRepliesChannel() {
+    val manager = notificationManager()
+    // Android keeps an existing channel's visibility, so start from the one earlier releases created.
+    manager.createNotificationChannel(
+      NotificationChannel("openclaw.chat.replies", "Chat", NotificationManager.IMPORTANCE_HIGH).apply {
+        lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        setShowBadge(true)
+      },
+    )
+
+    val notification = postAssistantReply(target, "Synthetic reply")
+
+    assertEquals("openclaw.chat.replies", notification.channelId)
+    assertEquals("Chats", manager.getNotificationChannelGroup("openclaw.chat.group").name.toString())
+    for ((id, name) in mapOf("openclaw.chat.replies" to "Agent replies", "openclaw.chat.attention" to "Approvals & questions")) {
+      val channel = manager.getNotificationChannel(id)
+      assertEquals(name, channel.name.toString())
+      assertEquals("openclaw.chat.group", channel.group)
+      assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
+      assertEquals(Notification.VISIBILITY_PRIVATE, channel.lockscreenVisibility)
+      assertTrue(channel.canShowBadge())
+    }
+    assertTrue(manager.getNotificationChannel("openclaw.chat.attention").shouldVibrate())
+  }
+
+  @Test
+  fun cancelClearsOnlyItsConversationAndRetiresThePublication() {
+    val notifier = ConversationReplyNotifier(context)
+    val others =
+      listOf(
+        target.copy(gatewayStableId = "gateway-b"),
+        target.copy(agentId = "other"),
+        target.copy(sessionKey = "agent:main:other"),
+      )
+    val reply = replyFrom(postAssistantReply(target, "Synthetic reply"))
+    others.forEach { assertTrue(notifier.show(it.toComposerOwner(), it.runId, "Unrelated reply")) }
+
+    notifier.cancel(target.toComposerOwner()) { false }
+    assertTrue(isPosted(target))
+    notifier.cancel(target.toComposerOwner())
+
+    assertFalse(isPosted(target))
+    assertTrue(shadowOf(requireNotNull(reply.generation)).isCanceled)
+    for (outcome in ConversationNotificationReplyOutcome.entries) {
+      assertFalse(notifier.completeReply(reply, "Continue", outcome) { true })
+    }
+    assertFalse(isPosted(target))
+    for (other in others) {
+      val otherReply = replyFrom(notificationFor(other))
+      assertFalse(shadowOf(requireNotNull(otherReply.generation)).isCanceled)
+      assertTrue(notifier.completeReply(otherReply, "Continue", ConversationNotificationReplyOutcome.Admitted) { true })
+    }
+  }
+
+  @Test
+  fun openingConversationCannotDiscardTheTextOfAnInFlightReply() {
+    val notifier = ConversationReplyNotifier(context)
+    val reply = replyFrom(postAssistantReply(target, "Synthetic reply"))
+
+    notifier.beginReply(target)
+    ConversationReplyNotifier(context).cancel(target.toComposerOwner())
+    assertTrue(notifier.completeReply(reply, "Keep this submitted reply", ConversationNotificationReplyOutcome.NotAdmitted) { true })
+    notifier.endReply(reply, ConversationNotificationReplyOutcome.NotAdmitted)
+
+    assertTrue(expandedText().contains("Keep this submitted reply"))
+    notifier.cancel(target.toComposerOwner())
+    assertFalse(isPosted(target))
+  }
+
+  @Test
+  fun deferredCancelRunsOnceTheLastOverlappingReplyIsAdmitted() {
+    val notifier = ConversationReplyNotifier(context)
+    val reply = replyFrom(postAssistantReply(target, "Synthetic reply"))
+    repeat(2) { notifier.beginReply(target) }
+    notifier.cancel(target.toComposerOwner())
+
+    assertTrue(notifier.completeReply(reply, "Continue", ConversationNotificationReplyOutcome.Admitted) { true })
+    notifier.endReply(reply, ConversationNotificationReplyOutcome.Admitted)
+    assertTrue(isPosted(target))
+    notifier.endReply(reply, ConversationNotificationReplyOutcome.Admitted)
+
+    assertFalse(isPosted(target))
+    assertTrue(shadowOf(requireNotNull(reply.generation)).isCanceled)
+  }
+
+  @Test
+  fun deferredCancelKeepsTheTextOfAnUnsentReply() {
+    val notifier = ConversationReplyNotifier(context)
+    for (outcome in listOf(ConversationNotificationReplyOutcome.NotAdmitted, ConversationNotificationReplyOutcome.Unknown)) {
+      val reply = replyFrom(postAssistantReply(target, "Synthetic reply"))
+      notifier.beginReply(target)
+      notifier.cancel(target.toComposerOwner())
+      assertTrue(notifier.completeReply(reply, "Keep this submitted reply", outcome) { true })
+      notifier.endReply(reply, outcome)
+
+      assertTrue(expandedText().contains("Keep this submitted reply"))
+    }
+  }
+
+  @Test
+  fun deferredCancelSkipsNewerRepliesAndClosedConversations() {
+    val notifier = ConversationReplyNotifier(context)
+    val replaced = replyFrom(postAssistantReply(target, "Earlier assistant reply"))
+    notifier.beginReply(target)
+    notifier.cancel(target.toComposerOwner())
+    val newer = replyFrom(postAssistantReply(target.copy(runId = "run-43"), "Newer assistant reply"))
+    notifier.endReply(replaced, ConversationNotificationReplyOutcome.Admitted)
+    assertEquals("Newer assistant reply", currentNotification().extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+
+    var open = true
+    notifier.beginReply(newer.target)
+    notifier.cancel(target.toComposerOwner()) { open }
+    open = false
+    notifier.endReply(newer, ConversationNotificationReplyOutcome.Admitted)
+    assertTrue(isPosted(target))
+  }
+
+  @Test
+  fun failureOfAnOlderReplyDoesNotKeepTheNewerNoticeThatWasRead() {
+    val notifier = ConversationReplyNotifier(context)
+    val older = replyFrom(postAssistantReply(target, "Earlier assistant reply"))
+    notifier.beginReply(target)
+    postAssistantReply(target.copy(runId = "run-43"), "Newer assistant reply")
+    notifier.cancel(target.toComposerOwner())
+    notifier.endReply(older, ConversationNotificationReplyOutcome.NotAdmitted)
+
+    assertFalse(isPosted(target))
+  }
+
+  @Test
+  fun receiverHoldsTheNoticeBeforeItsReplyIsDispatched() {
+    val app = RuntimeEnvironment.getApplication() as NodeApp
+    val scheduler = TestCoroutineScheduler()
+    val originalScope = ReflectionHelpers.getField<CoroutineScope>(app, "runtimeScope")
+    val notification = postAssistantReply(target, "Synthetic reply")
+    try {
+      ReflectionHelpers.setField(app, "runtimeScope", CoroutineScope(StandardTestDispatcher(scheduler)))
+      sendInlineReply(notification)
+      ConversationReplyNotifier(context).cancel(target.toComposerOwner())
+      assertTrue(isPosted(target))
+
+      NodeForegroundService.stop(app)
+      scheduler.advanceUntilIdle()
+      assertTrue("A Reply that never settled keeps its notice", isPosted(target))
+      ConversationReplyNotifier(context).cancel(target.toComposerOwner())
+      assertFalse(isPosted(target))
+    } finally {
+      ReflectionHelpers.setField(app, "runtimeScope", originalScope)
+    }
+  }
+
+  @Test
+  fun receiverReleasesTheNoticeWhenDispatchFails() {
+    val app = RuntimeEnvironment.getApplication() as NodeApp
+    val originalScope = ReflectionHelpers.getField<CoroutineScope>(app, "runtimeScope")
+    val notification = postAssistantReply(target, "Synthetic reply")
+    try {
+      ReflectionHelpers.setField(app, "runtimeScope", null)
+      assertTrue(runCatching { sendInlineReply(notification) }.isFailure)
+    } finally {
+      ReflectionHelpers.setField(app, "runtimeScope", originalScope)
+    }
+
+    assertTrue(isPosted(target))
+    ConversationReplyNotifier(context).cancel(target.toComposerOwner())
+    assertFalse(isPosted(target))
+  }
+
+  @Test
+  fun replyFinishingAfterConversationOpenedIsNotPosted() {
+    shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+
+    assertFalse(ConversationReplyNotifier(context).show(target.toComposerOwner(), target.runId, "Synthetic reply", isCurrent = { false }))
+    assertFalse(isPosted(target))
+  }
+
+  @Test
+  fun onlyTheVisibleChatClearsItsNotification() =
+    runBlocking {
+      shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+      val prefs = SecurePrefs(context, context.getSharedPreferences("auto-clear-test", Context.MODE_PRIVATE))
+      val runtime = NodeRuntime(context, prefs, initialForeground = false, initialReconnectSuppressed = true)
+      val gateway = NodeRuntimeGatewayTestFixture(runtime)
+      gateway.respond = {
+        if (it.method == "agents.list") """{"defaultId":"main","mainKey":"main","agents":[{"id":"main","name":"Arlona"}]}""" else null
+      }
+
+      fun targetFor(name: String) = ConversationNotificationTarget(gateway.endpoint.stableId, "main", "agent:main:$name", "run-$name")
+
+      fun reply(target: ConversationNotificationTarget) = runtime.chat.handleGatewayEvent("chat", chatTerminalPayload(target.sessionKey, target.runId, seq = 1, assistantText = "Done"))
+      val trip = targetFor("travel")
+      val garden = targetFor("garden")
+      val recipes = targetFor("recipes")
+      val foreign = trip.copy(gatewayStableId = "another-gateway")
+
+      try {
+        gateway.connect()
+        gateway.await { runtime.gatewayAgents.value.any { it.name == "Arlona" } && runtime.chatNotificationSettings.value != null }
+        runtime.switchChatSession(trip.sessionKey, "main")
+        listOf(trip, garden, recipes).forEach(::reply)
+        gateway.await { listOf(trip, garden, recipes).all(::isPosted) }
+        assertTrue(ConversationReplyNotifier(context).show(foreign.toComposerOwner(), foreign.runId, "Another Gateway"))
+        assertEquals("Arlona", senderName(notificationFor(trip)))
+
+        runtime.switchChatSession(garden.sessionKey, "main")
+        runtime.switchChatSession(trip.sessionKey, "main")
+        assertTrue(listOf(trip, garden, recipes, foreign).all(::isPosted))
+
+        runtime.setForeground(true)
+        runtime.switchChatSession(recipes.sessionKey, "main")
+        delay(200)
+        assertTrue("Another tab is not the chat", listOf(trip, garden, recipes, foreign).all(::isPosted))
+
+        runtime.setChatVisible(true)
+        gateway.await { !isPosted(recipes) }
+        assertTrue(listOf(trip, garden, foreign).all(::isPosted))
+
+        runtime.switchChatSession(garden.sessionKey, "main")
+        gateway.await { !isPosted(garden) }
+        assertTrue(listOf(trip, foreign).all(::isPosted))
+
+        runtime.setChatVisible(false)
+        runtime.switchChatSession(trip.sessionKey, "main")
+        delay(200)
+        assertTrue(listOf(trip, foreign).all(::isPosted))
+      } finally {
+        gateway.close()
+      }
+    }
 
   @Test
   fun oldReplyOutcomeDoesNotReplaceNewerConversationNotification() {
@@ -493,6 +949,121 @@ class ConversationNotificationsTest {
     assertEquals("$notice\n\nRetry this reply", notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
   }
 
+  @Test
+  fun markReadRequiresCurrentPublicationAndConfirmedReadback() =
+    runBlocking {
+      shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+      val notifier = ConversationReplyNotifier(context)
+      val owner = target.toComposerOwner()
+      var marker: Long? = null
+      var unread = true
+      var applyPatch = false
+      var duringPatch: () -> Unit = {}
+      var patches = 0
+      val lease =
+        GatewaySession.RequestLease(
+          target.gatewayStableId,
+          advertisedMethods = setOf("sessions.patch"),
+          advertisedCapabilities = setOf(SESSION_UNREAD_ACK_CAPABILITY),
+        ) { method, params, _, admit ->
+          when (method) {
+            "sessions.list" -> {
+              assertEquals(JsonPrimitive(true), Json.parseToJsonElement(requireNotNull(params)).jsonObject["involvingMe"])
+              """{"sessions":[{"key":"${target.sessionKey}","agentId":"main","sessionId":"durable","updatedAt":10,"unread":$unread,"markedUnreadAt":$marker,"hiddenFromInvolvingMe":false}]}"""
+            }
+
+            "sessions.patch" -> {
+              admit { patches++ }
+              assertEquals(
+                Json.parseToJsonElement("""{"key":"${target.sessionKey}","agentId":"main","expectedSessionId":"durable","unread":false,"expectedMarkedUnreadAt":$marker}"""),
+                Json.parseToJsonElement(requireNotNull(params)),
+              )
+              if (applyPatch) {
+                unread = false
+                marker = null
+              }
+              duringPatch()
+              """{"ok":true,"key":"${target.sessionKey}"}"""
+            }
+
+            else -> {
+              error(method)
+            }
+          }
+        }
+      val connection = NotificationConnection("viewer", lease) { true }
+
+      suspend fun publish(): Intent {
+        val facts = requireNotNull(connection.session(owner))
+        assertTrue(ConversationReplyNotifier(context).show(owner, target.runId, "Private", connection = connection, facts = facts))
+        val notification = currentNotification()
+        assertEquals(2, notification.actions.size)
+        val action = notification.actions.single { it.semanticAction == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ }
+        assertTrue(action.isAuthenticationRequired)
+        assertTrue(action.actionIntent.isImmutable)
+        assertNull(action.remoteInputs)
+        return shadowOf(action.actionIntent).savedIntent
+      }
+      val stale = publish()
+      val fresh = publish()
+      assertNull(notifier.claim(stale))
+      assertNull(notifier.claim(Intent(fresh).setIdentifier("forged")))
+      assertNull(notifier.claim(Intent(fresh).setData(Uri.parse("openclaw://altered"))))
+      assertNull(notifier.claim(Intent(fresh).apply { removeExtra("ai.openclaw.app.extra.CONVERSATION_PUBLICATION_GENERATION") }))
+      assertNull(notifier.claim(Intent(fresh).putExtra("ai.openclaw.app.extra.CONVERSATION_RUN_ID", "other")))
+      val claim = requireNotNull(notifier.claim(fresh))
+      assertNull(notifier.claim(fresh))
+      assertFalse(notifier.markRead(claim))
+      assertTrue(isPosted(target))
+      val oldMarker = requireNotNull(notifier.claim(publish()))
+      marker = 21
+      assertFalse(notifier.markRead(oldMarker))
+      assertEquals(1, patches)
+      applyPatch = true
+      duringPatch = { postAssistantReply(target.copy(runId = "new"), "Newer") }
+      assertFalse(notifier.markRead(requireNotNull(notifier.claim(publish()))))
+      assertTrue(isPosted(target))
+      unread = true
+      duringPatch = {}
+      assertTrue(notifier.markRead(requireNotNull(notifier.claim(publish()))))
+      assertFalse(isPosted(target))
+      assertEquals(3, patches)
+    }
+
+  @Test
+  fun swipeAndReplyFeedbackClearPrivateLinesWithoutBreakingRecovery() {
+    val first = postAssistantReply(target, "Earlier")
+    val notifier = ConversationReplyNotifier(context)
+    notifier.claim(shadowOf(first.deleteIntent).savedIntent)
+    assertFalse(notifier.show(target.toComposerOwner(), target.runId, "Duplicate"))
+    val second = postAssistantReply(target.copy(runId = "second"), "Second")
+    assertEquals(
+      "Second",
+      messagingStyle(second)
+        .messages
+        .single()
+        .text
+        .toString(),
+    )
+    val reply = replyFrom(second)
+    notifier.beginReply(reply.target)
+    try {
+      notifier.claim(shadowOf(second.deleteIntent).savedIntent)
+      assertTrue(notifier.completeReply(reply, "Draft", ConversationNotificationReplyOutcome.NotAdmitted) { true })
+    } finally {
+      notifier.endReply(reply, ConversationNotificationReplyOutcome.NotAdmitted)
+    }
+    val latest = postAssistantReply(target.copy(runId = "third"), "Last")
+    assertEquals(
+      "Last",
+      messagingStyle(latest)
+        .messages
+        .single()
+        .text
+        .toString(),
+    )
+  }
+
   private fun postAssistantReply(
     noticeTarget: ConversationNotificationTarget,
     text: String,
@@ -504,7 +1075,48 @@ class ConversationNotificationsTest {
 
   private fun replyFrom(notification: Notification): ConversationNotificationReply = requireNotNull(parseConversationNotificationReplyIntent(shadowOf(notification.actions.single().actionIntent).savedIntent))
 
-  private fun currentNotification(): Notification = notificationManager().activeNotifications.single { it.tag == target.notificationTag }.notification
+  private fun currentNotification(): Notification = notificationFor(target)
+
+  private fun notificationFor(target: ConversationNotificationTarget): Notification = notificationManager().activeNotifications.single { it.tag == target.notificationTag }.notification
+
+  private fun isPosted(target: ConversationNotificationTarget): Boolean = notificationManager().activeNotifications.any { it.tag == target.notificationTag }
+
+  private fun messagingStyle(notification: Notification) = requireNotNull(NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification))
+
+  private fun conversationTitle(notification: Notification): String = messagingStyle(notification).conversationTitle.toString()
+
+  private fun senderName(notification: Notification): String =
+    messagingStyle(notification)
+      .messages
+      .single()
+      .person
+      ?.name
+      .toString()
+
+  private fun expandedText(): String = currentNotification().extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+
+  @Suppress("DEPRECATION")
+  private fun assertRedacted(public: Notification) {
+    val extras = public.extras.keySet().associateWith { key -> public.extras.get(key) }
+    assertEquals(
+      mapOf(Notification.EXTRA_TITLE to "OpenClaw", Notification.EXTRA_TEXT to "Chat"),
+      extras.filterValues { it is CharSequence }.mapValues { (_, value) -> value.toString() },
+    )
+    val containers = extras.filterValues { it is Bundle || it is Array<*> || it is Collection<*> || it is Person || it is PendingIntent }
+    assertEquals(emptySet<String>(), containers.keys)
+    assertNull(public.tickerText)
+    assertNull(public.shortcutId)
+    assertNull(public.locusId)
+    assertNull(public.actions)
+  }
+
+  private fun sendInlineReply(notification: Notification) {
+    val action = notification.actions.single()
+    val results = Bundle().apply { putCharSequence(action.remoteInputs.single().resultKey, "Synthetic inline reply") }
+    val fillIn = Intent().also { RemoteInput.addResultsToIntent(action.remoteInputs, it, results) }
+    action.actionIntent.send(context, 0, fillIn)
+    shadowOf(Looper.getMainLooper()).idle()
+  }
 
   private fun notificationManager(): NotificationManager = context.getSystemService(NotificationManager::class.java)
 }

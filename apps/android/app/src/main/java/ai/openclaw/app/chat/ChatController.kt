@@ -621,6 +621,8 @@ class ChatController internal constructor(
 
   private val _questions = MutableStateFlow<List<ChatQuestionPrompt>>(emptyList())
   val questions: StateFlow<List<ChatQuestionPrompt>> = _questions.asStateFlow()
+  private val mutableQuestionsSnapshotReady = MutableStateFlow(false)
+  internal val questionsSnapshotReady = mutableQuestionsSnapshotReady.asStateFlow()
   private val questionStateLock = Any()
   private var questionStateRevision = 0L
   private var questionRefreshGeneration = 0L
@@ -1081,6 +1083,10 @@ class ChatController internal constructor(
 
   /** Clears transient chat state when the operator gateway session disconnects. */
   fun onDisconnected(message: String) {
+    synchronized(questionStateLock) {
+      questionRefreshGeneration += 1
+      mutableQuestionsSnapshotReady.value = false
+    }
     sessionMessageSubscription.reset()
     setReactionAccess(ChatReactionAccess())
     retireChatMetadataRefresh()
@@ -3668,6 +3674,23 @@ class ChatController internal constructor(
         mainSessionKey = appliedMainSessionKey,
       )
 
+  internal fun selectedConversationOwner(): ChatComposerOwner? = synchronized(gatewayScopeApplyLock) { resolveSelectedConversationOwner() }
+
+  // Lock-free: reply publication takes the notifier's lock under gatewayScopeApplyLock, and the notifier calls this
+  // under its own. Selection advances its generation before its key, so the generation must be read last.
+  internal fun isSelectedConversation(
+    owner: ChatComposerOwner,
+    generation: Long,
+  ): Boolean = resolveSelectedConversationOwner() == owner && chatSelectionGeneration.value == generation
+
+  private fun resolveSelectedConversationOwner(): ChatComposerOwner? =
+    resolveChatComposerRoutingOwner(
+      gatewayStableId = currentCacheScope()?.gatewayId,
+      gatewayDefaultAgentId = _sessionOwnerAgentId.value ?: effectiveDefaultAgentId(),
+      sessionKey = normalizeRequestedSessionKey(_sessionKey.value),
+      mainSessionKey = appliedMainSessionKey,
+    )
+
   private fun currentChatComposerRoutingOwner(): ChatComposerOwner? =
     resolveChatComposerRoutingOwner(
       gatewayStableId = currentCacheScope()?.gatewayId,
@@ -4482,6 +4505,7 @@ class ChatController internal constructor(
           )
         } + retainedPrompts
       publishQuestionsLocked(next)
+      mutableQuestionsSnapshotReady.value = true
       unresolvedIds.isEmpty()
     }
   }
@@ -4643,6 +4667,7 @@ class ChatController internal constructor(
   private fun clearQuestions() {
     synchronized(questionStateLock) {
       questionRefreshGeneration += 1
+      mutableQuestionsSnapshotReady.value = false
       publishQuestionsLocked(emptyList())
     }
   }

@@ -323,6 +323,8 @@ class MainViewModel internal constructor(
 
   private val _requestedHomeDestination = MutableStateFlow<HomeDestination?>(null)
   val requestedHomeDestination: StateFlow<HomeDestination?> = _requestedHomeDestination
+  private val conversationNavigations = MutableStateFlow(0)
+  internal val pendingConversationNavigations: StateFlow<Int> = conversationNavigations.asStateFlow()
   private val requestedSettingsRouteState = MutableStateFlow<SettingsRoute?>(null)
   internal val requestedSettingsRoute: StateFlow<SettingsRoute?> get() = requestedSettingsRouteState
 
@@ -1097,6 +1099,15 @@ class MainViewModel internal constructor(
 
   fun setNotificationForwardingSessionKey(value: String?): Unit = ensureRuntime().setNotificationForwardingSessionKey(value)
 
+  internal val chatNotificationSettings: StateFlow<ChatNotificationSettings?> = runtimeState(initial = null) { it.chatNotificationSettings }
+
+  internal fun refreshChatNotificationSettings(): Unit = ensureRuntime().refreshChatNotificationViewer()
+
+  internal fun updateChatNotificationPreferences(
+    scope: ChatNotificationScope,
+    transform: (ChatNotificationPreferences) -> ChatNotificationPreferences,
+  ): Unit = ensureRuntime().updateChatNotificationPreferences(scope, transform)
+
   fun setNotificationForwardingQuietHours(
     enabled: Boolean,
     start: String,
@@ -1104,6 +1115,13 @@ class MainViewModel internal constructor(
   ): Boolean = ensureRuntime().setNotificationForwardingQuietHours(enabled = enabled, start = start, end = end)
 
   fun setVoiceScreenActive(active: Boolean): Unit = ensureRuntime().setVoiceScreenActive(active)
+
+  /** Reports the chat as unread while a navigation could still replace it. */
+  internal fun setChatVisible(visible: Boolean) {
+    // Navigations publish their destination before they stop pending, so read in that order.
+    val settled = conversationNavigations.value == 0 && _requestedHomeDestination.value == null
+    runtimeRef.value?.setChatVisible(visible && settled)
+  }
 
   /** Routes assistant intents into chat, either as a draft or queued auto-send prompt. */
   fun handleAssistantLaunch(request: AssistantLaunchRequest) {
@@ -1190,10 +1208,37 @@ class MainViewModel internal constructor(
     _requestedHomeDestination.value = destination
   }
 
+  /** The approvals screen shows every request. The runtime clears a chat's own alerts while that chat is visible. */
+  internal fun approvalsOpened() {
+    runtimeRef.value?.attention?.opened(owner = null)
+  }
+
+  internal fun openAttentionNotification(target: AttentionTarget) {
+    launchNotificationNavigation { runtime, isCurrent ->
+      when (val selection = runtime.openAttentionTarget(target, isCurrent)) {
+        is GatewayTargetSelection.Selected -> {
+          if (isCurrent() && selection.isCurrent()) {
+            runtime.finishGatewayConnectionOperation(isCurrent, unlessHandedOff = true)
+            requestedSettingsRouteState.value = if (target.owner == null) SettingsRoute.Approvals else null
+            _requestedHomeDestination.value = if (target.owner == null) HomeDestination.Settings else HomeDestination.Chat
+          }
+        }
+
+        GatewayTargetSelection.Unavailable -> {
+          showUnavailableGateway(isCurrent)
+        }
+
+        GatewayTargetSelection.Retired -> {
+          return@launchNotificationNavigation
+        }
+      }
+    }
+  }
+
   internal fun openConversationNotification(target: ConversationNotificationTarget) {
     // Like the picker, an explicit open supersedes older queued UI navigation.
     // Runtime selection separately protects already accepted connections.
-    launchGatewayConnectionOperation { runtime, isCurrent ->
+    launchNotificationNavigation { runtime, isCurrent ->
       when (val selection = runtime.openConversationNotificationTarget(target, isCurrent)) {
         is GatewayTargetSelection.Selected -> {
           if (isCurrent() && selection.isCurrent()) {
@@ -1207,10 +1252,17 @@ class MainViewModel internal constructor(
         }
 
         GatewayTargetSelection.Retired -> {
-          return@launchGatewayConnectionOperation
+          return@launchNotificationNavigation
         }
       }
     }
+  }
+
+  /** Until a tapped notification settles, the chat it may replace does not count as read. */
+  private fun launchNotificationNavigation(action: suspend (NodeRuntime, NodeRuntime.GatewayConnectionOperation) -> Unit) {
+    conversationNavigations.update { it + 1 }
+    setChatVisible(false)
+    launchGatewayConnectionOperation(action = action).invokeOnCompletion { conversationNavigations.update { it - 1 } }
   }
 
   internal fun consumeChatDraft(
@@ -1561,7 +1613,7 @@ class MainViewModel internal constructor(
   private fun launchGatewayConnectionOperation(
     quickSwitch: Boolean = false,
     action: suspend (NodeRuntime, NodeRuntime.GatewayConnectionOperation) -> Unit,
-  ) {
+  ): Job {
     val createIntent = {
       val processIntent = resumeNodeServiceForConnection()
       val sequence = gatewayConfigOperationSeq.incrementAndGet()
@@ -1571,7 +1623,7 @@ class MainViewModel internal constructor(
     // Preserve resume-before-startup for existing callers; a rejected quick switch has no service intent.
     val existingCallerIntent = if (quickSwitch) null else createIntent()
     // Publish owner-held admission before dispatch: returning Unit never means the handoff completed.
-    viewModelScope.launch(Dispatchers.Default, start = if (quickSwitch) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT) {
+    return viewModelScope.launch(Dispatchers.Default, start = if (quickSwitch) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT) {
       val runtime = ensureRuntime()
       val operation =
         if (quickSwitch) {

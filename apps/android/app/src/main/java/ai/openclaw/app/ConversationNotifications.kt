@@ -10,6 +10,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
+import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -53,7 +54,9 @@ private const val notificationIntentAuthority = "conversation-notification"
 private const val notificationIntentOpenPath = "open"
 private const val notificationIntentReplyPath = "reply-v2"
 private const val legacyNotificationIntentReplyPath = "reply"
+private const val conversationChannelGroupId = "openclaw.chat.group"
 private const val conversationChannelId = "openclaw.chat.replies"
+internal const val conversationAttentionChannelId = "openclaw.chat.attention"
 private const val conversationNotificationId = 1
 private const val conversationNotificationTagPrefix = "openclaw.chat."
 private const val conversationShortcutPrefix = "openclaw-chat-"
@@ -66,6 +69,8 @@ private const val maxPendingConversationLaunches = 32
 private const val conversationLaunchRequestCode = 0
 private const val conversationReplyRequestCode = 1
 private const val conversationGenerationRequestCode = 2
+private const val actionMarkRead = "ai.openclaw.app.action.MARK_READ_CONVERSATION_NOTIFICATION"
+private const val actionDismiss = "ai.openclaw.app.action.DISMISS_CONVERSATION_NOTIFICATION"
 
 internal data class ConversationNotificationTarget(
   val gatewayStableId: String,
@@ -226,7 +231,7 @@ private fun String?.validLaunchToken(): String? {
     ?.takeIf { normalized -> normalized == value }
 }
 
-private fun fullStableDigest(vararg parts: String): String {
+internal fun fullStableDigest(vararg parts: String): String {
   val digest = MessageDigest.getInstance("SHA-256")
   parts.forEach { part ->
     digest.update(part.toByteArray(Charsets.UTF_8))
@@ -353,6 +358,36 @@ private suspend fun boundedConversationReplyStep(
     null
   }
 
+private data class NotificationLine(
+  val runId: String,
+  val text: String,
+  val timestamp: Long,
+)
+
+internal class ConversationPublication(
+  val target: ConversationNotificationTarget,
+  val generation: PendingIntent,
+  val connection: NotificationConnection?,
+  val session: NotificationSession?,
+  val nonce: String = UUID.randomUUID().toString(),
+) {
+  var claimed = false
+  var retired = false
+}
+
+private data class ConversationHistoryKey(
+  val owner: ChatComposerOwner,
+  val viewer: String?,
+  val sessionId: String?,
+)
+
+private data class ConversationHistory(
+  val publication: ConversationPublication,
+  val key: ConversationHistoryKey,
+  val lines: List<NotificationLine>,
+  val seen: List<String>,
+)
+
 internal class ConversationReplyNotifier(
   private val context: Context,
 ) {
@@ -361,38 +396,143 @@ internal class ConversationReplyNotifier(
     runId: String,
     assistantText: String,
     session: ChatSessionEntry? = null,
+    agentDisplayName: String? = null,
+    connection: NotificationConnection? = null,
+    facts: NotificationSession? = null,
+    isCurrent: () -> Boolean = { true },
   ): Boolean =
     synchronized(publicationLock) {
       val target = ConversationNotificationTarget.from(owner, runId) ?: return@synchronized false
       val text = assistantText.trim().takeIf(String::isNotEmpty) ?: return@synchronized false
-      if (!canPostNotifications()) return@synchronized false
+      if (!isCurrent() || !canPostNotifications()) return@synchronized false
+      val sessionId = facts?.sessionId ?: session?.sessionId
+      val key = ConversationHistoryKey(owner, connection?.viewer, sessionId)
+      val isStillPosted =
+        runCatching {
+          notificationManager().activeNotifications.any {
+            it.tag == target.notificationTag && it.id == conversationNotificationId
+          }
+        }.getOrDefault(false)
+      val prior =
+        histories[target.conversationDigest]?.takeIf {
+          isStillPosted && it.key == key
+        }
+      val lines = prior?.lines.orEmpty().toMutableList()
+      val index = lines.indexOfFirst { it.runId == target.runId }
+      if (index < 0 && (target.runId in prior?.seen.orEmpty() || target.runId in dismissedRuns[key].orEmpty())) {
+        return@synchronized false
+      }
+      val bounded = text.take(2_048)
+      val preview = bounded.substring(0, bounded.offsetByCodePoints(0, minOf(1_024, bounded.codePointCount(0, bounded.length))))
+      if (index < 0) {
+        lines.add(NotificationLine(target.runId, preview, System.currentTimeMillis()))
+      } else {
+        lines[index] = lines[index].copy(text = preview)
+      }
+      val history = lines.takeLast(5)
+      val agentName = agentDisplayName?.trim()?.takeIf(String::isNotEmpty) ?: nativeString("OpenClaw")
       val generation = checkNotNull(publicationGeneration(target, PendingIntent.FLAG_CANCEL_CURRENT))
+      val publication = ConversationPublication(target, generation, connection, facts)
       try {
         val contentIntent = contentPendingIntent(target)
-        val assistant = assistantPerson()
+        val assistant = assistantPerson(agentName)
+        val title = conversationTitle(target, session, fallback = agentName)
         val style =
           NotificationCompat
             .MessagingStyle(Person.Builder().setName(nativeString("You")).build())
-            .setConversationTitle(nativeString("OpenClaw"))
+            .setConversationTitle(title)
             .setGroupConversation(false)
-            .addMessage(text, System.currentTimeMillis(), assistant)
-        runCatching { ensureConversationShortcut(target, session) }
+        history.forEach { style.addMessage(it.text, it.timestamp, assistant) }
+        runCatching { ensureConversationShortcut(target, title, assistant) }
         post(
           target,
-          baseBuilder(target, contentIntent, generation)
+          baseBuilder(target, title, contentIntent, generation)
             .setStyle(style)
-            .setContentText(text)
+            .setContentText(history.last().text)
+            .setDeleteIntent(publicationIntent(publication, dismiss = true))
             .addPerson(assistant)
             .addAction(replyAction(target, generation))
-            .build(),
+            .apply {
+              if (connection?.supportsMarkRead == true && facts?.owner == owner && facts.unread == true && facts.updatedAt != null) {
+                addAction(
+                  NotificationCompat.Action
+                    .Builder(0, nativeString("Mark as read"), publicationIntent(publication))
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+                    .setAuthenticationRequired(true)
+                    .setAllowGeneratedReplies(false)
+                    .build(),
+                )
+              }
+            }.build()
+            .apply {
+              // MessagingStyle may choose an earlier line for the collapsed summary when timestamps tie.
+              extras.putCharSequence(Notification.EXTRA_TEXT, history.last().text)
+            },
         )
+        histories.remove(target.conversationDigest)
+        histories[target.conversationDigest] =
+          ConversationHistory(publication, key, history, (prior?.seen.orEmpty() + target.runId).distinct().takeLast(32))
+        if (histories.size > 64) histories.remove(histories.keys.first())
         true
       } catch (err: Throwable) {
+        histories.remove(target.conversationDigest)
         // Cancel only this token: cancelling an obsolete token can remove its replacement's lookup key.
         if (generation == publicationGeneration(target, PendingIntent.FLAG_NO_CREATE)) generation.cancel()
         throw err
       }
     }
+
+  fun cancel(
+    owner: ChatComposerOwner,
+    isCurrent: () -> Boolean = { true },
+  ) {
+    synchronized(publicationLock) {
+      val target = ConversationNotificationTarget.from(owner, runId = "any") ?: return
+      if (!isCurrent()) return
+      // Reading the conversation ends its message history even while a Reply still holds the notice.
+      histories.remove(target.conversationDigest)
+      val generation = publicationGeneration(target, PendingIntent.FLAG_NO_CREATE)
+      val replies = repliesInFlight[target.conversationDigest]
+      if (replies == null) {
+        clear(target, generation)
+      } else {
+        replies.deferredCancel = DeferredCancel(generation, isCurrent)
+      }
+    }
+  }
+
+  fun beginReply(target: ConversationNotificationTarget) {
+    synchronized(publicationLock) { repliesInFlight.getOrPut(target.conversationDigest) { RepliesInFlight() }.count++ }
+  }
+
+  /** A null [outcome] means the Reply never settled, so its notice is kept like a failed one. */
+  fun endReply(
+    notificationReply: ConversationNotificationReply,
+    outcome: ConversationNotificationReplyOutcome?,
+  ) {
+    synchronized(publicationLock) {
+      val target = notificationReply.target
+      val replies = repliesInFlight[target.conversationDigest] ?: return
+      val generation = publicationGeneration(target, PendingIntent.FLAG_NO_CREATE)
+      if (outcome != ConversationNotificationReplyOutcome.Admitted && notificationReply.generation == generation) {
+        replies.unsentGeneration = generation
+      }
+      replies.count--
+      if (replies.count > 0) return
+      repliesInFlight.remove(target.conversationDigest)
+      val deferred = replies.deferredCancel ?: return
+      if (deferred.generation != generation || replies.unsentGeneration == generation || !deferred.isCurrent()) return
+      clear(target, generation)
+    }
+  }
+
+  private fun clear(
+    target: ConversationNotificationTarget,
+    generation: PendingIntent?,
+  ) {
+    generation?.cancel()
+    notificationManager().cancel(target.notificationTag, conversationNotificationId)
+  }
 
   fun completeReply(
     notificationReply: ConversationNotificationReply,
@@ -406,6 +546,7 @@ internal class ConversationReplyNotifier(
       if (!isCurrent() || generation != publicationGeneration(target, PendingIntent.FLAG_NO_CREATE)) {
         return@synchronized false
       }
+      histories.remove(target.conversationDigest)
       if (!canPostNotifications()) return@synchronized false
       val contentIntent = contentPendingIntent(target)
       val text =
@@ -423,7 +564,7 @@ internal class ConversationReplyNotifier(
       // Reply outcomes update the notice; Android may retain and re-enqueue a canceled direct reply.
       post(
         target,
-        baseBuilder(target, contentIntent, generation)
+        baseBuilder(target, conversationTitle(target), contentIntent, generation)
           .setSilent(outcome == ConversationNotificationReplyOutcome.Admitted)
           .setContentText(text)
           .setStyle(NotificationCompat.BigTextStyle().bigText("$text\n\n${reply.take(maxReplyLength)}"))
@@ -433,11 +574,91 @@ internal class ConversationReplyNotifier(
       true
     }
 
+  private fun publicationIntent(
+    publication: ConversationPublication,
+    dismiss: Boolean = false,
+  ): PendingIntent {
+    val intent =
+      Intent(context, ConversationMarkReadReceiver::class.java)
+        .setAction(if (dismiss) actionDismiss else actionMarkRead)
+        .setData(conversationNotificationIntentData(if (dismiss) "dismiss-v1" else "mark-read-v1", publication.target))
+        .setIdentifier(publication.nonce)
+        .putConversationTarget(publication.target)
+        .putExtra(extraPublicationGeneration, publication.generation)
+    return PendingIntent.getBroadcast(context, if (dismiss) 4 else 3, intent, PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE)
+  }
+
+  fun invalidateMark(owner: ChatComposerOwner) {
+    val digest = ConversationNotificationTarget.from(owner, "any")?.conversationDigest ?: return
+    synchronized(publicationLock) { histories[digest]?.publication?.retired = true }
+  }
+
+  fun retire(gatewayId: String) {
+    synchronized(publicationLock) {
+      val owners =
+        (
+          histories.values.map { it.key.owner } +
+            dismissedRuns.keys.map { it.owner }
+        ).filter { it.gatewayStableId == gatewayId }.toSet()
+      dismissedRuns.keys.removeAll { it.owner.gatewayStableId == gatewayId }
+      owners.forEach { owner ->
+        val target = ConversationNotificationTarget.from(owner, "any") ?: return@forEach
+        histories.remove(target.conversationDigest)
+        publicationGeneration(target, PendingIntent.FLAG_NO_CREATE)?.cancel()
+        notificationManager().cancel(target.notificationTag, conversationNotificationId)
+      }
+    }
+  }
+
+  fun claim(intent: Intent): ConversationPublication? =
+    synchronized(publicationLock) {
+      val dismiss = intent.action == actionDismiss
+      if (!dismiss && intent.action != actionMarkRead) return null
+      val target = intent.readConversationTarget() ?: return null
+      val publication = histories[target.conversationDigest]?.publication ?: return null
+      if (publication.target != target || publication.nonce != intent.identifier) return null
+      if (intent.data != conversationNotificationIntentData(if (dismiss) "dismiss-v1" else "mark-read-v1", target)) return null
+      if (IntentCompat.getParcelableExtra(intent, extraPublicationGeneration, PendingIntent::class.java) != publication.generation) return null
+      if (publicationGeneration(target, PendingIntent.FLAG_NO_CREATE) != publication.generation) return null
+      if (dismiss) {
+        histories.remove(target.conversationDigest)?.let { dismissed ->
+          val runs = dismissedRuns.remove(dismissed.key) ?: linkedSetOf()
+          runs.addAll(dismissed.seen)
+          while (runs.size > 32) runs.remove(runs.first())
+          dismissedRuns[dismissed.key] = runs
+          if (dismissedRuns.size > 64) dismissedRuns.remove(dismissedRuns.keys.first())
+        }
+        return null
+      }
+      if (publication.retired || publication.claimed || publication.session == null || publication.connection?.supportsMarkRead != true) return null
+      publication.claimed = true
+      publication
+    }
+
+  suspend fun markRead(publication: ConversationPublication): Boolean {
+    val connection = publication.connection ?: return false
+    val target = publication.target
+
+    fun admit(effect: () -> Unit): Boolean =
+      synchronized(publicationLock) {
+        if (publication.retired || !publication.claimed || histories[target.conversationDigest]?.publication !== publication ||
+          publication.generation != publicationGeneration(target, PendingIntent.FLAG_NO_CREATE) ||
+          target.conversationDigest in repliesInFlight
+        ) {
+          return false
+        }
+        effect()
+        true
+      }
+    if (!connection.markRead(publication.session ?: return false, ::admit) || !connection.isCurrent()) return false
+    return admit { cancel(target.toComposerOwner()) }
+  }
+
   private fun post(
     target: ConversationNotificationTarget,
     notification: Notification,
   ) {
-    ensureChannel()
+    ensureChannels()
     notificationManager().notify(target.notificationTag, conversationNotificationId, notification)
   }
 
@@ -458,16 +679,17 @@ internal class ConversationReplyNotifier(
 
   private fun baseBuilder(
     target: ConversationNotificationTarget,
+    title: CharSequence,
     contentIntent: PendingIntent,
     generation: PendingIntent,
   ): NotificationCompat.Builder =
     NotificationCompat
       .Builder(context, conversationChannelId)
-      .setSmallIcon(R.mipmap.ic_launcher)
+      .setSmallIcon(R.drawable.ic_notification)
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-      .setContentTitle(nativeString("OpenClaw"))
+      .setContentTitle(title)
       .setContentIntent(contentIntent)
       .setPublicVersion(publicVersion(contentIntent))
       .addExtras(Bundle().apply { putParcelable(extraPublicationGeneration, generation) })
@@ -478,10 +700,11 @@ internal class ConversationReplyNotifier(
       .setLocusId(LocusIdCompat(target.shortcutId))
       .setAllowSystemGeneratedContextualActions(false)
 
+  // Shown on a locked screen, so it must never name the chat or its agent.
   private fun publicVersion(contentIntent: PendingIntent): Notification =
     NotificationCompat
       .Builder(context, conversationChannelId)
-      .setSmallIcon(R.mipmap.ic_launcher)
+      .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle(nativeString("OpenClaw"))
       .setContentText(nativeString("Chat"))
       .setContentIntent(contentIntent)
@@ -525,26 +748,35 @@ internal class ConversationReplyNotifier(
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-  private fun ensureConversationShortcut(
+  private fun conversationTitle(
     target: ConversationNotificationTarget,
-    session: ChatSessionEntry?,
-  ) {
-    val id = target.shortcutId
+    session: ChatSessionEntry? = null,
+    fallback: String = nativeString("OpenClaw"),
+  ): CharSequence {
     val home = isHomeSession(target.sessionKey, session)
-    val shortLabel =
-      session?.let { sessionPresentationTitle(it) { if (home) nativeString("Main thread") else nativeString("New chat") } }
-        ?: context
+    return session?.let { sessionPresentationTitle(it) { if (home) nativeString("Main thread") else nativeString("New chat") } }
+      ?: runCatching {
+        context
           .getSystemService(ShortcutManager::class.java)
           .dynamicShortcuts
-          .firstOrNull { it.id == id }
+          .firstOrNull { it.id == target.shortcutId }
           ?.shortLabel
-        ?: if (home) nativeString("Main thread") else nativeString("OpenClaw")
+      }.getOrNull()
+      ?: if (home) nativeString("Main thread") else fallback
+  }
+
+  private fun ensureConversationShortcut(
+    target: ConversationNotificationTarget,
+    title: CharSequence,
+    assistant: Person,
+  ) {
+    val id = target.shortcutId
     val shortcut =
       ShortcutInfoCompat
         .Builder(context, id)
-        .setShortLabel(shortLabel)
+        .setShortLabel(title)
         .setLongLived(true)
-        .setPerson(assistantPerson())
+        .setPerson(assistant)
         .setLocusId(LocusIdCompat(id))
         .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
         .setIntent(conversationNotificationLaunchIntent(context, target))
@@ -552,10 +784,10 @@ internal class ConversationReplyNotifier(
     ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
   }
 
-  private fun assistantPerson(): Person =
+  private fun assistantPerson(name: String): Person =
     Person
       .Builder()
-      .setName(nativeString("OpenClaw"))
+      .setName(name)
       .setBot(true)
       .build()
 
@@ -564,24 +796,72 @@ internal class ConversationReplyNotifier(
     return context.hasPermission(Manifest.permission.POST_NOTIFICATIONS)
   }
 
-  private fun ensureChannel() {
-    val channel =
-      NotificationChannel(
-        conversationChannelId,
-        nativeString("Chat"),
-        NotificationManager.IMPORTANCE_HIGH,
-      ).apply {
-        lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-        setShowBadge(true)
-      }
-    notificationManager().createNotificationChannel(channel)
+  internal fun ensureChannels() {
+    val manager = notificationManager()
+    manager.createNotificationChannelGroup(NotificationChannelGroup(conversationChannelGroupId, nativeString("Chats")))
+    manager.createNotificationChannels(
+      listOf(
+        conversationChannel(conversationChannelId, nativeString("Agent replies")),
+        conversationChannel(conversationAttentionChannelId, nativeString("Approvals & questions")).apply { enableVibration(true) },
+      ),
+    )
   }
+
+  private fun conversationChannel(
+    id: String,
+    name: String,
+  ): NotificationChannel =
+    NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply {
+      group = conversationChannelGroupId
+      lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+      setShowBadge(true)
+    }
 
   private fun notificationManager(): NotificationManager = context.getSystemService(NotificationManager::class.java)
 
-  private companion object {
+  private class DeferredCancel(
+    val generation: PendingIntent?,
+    val isCurrent: () -> Boolean,
+  )
+
+  private class RepliesInFlight {
+    var count = 0
+    var unsentGeneration: PendingIntent? = null
+    var deferredCancel: DeferredCancel? = null
+  }
+
+  companion object {
     // Android enqueues notifications asynchronously; rotate and check generations in the same owner as every effect.
-    val publicationLock = Any()
+    private val publicationLock = Any()
+    private val histories = linkedMapOf<String, ConversationHistory>()
+    private val dismissedRuns = linkedMapOf<ConversationHistoryKey, LinkedHashSet<String>>()
+
+    // Guarded by publicationLock.
+    private val repliesInFlight = mutableMapOf<String, RepliesInFlight>()
+
+    internal fun resetForTesting() {
+      synchronized(publicationLock) {
+        histories.clear()
+        dismissedRuns.clear()
+        repliesInFlight.clear()
+      }
+    }
+  }
+}
+
+class ConversationMarkReadReceiver : BroadcastReceiver() {
+  override fun onReceive(
+    context: Context,
+    intent: Intent,
+  ) {
+    val notifier = ConversationReplyNotifier(context.applicationContext)
+    val publication = runCatching { notifier.claim(intent) }.getOrNull() ?: return
+    val app = context.applicationContext as? NodeApp ?: return
+    val pending = goAsync()
+    app
+      .launchRuntimeTask {
+        runCatching { withTimeoutOrNull(5_000) { notifier.markRead(publication) } }
+      }.invokeOnCompletion { pending.finish() }
   }
 }
 
@@ -606,44 +886,64 @@ class ConversationReplyReceiver : BroadcastReceiver() {
       pendingResult.finish()
       return
     }
-    val isCurrent = NodeForegroundService.resume(context, startNow = false)
-    runCatching { NodeForegroundService.start(context) }
-    app.launchRuntimeTask {
-      try {
-        val idempotencyKey = conversationNotificationReplyIdempotencyKey(target)
-        var runtime: NodeRuntime? = null
-        val outcome =
-          sendConversationNotificationReplyWithRecovery(
-            timeoutMs = replyTimeoutMs,
-            send = {
-              if (!isCurrent()) {
-                false
-              } else {
-                val resolvedRuntime = app.ensureBackgroundRuntime()
-                runtime = resolvedRuntime
-                resolvedRuntime.sendConversationNotificationReply(
-                  target = target,
-                  reply = reply,
-                  idempotencyKey = idempotencyKey,
-                  isCurrent = isCurrent,
-                )
-              }
-            },
-            wasAdmitted = {
-              runtime?.chat?.wasOutboxCommandAdmitted(idempotencyKey)
-            },
-          )
-        val notifier = ConversationReplyNotifier(context.applicationContext)
-        runCatching {
-          if (!notifier.completeReply(notificationReply, reply, outcome, isCurrent)) {
-            Log.i("OpenClaw", "Inline Reply ${outcome.name}: notification update skipped")
-          }
-        }.onFailure {
-          Log.w("OpenClaw", "Inline Reply notification update failed")
+    val notifier = ConversationReplyNotifier(context.applicationContext)
+    notifier.beginReply(target)
+    try {
+      val isCurrent = NodeForegroundService.resume(context, startNow = false)
+      runCatching { NodeForegroundService.start(context) }
+      app.launchRuntimeTask { deliver(app, notifier, notificationReply, reply, isCurrent, pendingResult) }
+    } catch (err: Throwable) {
+      notifier.endReply(notificationReply, outcome = null)
+      pendingResult.finish()
+      throw err
+    }
+  }
+
+  private suspend fun deliver(
+    app: NodeApp,
+    notifier: ConversationReplyNotifier,
+    notificationReply: ConversationNotificationReply,
+    reply: String,
+    isCurrent: () -> Boolean,
+    pendingResult: PendingResult,
+  ) {
+    val target = notificationReply.target
+    var settled: ConversationNotificationReplyOutcome? = null
+    try {
+      val idempotencyKey = conversationNotificationReplyIdempotencyKey(target)
+      var runtime: NodeRuntime? = null
+      val outcome =
+        sendConversationNotificationReplyWithRecovery(
+          timeoutMs = replyTimeoutMs,
+          send = {
+            if (!isCurrent()) {
+              false
+            } else {
+              val resolvedRuntime = app.ensureBackgroundRuntime()
+              runtime = resolvedRuntime
+              resolvedRuntime.sendConversationNotificationReply(
+                target = target,
+                reply = reply,
+                idempotencyKey = idempotencyKey,
+                isCurrent = isCurrent,
+              )
+            }
+          },
+          wasAdmitted = {
+            runtime?.chat?.wasOutboxCommandAdmitted(idempotencyKey)
+          },
+        )
+      settled = outcome
+      runCatching {
+        if (!notifier.completeReply(notificationReply, reply, outcome, isCurrent)) {
+          Log.i("OpenClaw", "Inline Reply ${outcome.name}: notification update skipped")
         }
-      } finally {
-        pendingResult.finish()
+      }.onFailure {
+        Log.w("OpenClaw", "Inline Reply notification update failed")
       }
+    } finally {
+      notifier.endReply(notificationReply, settled)
+      pendingResult.finish()
     }
   }
 }
