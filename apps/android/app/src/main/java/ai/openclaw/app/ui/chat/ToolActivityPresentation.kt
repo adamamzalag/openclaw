@@ -27,7 +27,9 @@ internal fun completedToolDisplayName(name: String): String =
     else -> readableToolName(name)
   }
 
-internal fun completedToolGroupSummary(tools: List<ChatToolActivity>): String {
+internal fun completedToolGroupSummary(tools: List<ChatToolActivity>): String = preparedToolTitles(tools) ?: nativeString("Tool details")
+
+private fun preparedToolTitles(tools: List<ChatToolActivity>): String? {
   val items =
     tools
       .mapNotNull { it.activity }
@@ -35,10 +37,28 @@ internal fun completedToolGroupSummary(tools: List<ChatToolActivity>): String {
       .associateBy { it.toolCallId ?: it.itemId }
       .values
       .filter { it.isVisible }
-  if (items.isEmpty()) return nativeString("Tool details")
+  if (items.isEmpty()) return null
   return items.groupingBy { if (it.status == "failed" || it.status == "blocked" || it.status == "skipped") nativeString("\${it.title} (\${it.status})", it.title, it.status) else it.title }.eachCount().entries.joinToString(", ") { (title, count) ->
     if (count == 1) title else nativeString("\$title ×\$count", title, count)
   }
+}
+
+internal data class FailedToolGroupHeader(
+  val label: String,
+  val context: String?,
+)
+
+/** Names the visible failure, adding prepared titles only when they say something the label does not. */
+internal fun failedToolGroupHeader(tools: List<ChatToolActivity>): FailedToolGroupHeader? {
+  val visible = tools.filter { it.activity?.isVisible != false }
+  val failed = visible.filter { it.hasFailedOutcome }
+  if (failed.isEmpty()) return null
+  if (failed.size > 1) return FailedToolGroupHeader(nativeString("\$count tools failed", failed.size), preparedToolTitles(visible))
+  val name = completedToolDisplayName(failed.single().name)
+  // Compare raw titles: formatting appends the outcome, which would hide a repeat of the label.
+  val informative = visible.filterNot { it.activity?.title.equals(name, ignoreCase = true) }
+  val context = if (visible.size == 1) informative.singleOrNull()?.activity?.title else preparedToolTitles(informative)
+  return FailedToolGroupHeader(nativeString("Failed — \$it", name), context)
 }
 
 internal fun completedCommandText(

@@ -468,7 +468,7 @@ class ChatCompletedWorkLayoutTest {
     composeRule.onNodeWithText(nativeString("1 tool failed"), useUnmergedTree = true).assertIsDisplayed()
 
     worked.performClick()
-    composeRule.onNode(hasText(nativeString("Tool activity")) and hasClickAction()).performClick()
+    composeRule.onNode(hasText(nativeString("Failed — \$it", "Exec")) and hasClickAction()).performClick()
     composeRule.onNode(hasText(COMMAND) and hasClickAction()).performClick()
     composeRule.onNodeWithText(failure).assertIsDisplayed()
     composeRule.onNodeWithText(FINAL).assertIsDisplayed()
@@ -645,7 +645,7 @@ class ChatCompletedWorkLayoutTest {
   @Test
   fun collapsedCommandFailureIsVisibleWithoutOpeningItsOutput() {
     showToolResults(listOf(toolResult("command-error", "exec", "Command could not finish.", isError = true)))
-    composeRule.onNode(hasText(nativeString("Tool activity")) and hasClickAction()).performClick()
+    composeRule.onNode(hasText(nativeString("Failed — \$it", "Exec")) and hasClickAction()).performClick()
     val row = composeRule.onNode(hasClickAction() and hasText(nativeString("Failed")))
     capture("failed-command-collapsed")
     row.assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Collapsed")))
@@ -660,7 +660,7 @@ class ChatCompletedWorkLayoutTest {
   @Test
   fun collapsedBlankReadFailureRemainsInspectable() {
     showToolResults(listOf(toolResult("read-error", "read", "", isError = true)))
-    composeRule.onNode(hasText(nativeString("Tool activity")) and hasClickAction()).performClick()
+    composeRule.onNode(hasText(nativeString("Failed — \$it", "Read")) and hasClickAction()).performClick()
     val row = composeRule.onNode(hasClickAction() and hasText(nativeString("Failed")) and hasText("Read"))
     capture("failed-read-collapsed")
     row.assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Collapsed")))
@@ -677,7 +677,7 @@ class ChatCompletedWorkLayoutTest {
         toolResult("command-error", "exec", "Command could not finish.", isError = true),
       ),
     )
-    val group = composeRule.onNode(hasClickAction() and hasText(nativeString("Tool error")))
+    val group = composeRule.onNode(hasClickAction() and hasText(nativeString("Failed — \$it", "Exec")))
     capture("failed-group-collapsed")
     group.assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Collapsed")))
     composeRule.onNodeWithText(nativeString("Failed"), useUnmergedTree = true).assertDoesNotExist()

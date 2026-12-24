@@ -51,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -136,11 +137,13 @@ internal fun ChatMessageTextSurface(
     tonalElevation = 0.dp,
     shadowElevation = 0.dp,
   ) {
-    Column(
-      modifier = Modifier.padding(horizontal = CHAT_MESSAGE_TEXT_INSET_DP.dp, vertical = if (user) 8.dp else 4.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-      content = content,
-    )
+    CompositionLocalProvider(LocalChatMarkdownSurface provides if (user) ClawTheme.colors.userMessageSurface else null) {
+      Column(
+        modifier = Modifier.padding(horizontal = CHAT_MESSAGE_TEXT_INSET_DP.dp, vertical = if (user) 8.dp else 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        content = content,
+      )
+    }
   }
 }
 
@@ -796,8 +799,6 @@ fun ChatCodeBlock(
           }) { Text(nativeString("End of code")) }
         }
         TextButton(onClick = { copyChatText(context, code) }) { Text(nativeString("Copy code")) }
-        // Quoted Markdown asks for intrinsic height; the fixed viewport answers that
-        // without forwarding an unsupported intrinsic query into the lazy layout.
         LazyColumn(
           state = scroll,
           modifier =

@@ -34,6 +34,45 @@ class ToolActivityPresentationTest {
   }
 
   @Test
+  fun `failed group names its tool without generic filler`() {
+    val read = tool("read")
+    val failedExec = tool("exec", isError = true)
+    val title = ChatAgentActivity("exec-id", "tool", "end", "Run tests", status = "failed")
+
+    assertEquals(null, failedToolGroupHeader(listOf(read)))
+    assertEquals(FailedToolGroupHeader("Failed — Exec", null), failedToolGroupHeader(listOf(read, failedExec)))
+    assertEquals(FailedToolGroupHeader("2 tools failed", null), failedToolGroupHeader(listOf(failedExec, tool("web_fetch", isError = true))))
+
+    val prepared = failedExec.copy(activity = title, activityPrepared = true)
+    assertEquals(FailedToolGroupHeader("Failed — Exec", "Run tests"), failedToolGroupHeader(listOf(prepared)))
+    assertEquals(FailedToolGroupHeader("Failed — Exec", "Run tests (failed)"), failedToolGroupHeader(listOf(read, prepared)))
+    assertEquals(FailedToolGroupHeader("Failed — Exec", null), failedToolGroupHeader(listOf(prepared.copy(activity = title.copy(title = "Exec")))))
+  }
+
+  @Test
+  fun `failed group does not repeat a generic title for its tool`() {
+    val exec = prepared("exec", "Exec", "failed")
+
+    assertEquals(FailedToolGroupHeader("Failed — Exec", null), failedToolGroupHeader(listOf(tool("read"), exec)))
+    assertEquals(FailedToolGroupHeader("Failed — Exec", "Read config"), failedToolGroupHeader(listOf(prepared("read", "Read config", "completed"), exec)))
+  }
+
+  @Test
+  fun `hidden failures add neither names nor counts to the group header`() {
+    val exec = prepared("exec", "Run tests", "failed")
+    val process = prepared("process", "Check process", "failed")
+    val hiddenFailures =
+      listOf(
+        process.copy(activity = process.activity?.copy(hideFromChannelProgress = true)),
+        process.copy(activity = process.activity?.copy(suppressChannelProgress = true)),
+      )
+    for (hidden in hiddenFailures) {
+      assertEquals(null, failedToolGroupHeader(listOf(tool("read"), hidden)))
+      assertEquals(FailedToolGroupHeader("Failed — Exec", "Run tests"), failedToolGroupHeader(listOf(hidden, exec)))
+    }
+  }
+
+  @Test
   fun `command row omits tool name and shell wrapper`() {
     val tool =
       tool(
@@ -173,6 +212,12 @@ class ToolActivityPresentationTest {
       }
     }
   }
+
+  private fun prepared(
+    name: String,
+    title: String,
+    status: String,
+  ) = tool(name).copy(activity = ChatAgentActivity("$name-id", "tool", "end", title, status = status), activityPrepared = true)
 
   private fun tool(
     name: String,

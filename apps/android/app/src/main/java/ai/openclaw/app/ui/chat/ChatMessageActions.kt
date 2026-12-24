@@ -161,6 +161,7 @@ internal fun ChatTextReaderDialog(
   title: String,
   dismissLabel: String,
   onDismiss: () -> Unit,
+  onCopy: (() -> Unit)? = null,
 ) {
   val colors = ClawTheme.colors
   val body = ClawTheme.type.body
@@ -210,6 +211,7 @@ internal fun ChatTextReaderDialog(
       }
     },
     confirmButton = { TextButton(onClick = onDismiss) { Text(dismissLabel) } },
+    dismissButton = onCopy?.let { copy -> { TextButton(onClick = copy) { Text(nativeString("Copy")) } } },
   )
 }
 
