@@ -1,6 +1,8 @@
 package ai.openclaw.app
 
 import android.content.Context
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -55,6 +57,15 @@ class ChatNotificationPolicyTest {
   }
 
   @Test
+  fun sessionQualifiedForAnotherAgentIsRejected() {
+    val conflicting = listOf("agent:tim:main", " agent:tim:main", "Agent:tim:main", "agent::main", "agent:")
+    ChatNotificationCategory.entries.forEach { category ->
+      assertTrue(notifies(everyChat, reply.copy(category = category)))
+      conflicting.forEach { assertFalse(it, notifies(everyChat, reply.copy(category = category, sessionKey = it))) }
+    }
+  }
+
+  @Test
   fun involvingMeStaysSilentUnlessInvolvementIsProven() {
     val involvingMe = ChatNotificationPreferences()
     assertFalse(shouldNotifyChatEvent(involvingMe, reply, ChatNotificationInvolvement.Unverified))
@@ -78,7 +89,7 @@ class ChatNotificationPolicyTest {
   @Test
   fun failedInvolvementLookupIsNotProof() =
     runBlocking {
-      val failing = ChatNotificationInvolvementTracker(ChatNotificationViewer.Profile("adam")) { _, _ -> error("offline") }
+      val failing = tracker(ChatNotificationViewer.Profile("adam")) { _, _ -> error("offline") }
       assertEquals(ChatNotificationInvolvement.Unverified, failing.involvement("arlona", "agent:arlona:main"))
     }
 
@@ -88,7 +99,7 @@ class ChatNotificationPolicyTest {
       val requests = mutableListOf<JsonObject>()
       var involved = true
       val tracker =
-        ChatNotificationInvolvementTracker(ChatNotificationViewer.Profile("adam")) { method, params ->
+        tracker(ChatNotificationViewer.Profile("adam")) { method, params ->
           assertEquals("sessions.list", method)
           requests += params
           when {
@@ -109,16 +120,68 @@ class ChatNotificationPolicyTest {
     }
 
   @Test
-  fun viewersWithoutAProfileNeverAskForInvolvement() =
+  fun involvementInvalidatedDuringAnyPageIsNeitherUsedNorRemembered() =
     runBlocking {
-      val singleUser = ChatNotificationInvolvementTracker(ChatNotificationViewer.SingleUser) { _, _ -> error("unexpected request") }
-      assertEquals(ChatNotificationInvolvement.SingleUser, singleUser.involvement("arlona", "agent:arlona:main"))
-      val shared = ChatNotificationInvolvementTracker(ChatNotificationViewer.SharedWithoutProfile) { _, _ -> error("unexpected request") }
-      assertEquals(ChatNotificationInvolvement.Unverified, shared.involvement("arlona", "agent:arlona:main"))
+      for (invalidatedRequest in 1..2) {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var requests = 0
+        val tracker =
+          tracker(ChatNotificationViewer.Profile("adam")) { _, params ->
+            requests++
+            if (requests == invalidatedRequest) {
+              started.complete(Unit)
+              release.await()
+            }
+            val rows = """[{"key":"agent:arlona:main","hiddenFromInvolvingMe":false}]"""
+            if (invalidatedRequest == 2 && "offset" !in params) payload("""{"sessions":[],"hasMore":true,"nextOffset":100}""") else payload("""{"sessions":$rows}""")
+          }
+        val decision = async { tracker.involvement("arlona", "agent:arlona:main") }
+        started.await()
+        tracker.invalidate()
+        release.complete(Unit)
+
+        assertEquals(ChatNotificationInvolvement.Unverified, decision.await())
+        assertEquals(invalidatedRequest, requests)
+        assertEquals(ChatNotificationInvolvement.Involved, tracker.involvement("arlona", "agent:arlona:main"))
+        assertEquals(invalidatedRequest * 2, requests)
+      }
     }
 
   @Test
-  fun onlyAnExplicitGatewayAnswerProvesASingleUser() =
+  fun involvementIsLookedUpEveryTimeWithoutLiveSessionChanges() =
+    runBlocking {
+      var involved = true
+      val tracker =
+        ChatNotificationInvolvementTracker(ChatNotificationViewer.Profile("adam"), receivesSessionChanges = { false }) { _, _ ->
+          payload("""{"sessions":[{"key":"agent:arlona:main","hiddenFromInvolvingMe":${!involved}}]}""")
+        }
+      assertEquals(ChatNotificationInvolvement.Involved, tracker.involvement("arlona", "agent:arlona:main"))
+      involved = false
+      assertEquals(ChatNotificationInvolvement.Unverified, tracker.involvement("arlona", "agent:arlona:main"))
+    }
+
+  @Test
+  fun viewersWithoutAProfileNeedACurrentSinglePersonRoster() =
+    runBlocking {
+      var roster: String? = null
+      for (viewer in listOf(ChatNotificationViewer.SingleUser, ChatNotificationViewer.Unidentified)) {
+        val tracker =
+          tracker(viewer) { method, _ ->
+            assertEquals("users.list", method)
+            payload(roster ?: error("offline"))
+          }
+        roster = """{"profiles":[{"id":"gateway-owner","mergedInto":null}]}"""
+        assertEquals(ChatNotificationInvolvement.SingleUser, tracker.involvement("arlona", "agent:arlona:main"))
+        for (unproven in listOf("""{"profiles":[{"id":"gateway-owner","mergedInto":null},{"id":"or","mergedInto":null}]}""", """{"profiles":[]}""", "{}", null)) {
+          roster = unproven
+          assertEquals(ChatNotificationInvolvement.Unverified, tracker.involvement("arlona", "agent:arlona:main"))
+        }
+      }
+    }
+
+  @Test
+  fun onlyAValidSinglePersonRosterProvesASingleUser() =
     runBlocking {
       val noProfile = """{"status":"no_durable_identity"}"""
       assertEquals(ChatNotificationViewer.SingleUser, profilelessViewer(noProfile, """{"profiles":[{"id":"gateway-owner","mergedInto":null}]}"""))
@@ -127,14 +190,37 @@ class ChatNotificationPolicyTest {
         profilelessViewer(noProfile, """{"profiles":[{"id":"adam","mergedInto":null},{"id":"old-adam","mergedInto":"adam"}]}"""),
       )
       assertEquals(
-        ChatNotificationViewer.SharedWithoutProfile,
+        ChatNotificationViewer.Unidentified,
         profilelessViewer(noProfile, """{"profiles":[{"id":"adam","mergedInto":null},{"id":"or","mergedInto":null}]}"""),
       )
-      assertNull(profilelessViewer(noProfile, "{}"))
-      assertNull(profilelessViewer("""{"status":"ok","entries":{}}""", """{"profiles":[]}"""))
+      assertEquals(ChatNotificationViewer.Unidentified, profilelessViewer(noProfile, """{"profiles":[]}"""))
+      val malformed =
+        listOf(
+          "{}",
+          """{"profiles":{}}""",
+          """{"profiles":[null]}""",
+          """{"profiles":[{"mergedInto":null}]}""",
+          """{"profiles":[{"id":" ","mergedInto":null}]}""",
+          """{"profiles":[{"id":"adam"}]}""",
+          """{"profiles":[{"id":"adam","mergedInto":null},{"id":"or","mergedInto":7}]}""",
+        )
+      malformed.forEach { assertNull(it, profilelessViewer(noProfile, it)) }
+      assertNull(profilelessViewer("""{"status":"ok","entries":{}}""", """{"profiles":[{"id":"adam","mergedInto":null}]}"""))
+    }
+
+  @Test
+  fun missingIdentityMethodsDoNotProveASingleUser() =
+    runBlocking {
       assertEquals(
-        ChatNotificationViewer.SingleUser,
+        ChatNotificationViewer.Unidentified,
         resolveProfilelessChatNotificationViewer(advertisesMethod = { false }) { _, _ -> error("unexpected request") },
+      )
+      assertEquals(
+        ChatNotificationViewer.Unidentified,
+        resolveProfilelessChatNotificationViewer(advertisesMethod = { it != "users.list" }) { method, _ ->
+          assertEquals("users.prefs.get", method)
+          payload("""{"status":"no_durable_identity"}""")
+        },
       )
     }
 
@@ -142,7 +228,8 @@ class ChatNotificationPolicyTest {
   fun preferencesStayWithTheirGatewayAndProfile() {
     val store = secureStore()
     val adam = ChatNotificationScope("gateway-a", "adam")
-    val others = listOf(ChatNotificationScope("gateway-a", "or"), ChatNotificationScope("gateway-a", null), ChatNotificationScope("gateway-b", "adam"))
+    val elsewhere = listOf(ChatNotificationScope("gateway-b", "adam"), ChatNotificationScope("gateway-a.b", "adam"))
+    val others = listOf(ChatNotificationScope("gateway-a", "or"), ChatNotificationScope("gateway-a", null)) + elsewhere
     val chosen =
       ChatNotificationPreferences(
         approvalsEnabled = false,
@@ -160,15 +247,25 @@ class ChatNotificationPolicyTest {
     assertEquals(chosen, restarted.loadChatNotificationPreferences(adam))
 
     restarted.clearChatNotificationPreferences("gateway-a")
-    assertEquals(ChatNotificationPreferences(), restarted.loadChatNotificationPreferences(adam))
-    assertFalse(restarted.loadChatNotificationPreferences(ChatNotificationScope("gateway-b", "adam")).enabled)
+    (others - elsewhere + adam).forEach { assertEquals(ChatNotificationPreferences(), restarted.loadChatNotificationPreferences(it)) }
+    elsewhere.forEach { assertFalse(restarted.loadChatNotificationPreferences(it).enabled) }
   }
 
   @Test
-  fun unreadablePreferencesTurnAlertsOff() {
+  fun unreadablePreferencesTurnAlertsOffWithoutAffectingOtherProfiles() {
     val store = secureStore()
-    store.edit().putString("chat.notifications.v1.gateway-a", """{"adam":{"sessionScope":"future-scope"}}""").commit()
-    assertFalse(prefs(store).loadChatNotificationPreferences(ChatNotificationScope("gateway-a", "adam")).enabled)
+    val adam = ChatNotificationScope("gateway-a", "adam")
+    val or = ChatNotificationScope("gateway-a", "or")
+    prefs(store).saveChatNotificationPreferences(adam, ChatNotificationPreferences())
+    val adamKey = store.all.keys.single()
+    prefs(store).saveChatNotificationPreferences(or, ChatNotificationPreferences(enabled = false))
+    store.edit().putString(adamKey, """{"sessionScope":"future-scope"}""").commit()
+    assertFalse(prefs(store).loadChatNotificationPreferences(adam).enabled)
+
+    prefs(store).saveChatNotificationPreferences(adam, ChatNotificationPreferences(repliesEnabled = false))
+
+    assertEquals(ChatNotificationPreferences(repliesEnabled = false), prefs(store).loadChatNotificationPreferences(adam))
+    assertEquals(ChatNotificationPreferences(enabled = false), prefs(store).loadChatNotificationPreferences(or))
   }
 
   private fun notifies(
@@ -177,8 +274,13 @@ class ChatNotificationPolicyTest {
   ) = shouldNotifyChatEvent(policy, event, ChatNotificationInvolvement.Involved)
 
   private suspend fun profileInvolvement(row: String): ChatNotificationInvolvement =
-    ChatNotificationInvolvementTracker(ChatNotificationViewer.Profile("adam")) { _, _ -> payload("""{"sessions":[$row]}""") }
+    tracker(ChatNotificationViewer.Profile("adam")) { _, _ -> payload("""{"sessions":[$row]}""") }
       .involvement("arlona", "agent:arlona:main")
+
+  private fun tracker(
+    viewer: ChatNotificationViewer,
+    request: ChatNotificationRequest,
+  ) = ChatNotificationInvolvementTracker(viewer, receivesSessionChanges = { true }, request = request)
 
   private suspend fun profilelessViewer(
     identity: String,

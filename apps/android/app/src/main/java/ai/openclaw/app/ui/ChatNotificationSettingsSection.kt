@@ -18,7 +18,9 @@ import ai.openclaw.app.ui.design.ClawTextField
 import ai.openclaw.app.ui.design.ClawTheme
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -144,7 +146,7 @@ private fun ChatNotificationScopePanel(
             if (canVerifyInvolvement) {
               nativeString("On a shared Gateway, other people's chats stay silent.")
             } else {
-              nativeString("This phone isn't signed in as a person on this shared Gateway, so no chat can alert here.")
+              nativeString("This phone isn't signed in as a person on this Gateway, so no chat can alert here.")
             }
           }
 
@@ -167,7 +169,6 @@ private fun ChatNotificationAgentPanel(
 ) {
   var expanded by remember(resetKey) { mutableStateOf(false) }
   val names = agents.associate { it.id to (it.name ?: it.id) }
-  // Keep a chosen agent visible, and removable, while the gateway does not list it.
   val agentIds = (names.keys + allowedAgentIds).toList()
   ClawPanel(verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
     Text(text = nativeString("Alert Agents"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
@@ -239,7 +240,6 @@ private fun ChatNotificationMutePanel(
     )
     if (expanded) {
       val titles = chatNotificationMuteTitles(sessions)
-      // Muted chats stay listed first, even when the gateway no longer returns them.
       val matches =
         (mutedSessionKeys + titles.keys).filter { key ->
           search.isBlank() || key.contains(search.trim(), ignoreCase = true) || titles[key]?.contains(search.trim(), ignoreCase = true) == true
@@ -273,7 +273,6 @@ private fun ChatNotificationMutePanel(
   }
 }
 
-/** Titles by mute key. A bare key without its agent is ambiguous, so it cannot be muted. */
 private fun chatNotificationMuteTitles(sessions: List<ChatSessionEntry>): Map<String, String> =
   sessions
     .mapNotNull { session ->
@@ -307,10 +306,12 @@ private fun AndroidNotificationChannelsRow() {
 
 private fun openAppNotificationSettings(context: Context) {
   // Android lists only channels that already exist.
-  ConversationReplyNotifier(context).ensureChannels()
-  context.startActivity(
-    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-      .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-  )
+  runCatching { ConversationReplyNotifier(context).ensureChannels() }
+  val destinations =
+    listOf(
+      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+    )
+  val opened = destinations.any { intent -> runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
+  if (!opened) Toast.makeText(context, nativeString("Could not open Android notification settings."), Toast.LENGTH_LONG).show()
 }

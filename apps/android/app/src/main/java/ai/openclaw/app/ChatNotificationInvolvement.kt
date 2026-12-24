@@ -4,9 +4,11 @@ import ai.openclaw.app.gateway.GatewayMethod
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -27,32 +29,46 @@ internal sealed interface ChatNotificationViewer {
 
   data object SingleUser : ChatNotificationViewer
 
-  /** Several people use this Gateway, but this connection is not signed in as any of them. */
-  data object SharedWithoutProfile : ChatNotificationViewer
+  data object Unidentified : ChatNotificationViewer
 }
 
-/**
- * Classifies a connection that has no usable users.self profile. A failed lookup is not proof of a
- * single-user Gateway, so anything short of the Gateway's explicit answer returns null.
- */
+/** Returns null when the Gateway gave no usable answer, so a later check can retry. */
 internal suspend fun resolveProfilelessChatNotificationViewer(
   advertisesMethod: (String) -> Boolean?,
   request: ChatNotificationRequest,
 ): ChatNotificationViewer? {
   val identityMethods = listOf(GatewayMethod.UsersSelf.rawValue, GatewayMethod.UsersPrefsGet.rawValue)
-  // Gateways that predate profiles cannot separate people.
-  if (identityMethods.all { advertisesMethod(it) == false }) return ChatNotificationViewer.SingleUser
+  if (identityMethods.all { advertisesMethod(it) == false }) return ChatNotificationViewer.Unidentified
   val identity = request(GatewayMethod.UsersPrefsGet.rawValue, buildJsonObject { putJsonArray("keys") { add(JsonPrimitive("ui.theme")) } })
   if (identity?.get("status").asJsonStringOrNull() != "no_durable_identity") return null
-  if (advertisesMethod(GatewayMethod.UsersList.rawValue) == false) return ChatNotificationViewer.SingleUser
-  val profiles = request(GatewayMethod.UsersList.rawValue, JsonObject(emptyMap()))?.get("profiles").asArrayOrNull() ?: return null
-  val people = profiles.count { it.asObjectOrNull().nonBlankString("mergedInto") == null }
-  return if (people > 1) ChatNotificationViewer.SharedWithoutProfile else ChatNotificationViewer.SingleUser
+  if (advertisesMethod(GatewayMethod.UsersList.rawValue) == false) return ChatNotificationViewer.Unidentified
+  return when (rosterProvesSingleUser(request)) {
+    true -> ChatNotificationViewer.SingleUser
+    false -> ChatNotificationViewer.Unidentified
+    null -> null
+  }
+}
+
+/** Null means the roster was malformed and proves nothing either way. */
+private suspend fun rosterProvesSingleUser(request: ChatNotificationRequest): Boolean? {
+  val profiles = request(GatewayMethod.UsersList.rawValue, JsonObject(emptyMap()))?.get("profiles") as? JsonArray ?: return null
+  var people = 0
+  for (entry in profiles) {
+    val profile = entry.asObjectOrNull() ?: return null
+    if (profile["id"].asJsonStringOrNull().isNullOrBlank()) return null
+    if (profile["mergedInto"] == JsonNull) {
+      people++
+    } else if (profile["mergedInto"].asJsonStringOrNull().isNullOrBlank()) {
+      return null
+    }
+  }
+  return people == 1
 }
 
 /** Tracks which chats involve one viewer on one connection. Replace it when either changes. */
 internal class ChatNotificationInvolvementTracker(
   val viewer: ChatNotificationViewer,
+  private val receivesSessionChanges: () -> Boolean,
   private val request: ChatNotificationRequest,
 ) {
   private data class VerifiedKeys(
@@ -63,7 +79,6 @@ internal class ChatNotificationInvolvementTracker(
   private val verified = MutableStateFlow(VerifiedKeys())
   private val lookupMutex = Mutex()
 
-  /** Ownership and membership can change with any session update, so proof does not outlive one. */
   fun invalidate() = verified.update { VerifiedKeys(revision = it.revision + 1) }
 
   suspend fun involvement(
@@ -71,9 +86,21 @@ internal class ChatNotificationInvolvementTracker(
     sessionKey: String,
   ): ChatNotificationInvolvement =
     when (viewer) {
-      ChatNotificationViewer.SingleUser -> ChatNotificationInvolvement.SingleUser
-      ChatNotificationViewer.SharedWithoutProfile -> ChatNotificationInvolvement.Unverified
+      // The Gateway does not announce new people, so an earlier roster cannot vouch for this alert.
+      ChatNotificationViewer.SingleUser,
+      ChatNotificationViewer.Unidentified,
+      -> if (proves { rosterProvesSingleUser(request) == true }) ChatNotificationInvolvement.SingleUser else ChatNotificationInvolvement.Unverified
+
       is ChatNotificationViewer.Profile -> if (involvesProfile(agentId, sessionKey)) ChatNotificationInvolvement.Involved else ChatNotificationInvolvement.Unverified
+    }
+
+  private suspend fun proves(lookup: suspend () -> Boolean): Boolean =
+    try {
+      lookup()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Throwable) {
+      false
     }
 
   private suspend fun involvesProfile(
@@ -84,13 +111,7 @@ internal class ChatNotificationInvolvementTracker(
       val target = chatNotificationSessionKey(agentId, sessionKey)
       val started = verified.value
       if (target in started.keys) return@withLock true
-      try {
-        findInvolvedSession(agentId, target, started.revision)
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (_: Throwable) {
-        false
-      }
+      proves { findInvolvedSession(agentId, target, started.revision) }
     }
 
   private suspend fun findInvolvedSession(
@@ -98,11 +119,14 @@ internal class ChatNotificationInvolvementTracker(
     target: String,
     revision: Long,
   ): Boolean {
+    // Without live invalidations, a remembered answer could outlast the viewer's access.
+    val retain = receivesSessionChanges()
     var offset = 0
     repeat(INVOLVEMENT_MAX_PAGES) {
       val page = request(GatewayMethod.SessionsList.rawValue, involvementParams(agentId, offset)) ?: return false
       val keys = (page["sessions"] as? JsonArray).mapObjects { row -> row.involvedSessionKey(agentId) }.toSet()
-      verified.update { if (it.revision == revision) it.copy(keys = it.keys + keys) else it }
+      val current = verified.updateAndGet { if (retain && it.revision == revision) it.copy(keys = it.keys + keys) else it }
+      if (current.revision != revision) return false
       if (target in keys) return true
       if (!page.boolean("hasMore")) return false
       offset = (page["nextOffset"] as? JsonPrimitive)?.intOrNull?.takeIf { it > offset } ?: return false

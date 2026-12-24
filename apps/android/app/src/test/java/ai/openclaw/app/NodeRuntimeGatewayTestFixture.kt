@@ -203,7 +203,7 @@ internal class NodeRuntimeGatewayTestFixture(
       }
 
       "users.list" -> {
-        """{"profiles":[]}"""
+        """{"profiles":[{"id":"gateway-owner","mergedInto":null}]}"""
       }
 
       "voicewake.get" -> {

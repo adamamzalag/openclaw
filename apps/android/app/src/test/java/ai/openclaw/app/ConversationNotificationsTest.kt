@@ -235,13 +235,15 @@ class ConversationNotificationsTest {
       val garden = "agent:main:garden"
       val sessions = """{"sessions":[{"key":"$trip","label":"Trip plans","displayName":"Travel"},{"key":"$garden","displayName":"Garden"}]}"""
 
-      fun reply(
+      suspend fun reply(
         key: String,
         run: String,
       ): String {
+        val target = ConversationNotificationTarget(gateway.endpoint.stableId, "main", key, run)
+        notificationManager().cancelAll()
         chat.handleGatewayEvent("chat", chatTerminalPayload(key, run, seq = 1, assistantText = "Done"))
-        val id = ConversationNotificationTarget(gateway.endpoint.stableId, "main", key, run).shortcutId
-        val shortcut = shortcuts.dynamicShortcuts.single { it.id == id }
+        gateway.await { isPosted(target) }
+        val shortcut = shortcuts.dynamicShortcuts.single { it.id == target.shortcutId }
         return shortcut.shortLabel.toString()
       }
 
@@ -440,6 +442,7 @@ class ConversationNotificationsTest {
         gateway.await { runtime.gatewayAgents.value.any { it.name == "Arlona" } && runtime.chatNotificationSettings.value != null }
         runtime.switchChatSession(trip.sessionKey, "main")
         listOf(trip, garden, recipes).forEach(::reply)
+        gateway.await { listOf(trip, garden, recipes).all(::isPosted) }
         assertTrue(ConversationReplyNotifier(context).show(foreign.toComposerOwner(), foreign.runId, "Another Gateway"))
         assertEquals("Arlona", senderName(notificationFor(trip)))
 

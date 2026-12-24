@@ -31,6 +31,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
+import java.util.Base64
 import java.util.UUID
 
 data class AppearancePreferenceScope(
@@ -92,7 +93,6 @@ class SecurePrefs(
 ) {
   private val gatewayCredentialLock = Any()
   private val gatewayCredentialRevisions = mutableMapOf<String, Long>()
-  private val chatNotificationLock = Any()
 
   companion object {
     private const val displayNameKey = "node.displayName"
@@ -813,8 +813,10 @@ class SecurePrefs(
 
   /** Session keys can contain contact identifiers, so chat alert choices stay in the encrypted store. */
   internal fun loadChatNotificationPreferences(scope: ChatNotificationScope): ChatNotificationPreferences =
-    runCatching { loadChatNotificationProfiles(scope.gatewayStableId) }.fold(
-      onSuccess = { it[scope.viewerProfileId.orEmpty()] ?: ChatNotificationPreferences() },
+    runCatching {
+      securePrefs.getString(chatNotificationsKey(scope), null)?.let { json.decodeFromString<ChatNotificationPreferences>(it) }
+    }.fold(
+      onSuccess = { it ?: ChatNotificationPreferences() },
       // Defaults could re-enable alerts the user had switched off or muted.
       onFailure = { ChatNotificationPreferences(enabled = false) },
     )
@@ -823,21 +825,20 @@ class SecurePrefs(
     scope: ChatNotificationScope,
     preferences: ChatNotificationPreferences,
   ) {
-    synchronized(chatNotificationLock) {
-      val profiles = runCatching { loadChatNotificationProfiles(scope.gatewayStableId) }.getOrDefault(emptyMap())
-      val updated = profiles + (scope.viewerProfileId.orEmpty() to preferences)
-      securePrefs.edit { putString(chatNotificationsKey(scope.gatewayStableId), json.encodeToString(updated)) }
-    }
+    securePrefs.edit { putString(chatNotificationsKey(scope), json.encodeToString(preferences)) }
   }
 
   fun clearChatNotificationPreferences(stableId: String) {
-    securePrefs.edit { remove(chatNotificationsKey(stableId)) }
+    val gatewayPrefix = chatNotificationsGatewayPrefix(stableId)
+    removeSecureKeys(secureKeys().filter { it.startsWith(gatewayPrefix) })
   }
 
-  /** One record per gateway, keyed inside by profile id; the empty id is the profile-less connection. */
-  private fun loadChatNotificationProfiles(stableId: String): Map<String, ChatNotificationPreferences> = securePrefs.getString(chatNotificationsKey(stableId), null)?.let { json.decodeFromString(it) } ?: emptyMap()
+  // Encoded ids cannot contain the separator, so one gateway's prefix never matches another's records.
+  private fun chatNotificationsGatewayPrefix(stableId: String) = "$chatNotificationsKeyPrefix${encodeKeyPart(stableId.trim())}."
 
-  private fun chatNotificationsKey(stableId: String) = "$chatNotificationsKeyPrefix${stableId.trim()}"
+  private fun chatNotificationsKey(scope: ChatNotificationScope) = chatNotificationsGatewayPrefix(scope.gatewayStableId) + encodeKeyPart(scope.viewerProfileId.orEmpty())
+
+  private fun encodeKeyPart(value: String): String = Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray(Charsets.UTF_8))
 
   fun getString(key: String): String? = securePrefs.getString(key, null)
 

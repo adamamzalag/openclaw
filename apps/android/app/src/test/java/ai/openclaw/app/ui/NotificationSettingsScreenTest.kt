@@ -23,6 +23,8 @@ import android.app.Activity
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.provider.Settings
@@ -63,6 +65,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowNotificationManager
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import java.util.UUID
 
@@ -333,6 +336,40 @@ class NotificationSettingsScreenTest {
     assertEquals(app.packageName, intent.getStringExtra(Settings.EXTRA_APP_PACKAGE))
     val channels = app.getSystemService(NotificationManager::class.java).notificationChannels.map { it.id }
     assertTrue(channels.containsAll(listOf("openclaw.chat.replies", "openclaw.chat.attention")))
+  }
+
+  @Test
+  fun androidChannelsRowFallsBackToAppDetails() {
+    val details = ComponentName("com.android.settings", "AppDetails")
+    shadowOf(app.packageManager).addActivityIfNotPresent(details)
+    shadowOf(app.packageManager).addIntentFilterForActivity(
+      details,
+      IntentFilter(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        addCategory(Intent.CATEGORY_DEFAULT)
+        addDataScheme("package")
+      },
+    )
+    shadowOf(app).checkActivities(true)
+    showNotificationSettings()
+
+    composeRule.onNodeWithText("Android notification channels").performScrollTo().performClick()
+
+    val intent = requireNotNull(shadowOf(activity).nextStartedActivity)
+    assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intent.action)
+    assertEquals("package:${app.packageName}", intent.dataString)
+  }
+
+  @Test
+  fun androidChannelsRowReportsWhenNoSettingsActivityExists() {
+    shadowOf(app).checkActivities(true)
+    showNotificationSettings()
+
+    composeRule.onNodeWithText("Android notification channels").performScrollTo().performClick()
+
+    composeRule.runOnIdle {
+      assertNull(shadowOf(activity).nextStartedActivity)
+      assertEquals("Could not open Android notification settings.", ShadowToast.getTextOfLatestToast())
+    }
   }
 
   private fun savedChatPreferences(): ChatNotificationPreferences {
