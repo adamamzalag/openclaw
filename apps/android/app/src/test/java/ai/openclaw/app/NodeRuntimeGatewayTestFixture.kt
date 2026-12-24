@@ -202,6 +202,10 @@ internal class NodeRuntimeGatewayTestFixture(
         """{"status":"no_durable_identity"}"""
       }
 
+      "users.list" -> {
+        """{"profiles":[]}"""
+      }
+
       "voicewake.get" -> {
         """{"triggers":["openclaw","claude","computer"]}"""
       }

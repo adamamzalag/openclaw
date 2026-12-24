@@ -1,5 +1,10 @@
 package ai.openclaw.app.ui
 
+import ai.openclaw.app.AndroidScreenshotFixture
+import ai.openclaw.app.ChatNotificationPreferences
+import ai.openclaw.app.ChatNotificationScope
+import ai.openclaw.app.ChatNotificationSessionScope
+import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NodeApp
 import ai.openclaw.app.NodeRuntime
@@ -27,8 +32,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.filter
 import androidx.compose.ui.test.hasClickAction
@@ -40,6 +47,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,6 +63,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowNotificationManager
+import org.robolectric.util.ReflectionHelpers
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
@@ -234,6 +243,101 @@ class NotificationSettingsScreenTest {
     composeRule.onNodeWithText("Subagent · 7A1C9E02").performClick()
     composeRule.runOnIdle { assertEquals(second, prefs.getNotificationForwardingPolicy(app.packageName).sessionKey) }
     composeRule.onNodeWithText("Subagent · 7A1C9E02").assertExists()
+  }
+
+  @Test
+  fun chatAlertSwitchesSaveWithoutListenerAccessOrForwarding() {
+    showNotificationSettings()
+
+    listOf("Agent replies", "Approvals", "Questions").forEach { title ->
+      composeRule
+        .onNodeWithText(title)
+        .performScrollTo()
+        .assertIsOn()
+        .performClick()
+      composeRule.onNodeWithText(title).assertIsOff()
+    }
+    assertEquals(
+      ChatNotificationPreferences(repliesEnabled = false, approvalsEnabled = false, questionsEnabled = false),
+      savedChatPreferences(),
+    )
+
+    composeRule
+      .onNodeWithText("Chat alerts")
+      .performScrollTo()
+      .assertIsOn()
+      .performClick()
+    composeRule.onNodeWithText("Agent replies").assertIsNotEnabled()
+    composeRule.onNodeWithText("Only chats involving me").assertDoesNotExist()
+    assertFalse(savedChatPreferences().enabled)
+    assertFalse(prefs.notificationForwardingEnabled.value)
+    assertNull(shadowOf(activity).nextStartedActivity)
+  }
+
+  @Test
+  fun chatAlertScopeDefaultsToInvolvingMe() {
+    showNotificationSettings()
+
+    composeRule.onNodeWithText("Only chats involving me").performScrollTo().assertIsSelected()
+    composeRule.onNodeWithText("All visible chats").performScrollTo().performClick()
+    composeRule.onNodeWithText("All visible chats").assertIsSelected()
+    assertEquals(ChatNotificationSessionScope.All, savedChatPreferences().sessionScope)
+  }
+
+  @Test
+  fun agentFilterNeverSilentlyReturnsToEveryAgent() {
+    ReflectionHelpers.getField<MutableStateFlow<List<GatewayAgentSummary>>>(runtime, "_gatewayAgents").value =
+      listOf(GatewayAgentSummary(id = "arlona", name = "Arlona", emoji = null), GatewayAgentSummary(id = "tim", name = "Tim", emoji = null))
+    showNotificationSettings()
+
+    composeRule.onNodeWithText("Choose Agents").performScrollTo().performClick()
+    composeRule.onNodeWithText("All agents").performScrollTo().assertIsOn()
+    composeRule.onNodeWithText("arlona").performScrollTo().performClick()
+    assertEquals(setOf("arlona"), savedChatPreferences().allowedAgentIds)
+    composeRule.onNodeWithText("arlona").assertIsOn().assertIsNotEnabled()
+    composeRule.onNodeWithText("tim").assertIsOff()
+
+    composeRule.onNodeWithText("All agents").performScrollTo().performClick()
+    assertEquals(emptySet<String>(), savedChatPreferences().allowedAgentIds)
+  }
+
+  @Test
+  fun chatsAreMutedFromACollapsedPicker() {
+    showNotificationSettings()
+    composeRule.waitForIdle()
+    val key = "agent:main:dashboard:release"
+    composeRule.runOnIdle { publishSessions(listOf(ChatSessionEntry(key = key, updatedAtMs = null, displayName = "Release plan"))) }
+
+    composeRule.onNodeWithText("Release plan").assertDoesNotExist()
+    composeRule.onNodeWithText("Choose Chats to Mute").performScrollTo().performClick()
+    composeRule
+      .onNodeWithText("Release plan")
+      .performScrollTo()
+      .assertIsOff()
+      .performClick()
+    composeRule.onNodeWithText("1 chat muted.").assertExists()
+    assertEquals(setOf(key), savedChatPreferences().mutedSessionKeys)
+
+    composeRule.onNodeWithText("Release plan").performClick()
+    assertEquals(emptySet<String>(), savedChatPreferences().mutedSessionKeys)
+  }
+
+  @Test
+  fun androidChannelsRowOpensThisAppsNotificationSettings() {
+    showNotificationSettings()
+
+    composeRule.onNodeWithText("Android notification channels").performScrollTo().performClick()
+
+    val intent = requireNotNull(shadowOf(activity).nextStartedActivity)
+    assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, intent.action)
+    assertEquals(app.packageName, intent.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+    val channels = app.getSystemService(NotificationManager::class.java).notificationChannels.map { it.id }
+    assertTrue(channels.containsAll(listOf("openclaw.chat.replies", "openclaw.chat.attention")))
+  }
+
+  private fun savedChatPreferences(): ChatNotificationPreferences {
+    composeRule.waitForIdle()
+    return prefs.loadChatNotificationPreferences(ChatNotificationScope(AndroidScreenshotFixture.gatewayId, viewerProfileId = null))
   }
 
   private fun publishSessions(sessions: List<ChatSessionEntry>) {

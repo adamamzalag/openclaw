@@ -249,7 +249,7 @@ class ConversationNotificationsTest {
         gateway.respond = { if (it.method == "sessions.list") sessions else null }
         gateway.connect()
         chat.refreshSessions()
-        gateway.await { chat.sessions.value.any { it.key == trip } }
+        gateway.await { chat.sessions.value.any { it.key == trip } && runtime.chatNotificationSettings.value != null }
         assertEquals("Trip plans", reply(trip, "one"))
         assertEquals("Garden", reply(garden, "two"))
         runtime.switchChatSession("agent:other:main", "other")
@@ -437,7 +437,7 @@ class ConversationNotificationsTest {
 
       try {
         gateway.connect()
-        gateway.await { runtime.gatewayAgents.value.any { it.name == "Arlona" } }
+        gateway.await { runtime.gatewayAgents.value.any { it.name == "Arlona" } && runtime.chatNotificationSettings.value != null }
         runtime.switchChatSession(trip.sessionKey, "main")
         listOf(trip, garden, recipes).forEach(::reply)
         assertTrue(ConversationReplyNotifier(context).show(foreign.toComposerOwner(), foreign.runId, "Another Gateway"))

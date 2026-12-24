@@ -606,7 +606,7 @@ internal class ConversationReplyNotifier(
     return context.hasPermission(Manifest.permission.POST_NOTIFICATIONS)
   }
 
-  private fun ensureChannels() {
+  internal fun ensureChannels() {
     val manager = notificationManager()
     manager.createNotificationChannelGroup(NotificationChannelGroup(conversationChannelGroupId, nativeString("Chats")))
     manager.createNotificationChannels(

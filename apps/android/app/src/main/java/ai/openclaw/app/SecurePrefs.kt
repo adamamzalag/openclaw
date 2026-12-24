@@ -92,6 +92,7 @@ class SecurePrefs(
 ) {
   private val gatewayCredentialLock = Any()
   private val gatewayCredentialRevisions = mutableMapOf<String, Long>()
+  private val chatNotificationLock = Any()
 
   companion object {
     private const val displayNameKey = "node.displayName"
@@ -136,6 +137,7 @@ class SecurePrefs(
     private val appearanceSyncKeys = setOf("ui.theme", "ui.themeMode", "ui.accent")
     private const val maxChatModelRecents = 5
     private const val gatewayCustomHeadersKeyPrefix = "gateway.customHeaders."
+    private const val chatNotificationsKeyPrefix = "chat.notifications.v1."
   }
 
   private val appContext = context.applicationContext
@@ -808,6 +810,34 @@ class SecurePrefs(
   fun clearNotificationForwardingSessionKey(stableId: String) {
     plainPrefs.edit { remove(notificationForwardingSessionKeyKey(stableId)) }
   }
+
+  /** Session keys can contain contact identifiers, so chat alert choices stay in the encrypted store. */
+  internal fun loadChatNotificationPreferences(scope: ChatNotificationScope): ChatNotificationPreferences =
+    runCatching { loadChatNotificationProfiles(scope.gatewayStableId) }.fold(
+      onSuccess = { it[scope.viewerProfileId.orEmpty()] ?: ChatNotificationPreferences() },
+      // Defaults could re-enable alerts the user had switched off or muted.
+      onFailure = { ChatNotificationPreferences(enabled = false) },
+    )
+
+  internal fun saveChatNotificationPreferences(
+    scope: ChatNotificationScope,
+    preferences: ChatNotificationPreferences,
+  ) {
+    synchronized(chatNotificationLock) {
+      val profiles = runCatching { loadChatNotificationProfiles(scope.gatewayStableId) }.getOrDefault(emptyMap())
+      val updated = profiles + (scope.viewerProfileId.orEmpty() to preferences)
+      securePrefs.edit { putString(chatNotificationsKey(scope.gatewayStableId), json.encodeToString(updated)) }
+    }
+  }
+
+  fun clearChatNotificationPreferences(stableId: String) {
+    securePrefs.edit { remove(chatNotificationsKey(stableId)) }
+  }
+
+  /** One record per gateway, keyed inside by profile id; the empty id is the profile-less connection. */
+  private fun loadChatNotificationProfiles(stableId: String): Map<String, ChatNotificationPreferences> = securePrefs.getString(chatNotificationsKey(stableId), null)?.let { json.decodeFromString(it) } ?: emptyMap()
+
+  private fun chatNotificationsKey(stableId: String) = "$chatNotificationsKeyPrefix${stableId.trim()}"
 
   fun getString(key: String): String? = securePrefs.getString(key, null)
 

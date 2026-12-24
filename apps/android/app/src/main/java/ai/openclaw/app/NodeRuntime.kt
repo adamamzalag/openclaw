@@ -216,6 +216,7 @@ private const val CRON_JOBS_MAX_PAGES = 100
 private const val CRON_JOBS_MAX_COUNT = CRON_JOBS_PAGE_SIZE * CRON_JOBS_MAX_PAGES
 private const val USAGE_INCOMPLETE_RETRY_DELAY_MS = 5_000L
 private const val USAGE_INCOMPLETE_RETRY_LIMIT = 3
+private const val CHAT_NOTIFICATION_CHECK_TIMEOUT_MS = 5_000L
 private const val OperatorAdminScope = "operator.admin"
 private const val OperatorPairingScope = "operator.pairing"
 private const val OperatorReadScope = "operator.read"
@@ -1210,6 +1211,24 @@ class NodeRuntime internal constructor(
   @Volatile
   private var appearancePreferenceScopeOwner: GatewayAppearanceScopeOwner? = null
 
+  private class ChatNotificationViewerOwner(
+    val scope: ChatNotificationScope,
+    val lease: GatewaySession.RequestLease,
+    val involvement: ChatNotificationInvolvementTracker,
+  )
+
+  private val chatNotificationViewerMutex = Mutex()
+
+  // Alerts can wait on an involvement lookup; the fair lock keeps them in arrival order.
+  private val replyNotificationMutex = Mutex()
+
+  @Volatile
+  private var chatNotificationViewerOwner: ChatNotificationViewerOwner? = null
+  private val chatNotificationSettingsState = MutableStateFlow<ChatNotificationSettings?>(null)
+
+  /** Null until this connection's viewer is verified; no chat alert is allowed before that. */
+  internal val chatNotificationSettings: StateFlow<ChatNotificationSettings?> = chatNotificationSettingsState.asStateFlow()
+
   private val appearancePreferenceRefreshGuard = LatestGatewayRefreshGuard()
   private val appearancePreferenceWriteMutexes = appearancePreferenceKeys.associateWith { Mutex() }
   private val _modelCatalog = MutableStateFlow<List<GatewayModelSummary>>(emptyList())
@@ -1462,6 +1481,7 @@ class NodeRuntime internal constructor(
           ChatReactionAccess(role = hello.authRole, scopes = operatorScopes.toSet(), sessionCap = hello.authSessionCap),
         )
         synchronized(gatewayDataScopeLock) { appearancePreferenceScopeOwner = null }
+        retireChatNotificationViewer()
         replaceGatewayMethods(hello.methods)
         replaceGatewayCapabilities(hello.capabilities, personalPinGrant(hello, operatorScopes))
         // Pairing capabilities require positive hello advertisement; an unknown catalog grants none.
@@ -1542,11 +1562,7 @@ class NodeRuntime internal constructor(
     publishOperatorConnection(connected = true, status = "Connected")
     // Bootstrap can connect the node before operator access is ready.
     refreshNodesDevices()
-    scope.launch {
-      val gatewayScope = captureGatewayDataScope() ?: return@launch
-      val lease = operatorSession.captureRequestLease(gatewayScope.stableId) ?: return@launch
-      refreshCurrentProfileId(gatewayScope, lease)
-    }
+    refreshChatNotificationViewer()
     scope.launch {
       subscribeOperatorSessionEvents()
       refreshBrandingFromGateway()
@@ -1815,6 +1831,7 @@ class NodeRuntime internal constructor(
     _operatorScopes.value = emptyList()
     _operatorRoleAllowsAdmin.value = null
     chat.setReactionAccess(ChatReactionAccess())
+    retireChatNotificationViewer()
     _devicePairingCapabilities.value = GatewayDevicePairingCapabilities()
     _gatewayAccentArgb.value = null
     _gatewaySourcePreviewConfig.value = null
@@ -2088,14 +2105,19 @@ class NodeRuntime internal constructor(
           onOfflineDefaultAgentRestored = { prepareMainSessionKey(it, MainSessionUpdate.Sync) },
           onAssistantReplyFinalized = { owner, runId, text ->
             if (!_isForeground.value) {
-              ConversationReplyNotifier(appContext).show(
-                owner,
-                runId,
-                text,
-                session = conversationSession(owner),
-                agentDisplayName = conversationAgentName(owner),
-                isCurrent = { !_isForeground.value },
-              )
+              scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                replyNotificationMutex.withLock {
+                  if (!shouldNotify(ChatNotificationCategory.Reply, owner)) return@withLock
+                  ConversationReplyNotifier(appContext).show(
+                    owner,
+                    runId,
+                    text,
+                    session = conversationSession(owner),
+                    agentDisplayName = conversationAgentName(owner),
+                    isCurrent = { !_isForeground.value },
+                  )
+                }
+              }
             }
           },
         )
@@ -3016,6 +3038,8 @@ class NodeRuntime internal constructor(
     _gatewaySourcePreviewConfig.value = AndroidScreenshotFixture.sourcePreviewConfig
     updateGatewayDefaultAgentId("main")
     _gatewayAgents.value = AndroidScreenshotFixture.agents
+    chatNotificationSettingsState.value =
+      ChatNotificationSettings(ChatNotificationScope(AndroidScreenshotFixture.gatewayId, viewerProfileId = null), ChatNotificationPreferences())
     _modelCatalog.value = AndroidScreenshotFixture.models
     _providerModelCatalog.value = AndroidScreenshotFixture.models
     _modelAuthProviders.value = AndroidScreenshotFixture.providers
@@ -3797,6 +3821,110 @@ class NodeRuntime internal constructor(
     prefs.revokeInstalledAppsDisclosureConsent()
     refreshAcceptedGatewayConnection(refreshOperator = false)
   }
+
+  internal fun refreshChatNotificationViewer() {
+    scope.launch { currentChatNotificationViewer() }
+  }
+
+  /** Applies an edit only while [expectedScope] is still the verified gateway and profile. */
+  internal fun updateChatNotificationPreferences(
+    expectedScope: ChatNotificationScope,
+    transform: (ChatNotificationPreferences) -> ChatNotificationPreferences,
+  ) {
+    synchronized(gatewayDataScopeLock) {
+      val current = chatNotificationSettingsState.value?.takeIf { it.scope == expectedScope } ?: return
+      val updated = current.copy(preferences = transform(current.preferences))
+      if (updated == current) return
+      prefs.saveChatNotificationPreferences(expectedScope, updated.preferences)
+      chatNotificationSettingsState.value = updated
+    }
+  }
+
+  /**
+   * The gate every chat alert passes before posting. It may ask the Gateway whether the chat
+   * involves this viewer; a timeout, failure, or identity change means no alert.
+   */
+  internal suspend fun shouldNotify(
+    category: ChatNotificationCategory,
+    owner: ChatComposerOwner,
+  ): Boolean {
+    if (!owner.routingVerified) return false
+    val event = ChatNotificationEvent(category, owner.agentId, owner.sessionKey)
+    return try {
+      withTimeoutOrNull(CHAT_NOTIFICATION_CHECK_TIMEOUT_MS) {
+        val viewer = currentChatNotificationViewer()?.takeIf { it.scope.gatewayStableId == owner.gatewayStableId } ?: return@withTimeoutOrNull false
+        val policy = chatNotificationPreferences(viewer) ?: return@withTimeoutOrNull false
+        // Skip the lookup when even a proven chat would stay silent.
+        if (!shouldNotifyChatEvent(policy, event, ChatNotificationInvolvement.Involved)) return@withTimeoutOrNull false
+        val involvement =
+          when (policy.sessionScope) {
+            ChatNotificationSessionScope.All -> ChatNotificationInvolvement.Unverified
+            ChatNotificationSessionScope.InvolvingMe -> viewer.involvement.involvement(event.agentId, event.sessionKey)
+          }
+        // The user can change settings, or the connection its viewer, during the lookup.
+        val settledPolicy = chatNotificationPreferences(viewer) ?: return@withTimeoutOrNull false
+        shouldNotifyChatEvent(settledPolicy, event, involvement)
+      } == true
+    } catch (_: CancellationException) {
+      // A retired connection cancels its requests; that must not stop a caller handling later alerts.
+      currentCoroutineContext().ensureActive()
+      false
+    }
+  }
+
+  private fun chatNotificationPreferences(viewer: ChatNotificationViewerOwner): ChatNotificationPreferences? =
+    synchronized(gatewayDataScopeLock) {
+      if (chatNotificationViewerOwner !== viewer || !viewer.lease.isCurrent()) return null
+      chatNotificationSettingsState.value?.takeIf { it.scope == viewer.scope }?.preferences
+    }
+
+  private fun retireChatNotificationViewer() {
+    synchronized(gatewayDataScopeLock) {
+      chatNotificationViewerOwner = null
+      chatNotificationSettingsState.value = null
+    }
+  }
+
+  /** Returns the verified viewer, resolving it again when an earlier lookup failed. */
+  private suspend fun currentChatNotificationViewer(): ChatNotificationViewerOwner? =
+    chatNotificationViewerMutex.withLock {
+      chatNotificationViewerOwner?.takeIf { it.lease.isCurrent() }?.let { return@withLock it }
+      val gatewayScope = captureGatewayDataScope() ?: return@withLock null
+      val lease = operatorSession.captureRequestLease(gatewayScope.stableId) ?: return@withLock null
+      val request: ChatNotificationRequest = { method, params ->
+        json.parseToJsonElement(requestAppearancePreference(gatewayScope, lease, method, params.toString())).asObjectOrNull()
+      }
+      val profileId = refreshCurrentProfileId(gatewayScope, lease)?.takeIf(String::isNotBlank)
+      val viewer =
+        if (profileId != null) {
+          ChatNotificationViewer.Profile(profileId)
+        } else {
+          try {
+            resolveProfilelessChatNotificationViewer(::gatewayAdvertisesMethod, request)
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Throwable) {
+            null
+          }
+        } ?: return@withLock null
+      val scope = ChatNotificationScope(gatewayScope.stableId, profileId)
+      val owner = ChatNotificationViewerOwner(scope, lease, ChatNotificationInvolvementTracker(viewer, request))
+      val settings =
+        ChatNotificationSettings(
+          scope = scope,
+          preferences = prefs.loadChatNotificationPreferences(scope),
+          canVerifyInvolvement = viewer != ChatNotificationViewer.SharedWithoutProfile,
+        )
+      var published = false
+      lease.commitIfCurrent {
+        published =
+          publishGatewayData(gatewayScope) {
+            chatNotificationViewerOwner = owner
+            chatNotificationSettingsState.value = settings
+          }
+      }
+      owner.takeIf { published }
+    }
 
   fun setNotificationForwardingEnabled(value: Boolean) {
     if (prefs.notificationForwardingEnabled.value == value) return
@@ -5759,6 +5887,7 @@ class NodeRuntime internal constructor(
           prefs.clearGatewayCustomHeaders(normalized)
           prefs.clearGatewayTlsFingerprint(normalized)
           prefs.clearNotificationForwardingSessionKey(normalized)
+          prefs.clearChatNotificationPreferences(normalized)
         }.onFailure { err ->
           runCatching { clientDatabases.cancelGatewayRemoval(normalized) }
           Log.e("OpenClawRuntime", "Failed to retire forgotten gateway authentication", err)
@@ -6176,6 +6305,7 @@ class NodeRuntime internal constructor(
         )
       }
     }
+    if (event == "sessions.changed" || event == "seqGap") chatNotificationViewerOwner?.involvement?.invalidate()
     if (event == "update.available") {
       _gatewayUpdateAvailable.value = parseGatewayUpdateAvailable(payloadJson)
     }
@@ -7181,7 +7311,14 @@ class NodeRuntime internal constructor(
           ?.get("id")
           .asStringOrNull()
       lease.commitIfCurrent {
-        publishGatewayData(gatewayScope) { chat.setReactionViewerId(profileId) }
+        publishGatewayData(gatewayScope) {
+          chat.setReactionViewerId(profileId)
+          val notificationViewer = chatNotificationViewerOwner
+          if (notificationViewer != null && notificationViewer.scope.viewerProfileId != profileId) {
+            retireChatNotificationViewer()
+            refreshChatNotificationViewer()
+          }
+        }
       }
       profileId
     } catch (cancelled: CancellationException) {

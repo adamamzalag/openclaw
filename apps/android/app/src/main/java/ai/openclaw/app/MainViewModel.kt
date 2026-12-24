@@ -1097,6 +1097,15 @@ class MainViewModel internal constructor(
 
   fun setNotificationForwardingSessionKey(value: String?): Unit = ensureRuntime().setNotificationForwardingSessionKey(value)
 
+  internal val chatNotificationSettings: StateFlow<ChatNotificationSettings?> = runtimeState(initial = null) { it.chatNotificationSettings }
+
+  internal fun refreshChatNotificationSettings(): Unit = ensureRuntime().refreshChatNotificationViewer()
+
+  internal fun updateChatNotificationPreferences(
+    scope: ChatNotificationScope,
+    transform: (ChatNotificationPreferences) -> ChatNotificationPreferences,
+  ): Unit = ensureRuntime().updateChatNotificationPreferences(scope, transform)
+
   fun setNotificationForwardingQuietHours(
     enabled: Boolean,
     start: String,
