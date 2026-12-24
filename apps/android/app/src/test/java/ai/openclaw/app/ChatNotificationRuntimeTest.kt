@@ -414,6 +414,65 @@ class ChatNotificationRuntimeTest {
     }
 
   @Test
+  fun gatewayParentDoesNotSilenceOperatorChats() = checkParentedChats(cached = false)
+
+  @Test
+  fun cachedParentDoesNotSilenceOperatorChats() = checkParentedChats(cached = true)
+
+  private fun checkParentedChats(cached: Boolean) =
+    withRuntime {
+      val origins = listOf("operator", "spawn")
+      val rows =
+        origins.joinToString { via ->
+          """{"key":"agent:main:dashboard:$via","agentId":"main","sessionId":"$via","hiddenFromInvolvingMe":false,"createdVia":"$via","parentSessionKey":"agent:main:parent","spawnDepth":0,"sidebarRoot":false}"""
+        }
+      val answer = respond
+      respond = { request ->
+        when {
+          request.method != "sessions.list" -> answer(request)
+          cached && request.isFactsLookup() -> "{}"
+          cached || request.isFactsLookup() -> """{"sessions":[$rows]}"""
+          else -> answer(request)
+        }
+      }
+      connect()
+      awaitViewer("adam")
+      choose { it.copy(sessionScope = ChatNotificationSessionScope.All) }
+      if (cached) {
+        runtime.chat.refreshSessions()
+        await {
+          runtime.chat.sessions.value
+            .mapNotNull { it.createdVia }
+            .containsAll(origins)
+        }
+      }
+      origins.forEach { finishReply("agent:main:dashboard:$it", it) }
+      awaitReplyQueue()
+      assertEquals(listOf("operator"), postedReplies())
+    }
+
+  @Test
+  fun onlyExactSettledReadReplyIsSkippedAtPublication() =
+    withRuntime {
+      connect()
+      awaitViewer("adam")
+      val answer = respond
+      respond = { request ->
+        if (request.isFactsLookup()) {
+          """{"sessions":[{"key":"agent:main:adam","agentId":"main","sessionId":"s","hiddenFromInvolvingMe":false,"lastRunId":"run-read","unread":false}]}"""
+        } else {
+          answer(request)
+        }
+      }
+      finishReply("agent:main:adam", "read")
+      awaitReplyQueue()
+      assertTrue(postedReplies().isEmpty())
+      finishReply("agent:main:adam", "new")
+      awaitReplyQueue()
+      assertEquals(listOf("new"), postedReplies())
+    }
+
+  @Test
   fun previewsUseTheRunSummaryOrABriefUnlessTurnedOff() =
     withRuntime {
       connect()

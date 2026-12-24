@@ -1141,6 +1141,30 @@ class ConversationNotificationsTest {
     }
 
   @Test
+  fun markReadBeforeSettlementStillSendsAcknowledgment() =
+    withMarkReadGateway { gateway, state ->
+      gateway.finishReply("run-1")
+      gateway.await { markReadActions().size == 1 }
+      tap(markReadActions().single().actionIntent)
+      gateway.await { notificationManager().activeNotifications.isEmpty() }
+      assertEquals(1, state.patches)
+      assertNull(ShadowToast.getLatestToast())
+    }
+
+  @Test
+  fun markReadAfterProcessRestartExplainsHowToRecover() =
+    withMarkReadGateway { gateway, state ->
+      gateway.finishReply("run-1")
+      gateway.await { markReadActions().size == 1 }
+      val action = markReadActions().single().actionIntent
+      ConversationReplyNotifier.resetForTesting()
+      tap(action)
+      assertEquals("Could not mark as read. Open the chat instead.", ShadowToast.getTextOfLatestToast())
+      assertEquals("run-1", postedText())
+      assertEquals(0, state.patches)
+    }
+
+  @Test
   fun failedMarkAsReadSaysSoAndCanBeTriedAgain() =
     withMarkReadGateway { gateway, state ->
       gateway.finishReply("run-1")

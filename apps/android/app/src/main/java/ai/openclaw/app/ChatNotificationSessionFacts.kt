@@ -152,7 +152,7 @@ internal class NotificationConnection(
     val owner = expected.owner
     val before = session(owner) ?: return NotificationMarkResult.Failed
     if (!isCurrent()) return NotificationMarkResult.Failed
-    if (before.isRead) return NotificationMarkResult.Read
+    if (before.isRead && before.lastRunId != null) return NotificationMarkResult.Read
     if (before.sessionId != expected.sessionId) return NotificationMarkResult.Superseded
     val settledReply = expected.isRead && expected.lastRunId != runId && before.lastRunId == runId
     if (before.hasRunNewerThan(expected, runId) ||
@@ -191,6 +191,7 @@ private fun JsonObject.isWorker(): Boolean =
     isBackground = number("isBackground")?.booleanOrNull,
     subagentRunState = this["subagentRunState"].asJsonStringOrNull(),
     spawnDepth = number("spawnDepth")?.intOrNull,
+    createdVia = nonBlankString("createdVia"),
     parentSessionKey = this["parentSessionKey"].asJsonStringOrNull(),
     spawnedBy = this["spawnedBy"].asJsonStringOrNull(),
     sidebarRoot = number("sidebarRoot")?.booleanOrNull,

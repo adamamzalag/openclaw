@@ -82,12 +82,13 @@ internal fun isWorkerSession(
   isBackground: Boolean?,
   subagentRunState: String?,
   spawnDepth: Int?,
+  createdVia: String?,
   parentSessionKey: String?,
   spawnedBy: String?,
   sidebarRoot: Boolean?,
 ): Boolean =
   isBackground == true || subagentRunState != null || (spawnDepth ?: 0) > 0 ||
-    (sidebarRoot != true && (parentSessionKey != null || spawnedBy != null))
+    (sidebarRoot != true && (spawnedBy != null || (parentSessionKey != null && createdVia != "operator")))
 
 private val outsidePeerKinds = setOf("channel", "direct", "dm", "group")
 private val internalSessionRoots =

@@ -2173,6 +2173,7 @@ class NodeRuntime internal constructor(
     INVOLVEMENT_UNVERIFIED,
     EXCLUDED_CHAT,
     SESSION_ID_MISMATCH,
+    ALREADY_READ,
     CHECK_TIMEOUT,
     NOTIFY_FAILED,
   }
@@ -2237,7 +2238,16 @@ class NodeRuntime internal constructor(
     val source = notificationConnection
     val lookup = source?.lookup(owner, allowed?.preferences) ?: NotificationSessionLookup.Unavailable
     if (lookup !is NotificationSessionLookup.Resolved && allowed?.preferences?.helperWorkerAlertsEnabled != true &&
-      session != null && isWorkerSession(session.isBackground, session.subagentRunState, session.spawnDepth, session.parentSessionKey, session.spawnedBy, session.sidebarRoot)
+      session != null &&
+      isWorkerSession(
+        isBackground = session.isBackground,
+        subagentRunState = session.subagentRunState,
+        spawnDepth = session.spawnDepth,
+        createdVia = session.createdVia,
+        parentSessionKey = session.parentSessionKey,
+        spawnedBy = session.spawnedBy,
+        sidebarRoot = session.sidebarRoot,
+      )
     ) {
       category.skip(NotificationSkip.POLICY_DENIED)
       return
@@ -2249,6 +2259,10 @@ class NodeRuntime internal constructor(
     val facts = (lookup as? NotificationSessionLookup.Resolved)?.facts?.takeIf { source?.isCurrent() == true }
     if (facts != null && session?.sessionId != null && session.sessionId != facts.sessionId) {
       category.skip(NotificationSkip.SESSION_ID_MISMATCH)
+      return
+    }
+    if (facts?.lastRunId == runId && facts.isRead) {
+      category.skip(NotificationSkip.ALREADY_READ)
       return
     }
     val connection = source.takeIf { facts != null }

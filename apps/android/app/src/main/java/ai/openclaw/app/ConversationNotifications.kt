@@ -650,6 +650,16 @@ internal class ConversationReplyNotifier(
     }
   }
 
+  fun isOrphanedMark(intent: Intent): Boolean {
+    if (intent.action != actionMarkRead) return false
+    val target = intent.readConversationTarget() ?: return false
+    if (intent.data != conversationNotificationIntentData("mark-read-v1", target)) return false
+    val generation = IntentCompat.getParcelableExtra(intent, extraPublicationGeneration, PendingIntent::class.java) ?: return false
+    return synchronized(publicationLock) {
+      target.conversationDigest !in histories && publicationGeneration(target, PendingIntent.FLAG_NO_CREATE) == generation
+    }
+  }
+
   fun claim(intent: Intent): ConversationPublication? =
     synchronized(publicationLock) {
       val dismiss = intent.action == actionDismiss
@@ -913,7 +923,11 @@ class ConversationMarkReadReceiver : BroadcastReceiver() {
     intent: Intent,
   ) {
     val notifier = ConversationReplyNotifier(context.applicationContext)
-    val publication = runCatching { notifier.claim(intent) }.getOrNull() ?: return
+    val publication = runCatching { notifier.claim(intent) }.getOrNull()
+    if (publication == null) {
+      if (runCatching { notifier.isOrphanedMark(intent) }.getOrDefault(false)) showMarkFailure(context, NotificationMarkResult.Failed)
+      return
+    }
     val app = context.applicationContext as? NodeApp ?: return
     val pending = goAsync()
     app
@@ -921,18 +935,23 @@ class ConversationMarkReadReceiver : BroadcastReceiver() {
         val result = runCatching { withTimeoutOrNull(5_000) { notifier.markRead(publication) } }.getOrNull()
         if (result != NotificationMarkResult.Read) {
           withContext(Dispatchers.Main) {
-            if (notifier.releaseMark(publication)) {
-              val message =
-                if (result == NotificationMarkResult.Superseded) {
-                  nativeString("This chat has newer activity. Open it to review.")
-                } else {
-                  nativeString("Could not mark as read. Open the chat instead.")
-                }
-              Toast.makeText(app, message, Toast.LENGTH_LONG).show()
-            }
+            if (notifier.releaseMark(publication)) showMarkFailure(app, result)
           }
         }
       }.invokeOnCompletion { pending.finish() }
+  }
+
+  private fun showMarkFailure(
+    context: Context,
+    result: NotificationMarkResult?,
+  ) {
+    val message =
+      if (result == NotificationMarkResult.Superseded) {
+        nativeString("This chat has newer activity. Open it to review.")
+      } else {
+        nativeString("Could not mark as read. Open the chat instead.")
+      }
+    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
   }
 }
 
