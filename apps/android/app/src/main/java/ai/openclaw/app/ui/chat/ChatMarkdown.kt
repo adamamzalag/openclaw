@@ -30,6 +30,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -48,6 +51,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.commonmark.Extension
@@ -227,28 +231,21 @@ private fun MarkdownRendering.RenderCommonMarkBlock(current: Node) {
     }
 
     is BlockQuote -> {
-      Row(
+      val barColor = ClawTheme.colors.textMuted.copy(alpha = 0.35f)
+      // Draw the bar rather than sizing it: scrolling tables cannot report their height to an intrinsic query.
+      Column(
         modifier =
           Modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.Top,
+            .padding(vertical = 2.dp)
+            .drawBehind {
+              val barWidth = 2.dp.toPx()
+              val left = if (layoutDirection == LayoutDirection.Rtl) size.width - barWidth else 0f
+              drawRect(barColor, topLeft = Offset(left, 0f), size = Size(barWidth, size.height))
+            }.padding(start = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Box(
-          modifier =
-            Modifier
-              .width(2.dp)
-              .fillMaxHeight()
-              .background(ClawTheme.colors.textMuted.copy(alpha = 0.35f)),
-        )
-        Column(
-          modifier = Modifier.weight(1f),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          RenderMarkdownBlocks(commonMarkBlocks(current.firstChild))
-        }
+        RenderMarkdownBlocks(commonMarkBlocks(current.firstChild))
       }
     }
 
@@ -453,48 +450,13 @@ private fun MarkdownRendering.RenderListItem(
 @Composable
 private fun MarkdownRendering.RenderTableBlock(table: TableBlock) {
   val rows = remember(table, inlineStyles) { buildTableRows(table, inlineStyles) }
-  if (rows.isEmpty()) return
-
-  val maxCols = rows.maxOf { row -> row.cells.size }.coerceAtLeast(1)
-  val scrollState = rememberScrollState()
-
-  Column(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .horizontalScroll(scrollState)
-        .border(1.dp, ClawTheme.colors.textMuted.copy(alpha = 0.25f)),
-  ) {
-    for (row in rows) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        for (index in 0 until maxCols) {
-          val cell = row.cells.getOrNull(index)
-          val anchor = rememberChatReaderAnchor()
-          Text(
-            text = cell?.text ?: AnnotatedString(""),
-            textAlign = cell?.alignment,
-            style = if (row.isHeader) ClawTheme.type.caption.copy(fontWeight = FontWeight.SemiBold) else inlineStyles.baseCallout,
-            color = textColor,
-            onTextLayout = anchor?.onTextLayout ?: {},
-            modifier =
-              Modifier
-                .then(anchor?.modifier ?: Modifier)
-                .border(1.dp, ClawTheme.colors.textMuted.copy(alpha = 0.22f))
-                .padding(horizontal = 8.dp, vertical = 6.dp)
-                .width(160.dp),
-          )
-        }
-      }
-    }
-  }
+  ChatMarkdownTable(rows, inlineStyles.baseCallout, textColor)
 }
 
 private fun buildTableRows(
   table: TableBlock,
   inlineStyles: InlineStyles,
-): List<TableRenderRow> =
+): List<ChatTableRow> =
   markdownSiblings(table.firstChild)
     .flatMap { section ->
       val rows =
@@ -504,13 +466,13 @@ private fun buildTableRows(
           else -> emptySequence()
         }
       rows.map { row ->
-        TableRenderRow(
+        ChatTableRow(
           isHeader = section is TableHead,
           cells =
             markdownSiblings(row.firstChild)
               .filterIsInstance<TableCell>()
               .map { cell ->
-                TableRenderCell(
+                ChatTableCell(
                   text = buildInlineMarkdown(cell.firstChild, inlineStyles),
                   alignment =
                     when (cell.alignment) {
@@ -1061,16 +1023,6 @@ private data class InlineStyles(
   val inlineCodeColor: Color,
   val linkColor: Color,
   val baseCallout: TextStyle,
-)
-
-private data class TableRenderRow(
-  val isHeader: Boolean,
-  val cells: List<TableRenderCell>,
-)
-
-private data class TableRenderCell(
-  val text: AnnotatedString,
-  val alignment: TextAlign?,
 )
 
 /**

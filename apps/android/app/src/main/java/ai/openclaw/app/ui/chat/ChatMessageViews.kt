@@ -796,8 +796,6 @@ fun ChatCodeBlock(
           }) { Text(nativeString("End of code")) }
         }
         TextButton(onClick = { copyChatText(context, code) }) { Text(nativeString("Copy code")) }
-        // Quoted Markdown asks for intrinsic height; the fixed viewport answers that
-        // without forwarding an unsupported intrinsic query into the lazy layout.
         LazyColumn(
           state = scroll,
           modifier =
