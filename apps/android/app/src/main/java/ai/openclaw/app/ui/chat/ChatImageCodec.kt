@@ -63,7 +63,14 @@ internal fun loadSharedAttachment(
   if (kind == SharedAttachmentKind.Image) return loadSizedImageAttachment(resolver, attachment.uri)
 
   val maxBytes = chatComposerAttachmentDecodedByteLimit(mimeType)
-  val bytes = readBoundedAttachmentBytes(resolver, attachment.uri, maxBytes)
+  val bytes =
+    readBoundedAttachmentBytes(resolver, attachment.uri, maxBytes) ?: throw ChatAttachmentTooLargeException(
+      ChatAttachmentRejection.FileTooLarge(
+        fileName = sharedAttachmentFileName(resolver, attachment.uri),
+        limitBytes = maxBytes,
+        video = kind == SharedAttachmentKind.Video,
+      ),
+    )
   return PendingAttachment(
     id = attachment.uri.toString() + "#" + System.currentTimeMillis(),
     fileName = sharedAttachmentFileName(resolver, attachment.uri),
@@ -107,11 +114,12 @@ private fun loadVideoThumbnailBase64(
     }
   }.getOrNull()
 
+/** Null means the file is larger than [maxBytes]; a declared size is checked before any read. */
 private fun readBoundedAttachmentBytes(
   resolver: ContentResolver,
   uri: Uri,
   maxBytes: Long,
-): ByteArray {
+): ByteArray? {
   val declaredSize =
     runCatchingCancellable {
       resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
@@ -119,7 +127,7 @@ private fun readBoundedAttachmentBytes(
         if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) cursor.getLong(index) else null
       }
     }.getOrNull()
-  if (declaredSize != null && declaredSize > maxBytes) throw IllegalStateException("attachment too large")
+  if (declaredSize != null && declaredSize > maxBytes) return null
   val output = ByteArrayOutputStream()
   resolver.openInputStream(uri).use { input ->
     requireNotNull(input) { "attachment unavailable" }
@@ -129,14 +137,14 @@ private fun readBoundedAttachmentBytes(
       val count = input.read(buffer)
       if (count < 0) break
       total += count
-      if (total > maxBytes) throw IllegalStateException("attachment too large")
+      if (total > maxBytes) return null
       output.write(buffer, 0, count)
     }
   }
   return output.toByteArray()
 }
 
-private fun sharedAttachmentFileName(
+internal fun sharedAttachmentFileName(
   resolver: ContentResolver,
   uri: Uri,
 ): String {

@@ -1300,6 +1300,8 @@ class NodeRuntime internal constructor(
   internal val personalSessionPinAccess = personalSessionPinAccessState.asStateFlow()
   private val _sessionDiffAvailable = MutableStateFlow(false)
   val sessionDiffAvailable: StateFlow<Boolean> = _sessionDiffAvailable.asStateFlow()
+  private val _sessionCompactAvailable = MutableStateFlow(false)
+  val sessionCompactAvailable: StateFlow<Boolean> = _sessionCompactAvailable.asStateFlow()
   private val chatPermissionSettingsAvailableState = MutableStateFlow(false)
   internal val chatPermissionSettingsAvailable: StateFlow<Boolean> = chatPermissionSettingsAvailableState.asStateFlow()
   private val _sessionCatalogState = MutableStateFlow(SessionCatalogState())
@@ -5519,6 +5521,7 @@ class NodeRuntime internal constructor(
   }
 
   private suspend fun clearGatewayChat(stableId: String) {
+    (appContext as? NodeApp)?.chatDraftStore?.removeGateway(stableId)
     chat.clearGatewayCache(stableId) {
       clientDatabases.commitGatewayRemoval(stableId, requireCacheRemoval = true)
       externalTranscriptCache?.clearGateway(stableId)
@@ -8907,6 +8910,7 @@ class NodeRuntime internal constructor(
       _clawHubSkillMethodsAvailable.value = supportsClawHubSkillManagement(advertisedMethods)
       _sessionCatalogAvailable.value = sessionCatalogAvailableFor(advertisedMethods, _operatorScopes.value)
       _sessionDiffAvailable.value = GatewayMethod.SessionsDiff.rawValue in advertisedMethods
+      _sessionCompactAvailable.value = GatewayMethod.SessionsCompact.rawValue in advertisedMethods
       _desktopObserveAvailable.value = GatewayMethod.DesktopObserve.rawValue in advertisedMethods
       systemAgentChatSupported.value = GatewayMethod.OpenclawChat.rawValue in advertisedMethods
       gatewayMethodsEpoch.update { it + 1 }

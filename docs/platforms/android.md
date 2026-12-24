@@ -151,7 +151,7 @@ openclaw gateway call node.list --params "{}"
 - Canceling a first sign-in preserves pairing and drafts. Signing out or changing accounts clears local chats, drafts, and grants for the Gateways that share it.
 - **Add Gateway** opens the QR scanner, setup-code entry, or manual URL without disconnecting the current Gateway. **Manage Gateways** lets you **Rename** a Gateway on this phone or replace its setup.
 - If a previously trusted Gateway presents an untrusted certificate, Android warns that the connection may be intercepted. Verify the fingerprint on the Gateway host before accepting.
-- Drafts stay with their Gateway and session when you switch away and back.
+- Draft text stays with its Gateway and session when you switch away, and survives a force-stop or restart (the 24 most recent drafts, up to 64K characters each). Staged attachments do not survive a restart.
 
 ## Chat
 
@@ -161,16 +161,17 @@ Open **Home** from the sidebar's **Pages** menu, or select a session in the side
 - **Offline queue**: every send is saved to a per-Gateway outbox first and delivered in order on reconnect. The queue holds 50 messages and 48 MB of attachments per Gateway; unsent rows expire after 48 hours. Uncertain outcomes show **Retry** and **Delete** instead of resending automatically. **Delete** does not undo a message the Gateway already accepted.
 - **Long replies**: tap **View all** to load the full reply (up to 1,000,000 characters per field). Larger replies show **The full message is too large to display.**
 - **Model picker**: tap the model name to search and select a model for the session. **Default model** follows the Gateway default.
-- **Chat actions** (⋮): **Context** usage, **Dashboard** (the session [dashboard](/web/dashboards)), **Refresh chat**, and **Agent browser**. **Chat not ready** means chat health is unconfirmed; **Refresh chat** checks again.
+- **Chat actions** (⋮): **Context** usage, **Compact context** (when the Gateway supports it and you have `operator.admin`; available between runs), **Dashboard** (the session [dashboard](/web/dashboards)), **Refresh chat**, and **Agent browser**. **Chat not ready** means chat health is unconfirmed; **Refresh chat** checks again.
 - **New chat** creates an independent chat for the selected agent without stopping the current response.
 - To delete a chat, archive it, open **Threads → Archived**, long-press it, and choose **Delete…**.
 - Completed answers show up to eight source cards for cited web pages. Favicons honor `gateway.controlUi.automaticallyFetchFavicons`.
 - Mermaid code blocks render as zoomable diagrams, offline.
+- **Edit & resend** and **Retry**: long-press one of your messages between runs. Both rewind the chat to that message; **Edit & resend** puts it back in the composer, **Retry** sends it again unchanged.
 - **Listen**: long-press an assistant message to play it through Gateway `tts.speak`, falling back to on-device TTS.
 
 ### Attachments and dictation
 
-Tap the composer microphone to dictate; only the final transcript is added to the draft. Long-press it for **Record voice note**. Photos and files can come from **+** (Camera, Gallery, Files, Location) or the Android Sharesheet.
+Tap the composer microphone to dictate; only the final transcript is added to the draft, and nothing is sent until you tap **Send**. Long-press it for **Record voice note**. Both work while the agent is replying. Photos and files can come from **+** (Camera, Gallery, Files, Location) or the Android Sharesheet. Gallery and Files let you select several at once; files that do not fit are skipped and named, and the rest are attached.
 
 | Limit               | Value                                                                  |
 | ------------------- | ---------------------------------------------------------------------- |

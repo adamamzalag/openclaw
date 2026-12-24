@@ -5,16 +5,17 @@ import ai.openclaw.app.ChatDraftPlacement
 import ai.openclaw.app.ChatShareDraft
 import ai.openclaw.app.SharedAttachment
 import ai.openclaw.app.chat.CHAT_COMPOSER_MAX_IMAGE_DECODED_BYTES
+import ai.openclaw.app.chat.CHAT_DRAFT_STORE_MAX_DRAFTS
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.OUTBOX_MAX_COMMAND_ATTACHMENT_BYTES
 import ai.openclaw.app.chat.OUTBOX_MAX_VIDEO_COMMAND_ATTACHMENT_BYTES
+import ai.openclaw.app.chat.StoredChatDraft
 import ai.openclaw.app.chat.VoiceNoteRecorderState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.saveable.listSaver
-import kotlinx.coroutines.CancellationException
 import java.util.WeakHashMap
 
-internal const val CHAT_COMPOSER_MAX_DRAFT_OWNERS = 16
+internal const val CHAT_COMPOSER_MAX_DRAFT_OWNERS = CHAT_DRAFT_STORE_MAX_DRAFTS
 internal const val CHAT_COMPOSER_DRAFT_SNAPSHOT_MAX_CHARS = 64 * 1024
 internal const val CHAT_COMPOSER_MAX_SEND_CHARS = 20_000
 private const val CHAT_COMPOSER_DRAFT_SNAPSHOT_FIELDS = 8
@@ -31,7 +32,17 @@ internal data class PendingChatComposerSend(
 internal data class ChatComposerDraftSnapshot(
   val drafts: Map<ChatComposerOwner, String> = emptyMap(),
   val pendingSends: List<PendingChatComposerSend> = emptyList(),
-)
+) {
+  companion object {
+    fun fromStored(stored: List<StoredChatDraft>): ChatComposerDraftSnapshot {
+      val (pending, drafts) = stored.partition { it.pendingCommandId != null }
+      return ChatComposerDraftSnapshot(
+        drafts = drafts.associate { it.owner to it.text },
+        pendingSends = pending.map { PendingChatComposerSend(checkNotNull(it.pendingCommandId), it.owner, it.text.takeIf(String::isNotEmpty)) },
+      )
+    }
+  }
+}
 
 internal class ChatDraftTextGuard(
   val text: String,
@@ -40,6 +51,7 @@ internal class ChatDraftTextGuard(
 internal class ChatComposerTextDraftStore(
   initial: ChatComposerDraftSnapshot = ChatComposerDraftSnapshot(),
   private val onSnapshotChanged: (ArrayList<String>) -> Unit = {},
+  private val onDraftsChanged: (List<StoredChatDraft>) -> Unit = {},
 ) {
   private val drafts = mutableStateListOf<Pair<ChatComposerOwner, String>>()
 
@@ -66,6 +78,10 @@ internal class ChatComposerTextDraftStore(
   private fun publishSnapshot() {
     synchronized(restoreGuards) { restoreGuards.entries.removeAll { (guard, owner) -> this[owner] != guard.text } }
     onSnapshotChanged(snapshot())
+    onDraftsChanged(
+      pendingSends.values.map { StoredChatDraft(it.owner, it.inputSnapshot.orEmpty(), it.commandId) } +
+        drafts.map { (owner, text) -> StoredChatDraft(owner, text) },
+    )
   }
 
   private fun draftText(owner: ChatComposerOwner): String? = drafts.firstOrNull { it.first == owner }?.second
@@ -394,7 +410,7 @@ internal fun mergeSharedChatText(
 internal data class StagedChatShare(
   val text: String?,
   val attachments: List<PendingAttachment>,
-  val failedAttachmentCount: Int,
+  val rejections: List<ChatAttachmentRejection>,
   val droppedAttachmentCount: Int,
 )
 
@@ -417,8 +433,10 @@ private fun base64Budget(
 
 internal data class ChatAttachmentAdmission(
   val accepted: List<PendingAttachment>,
-  val omittedCount: Int,
-)
+  val rejections: List<ChatAttachmentRejection>,
+) {
+  val omittedCount: Int get() = rejections.size
+}
 
 internal fun admitChatAttachments(
   currentAttachments: List<PendingAttachment>,
@@ -437,6 +455,7 @@ internal fun admitChatAttachments(
       maxNonVideoDecodedBytes >= 0,
   )
   val accepted = mutableListOf<PendingAttachment>()
+  val rejections = mutableListOf<ChatAttachmentRejection>()
   var base64Chars = currentAttachments.sumOf { it.base64.length.toLong() }
   var decodedBytes = currentAttachments.sumOf { decodedBase64ByteCount(it.base64) }
   val nonVideoAttachments = currentAttachments.filterNot { it.mimeType.startsWith("video/", ignoreCase = true) }
@@ -460,9 +479,34 @@ internal fun admitChatAttachments(
         nonVideoBase64Chars += candidateBase64Chars
         nonVideoDecodedBytes += candidateDecodedBytes
       }
+      continue
     }
+    // Callers narrow the count and byte arguments when other chats' drafts hold the shared budget.
+    val messageBytesLeft =
+      minOf(
+        CHAT_COMPOSER_MAX_DECODED_ATTACHMENT_BYTES - decodedBytes,
+        if (candidateIsVideo) Long.MAX_VALUE else OUTBOX_MAX_COMMAND_ATTACHMENT_BYTES - nonVideoDecodedBytes,
+      ).coerceAtLeast(0)
+    rejections +=
+      when {
+        !withinKind -> {
+          ChatAttachmentRejection.FileTooLarge(candidate.fileName, chatComposerAttachmentDecodedByteLimit(candidate.mimeType), candidateIsVideo)
+        }
+
+        currentAttachments.size + accepted.size >= CHAT_COMPOSER_MAX_ATTACHMENTS -> {
+          ChatAttachmentRejection.MessageFull(candidate.fileName)
+        }
+
+        candidateDecodedBytes > messageBytesLeft -> {
+          ChatAttachmentRejection.MessageSpaceExceeded(candidate.fileName, messageBytesLeft)
+        }
+
+        else -> {
+          ChatAttachmentRejection.OtherDraftsFull(candidate.fileName)
+        }
+      }
   }
-  return ChatAttachmentAdmission(accepted = accepted, omittedCount = candidates.size - accepted.size)
+  return ChatAttachmentAdmission(accepted = accepted, rejections = rejections)
 }
 
 internal fun chatComposerAttachmentDecodedByteLimit(mimeType: String): Long =
@@ -486,29 +530,16 @@ internal fun decodedBase64ByteCount(base64: String): Long {
 /** Loads a complete queue head before any part of it becomes visible in the composer. */
 internal suspend fun stageChatShareDraft(
   draft: ChatShareDraft,
+  nameOf: (SharedAttachment) -> String,
   loadAttachment: suspend (SharedAttachment) -> PendingAttachment,
 ): StagedChatShare {
-  val attachments = mutableListOf<PendingAttachment>()
-  var failedAttachmentCount = 0
-  var droppedAttachmentCount = draft.droppedAttachmentCount
-  for (sharedAttachment in draft.attachments) {
-    try {
-      val candidate = loadAttachment(sharedAttachment)
-      val admission = admitChatAttachments(attachments, listOf(candidate))
-      attachments += admission.accepted
-      droppedAttachmentCount += admission.omittedCount
-    } catch (error: CancellationException) {
-      // Screen disposal must leave the queue head unacknowledged for the next ChatScreen.
-      throw error
-    } catch (_: Exception) {
-      failedAttachmentCount += 1
-    }
-  }
+  // Cancellation on screen disposal leaves the queue head unacknowledged for the next ChatScreen.
+  val loaded = loadChatAttachments(draft.attachments, current = emptyList(), nameOf = nameOf, load = loadAttachment)
   return StagedChatShare(
     text = draft.text,
-    attachments = attachments,
-    failedAttachmentCount = failedAttachmentCount,
-    droppedAttachmentCount = droppedAttachmentCount,
+    attachments = loaded.attachments,
+    rejections = loaded.rejections,
+    droppedAttachmentCount = draft.droppedAttachmentCount,
   )
 }
 

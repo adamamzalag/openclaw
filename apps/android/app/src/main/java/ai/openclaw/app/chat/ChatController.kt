@@ -56,6 +56,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -576,6 +577,8 @@ class ChatController internal constructor(
   private val _isCreatingSession = MutableStateFlow(false)
   val isCreatingSession: StateFlow<Boolean> = _isCreatingSession.asStateFlow()
 
+  private val compactingSessionsState = MutableStateFlow<Set<ChatComposerOwner>>(emptySet())
+  internal val compactingSessions: StateFlow<Set<ChatComposerOwner>> = compactingSessionsState.asStateFlow()
   private val _errorText = MutableStateFlow<NativeText?>(null)
   val errorText: StateFlow<String?> = _errorText.resolveOptionalNativeText()
 
@@ -1804,7 +1807,46 @@ class ChatController internal constructor(
       SessionRewindResult(
         editorText = editorText,
         editorAttachments = parseSessionEditorAttachments(root?.get("editorAttachments")),
+        editorAttachmentsIncomplete = root?.get("editorAttachmentsIncomplete").asBooleanOrNull() == true,
       )
+    }
+  }
+
+  /** Null when the session is no longer idle and selected, or is already compacting. */
+  internal suspend fun compactSession(owner: ChatComposerOwner): SessionCompactResult? {
+    val snapshot = currentSessionActionSnapshot(owner.sessionKey)?.takeIf { isCurrentComposerOwner(owner) } ?: return null
+    if (!canPerformMessageSessionAction(snapshot)) return null
+    val lease = captureRequestLease(snapshot.gatewayScope) ?: return SessionCompactResult.Failed(reason = null)
+    if (owner in compactingSessionsState.getAndUpdate { it + owner }) return null
+    return try {
+      val params =
+        buildJsonObject {
+          put("key", JsonPrimitive(snapshot.sessionKey))
+          put("agentId", JsonPrimitive(snapshot.ownerAgentId))
+        }
+      // A model summarizes the transcript, so only the reply or a lost socket ends this wait.
+      val root = json.parseToJsonElement(lease.request(GatewayMethod.SessionsCompact.rawValue, params.toString(), timeoutMs = 0L)).asObjectOrNull()
+      val reason = root.nonBlankString("reason")
+      when {
+        root?.get("ok").asBooleanOrNull() != true -> {
+          SessionCompactResult.Failed(reason)
+        }
+
+        root?.get("compacted").asBooleanOrNull() != true -> {
+          SessionCompactResult.NotNeeded(reason)
+        }
+
+        else -> {
+          if (isCurrentSessionAction(snapshot)) refreshHistoryForRecovery(reopenWindow = true) else refreshSessionsForCurrentWindow()
+          SessionCompactResult.Compacted
+        }
+      }
+    } catch (err: CancellationException) {
+      throw err
+    } catch (err: Exception) {
+      SessionCompactResult.Failed(err.message)
+    } finally {
+      compactingSessionsState.update { it - owner }
     }
   }
 

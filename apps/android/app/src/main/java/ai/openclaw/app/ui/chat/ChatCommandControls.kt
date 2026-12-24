@@ -19,15 +19,10 @@ internal fun matchingSlashCommands(
 ): List<ChatCommandEntry> {
   val query = slashCommandQuery(input) ?: return emptyList()
   val uniqueCommands = commands.map { command -> command.withMatchedSlashAliasFirst(query) }.distinctBy { slashCommandText(it) }
-  val matches =
-    if (query.isEmpty()) {
-      uniqueCommands
-    } else {
-      uniqueCommands.filter { command ->
-        slashCommandPrefixes(command).any { prefix -> prefix.startsWith(query) }
-      }
-    }
-  return matches.take(6)
+  if (query.isEmpty()) return uniqueCommands
+  return uniqueCommands.filter { command ->
+    slashCommandPrefixes(command).any { prefix -> prefix.startsWith(query) }
+  }
 }
 
 internal fun slashCommandText(command: ChatCommandEntry): String {

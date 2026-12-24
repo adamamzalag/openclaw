@@ -24,7 +24,7 @@ data class PendingAttachment(
 
 internal data class ChatComposerAttachmentMigration(
   val sources: Set<ChatComposerOwner>,
-  val omittedCount: Int,
+  val rejections: List<ChatAttachmentRejection>,
 )
 
 /** Heap storage accessed under ChatComposerStateStore's lock; payloads stay out of saved state. */
@@ -45,10 +45,10 @@ internal class ChatComposerAttachmentStore(
   fun replace(
     owner: ChatComposerOwner,
     candidates: List<PendingAttachment>,
-  ): Int {
+  ): List<ChatAttachmentRejection> {
     val admission = admitWithAggregateLimit(owner = owner, current = emptyList(), candidates = candidates)
     replaceLocked(owner, admission.accepted)
-    return admission.omittedCount
+    return admission.rejections
   }
 
   fun beginImport(owner: ChatComposerOwner): Long = (++importSequence).also { importOwners[it] = owner }
@@ -58,7 +58,7 @@ internal class ChatComposerAttachmentStore(
   fun completeImport(
     id: Long,
     candidates: List<PendingAttachment>,
-  ): Pair<ChatComposerOwner, Int>? {
+  ): Pair<ChatComposerOwner, List<ChatAttachmentRejection>>? {
     val owner = importOwners[id] ?: return null
     val result = owner to add(owner, candidates)
     // Publish the payload before releasing the observable Send gate.
@@ -91,8 +91,8 @@ internal class ChatComposerAttachmentStore(
     val sources =
       (_attachments.value.keys + importOwners.values)
         .filterTo(linkedSetOf()) { source -> shouldMigrateComposerDraft(source, to, mainSessionKey) }
-    val omitted = sources.sumOf { source -> migrateLocked(from = source, to = to) }
-    return ChatComposerAttachmentMigration(sources = sources, omittedCount = omitted)
+    val rejections = sources.flatMap { source -> migrateLocked(from = source, to = to) }
+    return ChatComposerAttachmentMigration(sources = sources, rejections = rejections)
   }
 
   fun get(owner: ChatComposerOwner): List<PendingAttachment> = _attachments.value[owner].orEmpty()
@@ -100,29 +100,29 @@ internal class ChatComposerAttachmentStore(
   fun add(
     owner: ChatComposerOwner,
     candidates: List<PendingAttachment>,
-  ): Int {
+  ): List<ChatAttachmentRejection> {
     val current = _attachments.value[owner].orEmpty()
     val admission = admitWithAggregateLimit(owner = owner, current = current, candidates = candidates)
     replaceLocked(owner, current + admission.accepted)
-    return admission.omittedCount
+    return admission.rejections
   }
 
   private fun migrateLocked(
     from: ChatComposerOwner,
     to: ChatComposerOwner,
-  ): Int {
+  ): List<ChatAttachmentRejection> {
     for ((id, owner) in importOwners.toMap()) {
       if (owner == from) importOwners[id] = to
     }
     val source = _attachments.value[from].orEmpty()
-    if (source.isEmpty()) return 0
+    if (source.isEmpty()) return emptyList()
     val destination = _attachments.value[to].orEmpty()
     val admission = admitChatAttachments(currentAttachments = destination, candidates = source)
     var next = _attachments.value - from
     val merged = destination + admission.accepted
     next = if (merged.isEmpty()) next - to else next + (to to merged)
     _attachments.value = next
-    return admission.omittedCount
+    return admission.rejections
   }
 
   private fun admitWithAggregateLimit(

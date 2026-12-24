@@ -96,6 +96,61 @@ class ChatControllerSessionActionsTest {
     }
 
   @Test
+  fun compactionRunsOncePerSessionWithoutATimeoutAndReportsItsOutcome() =
+    runTest {
+      val gateway = ScriptedGateway(json)
+      gateway.respondWithBranchHistory()
+      gateway.respondWith("sessions.list", """{"sessions":[]}""")
+      val replies = ArrayDeque<CompletableDeferred<String>>()
+      gateway.respond("sessions.compact") { replies.first().await() }
+      val timeouts = mutableListOf<Long>()
+      val controller =
+        ChatController(
+          scope = this,
+          json = json,
+          commandOutbox = createChatCommandOutbox(),
+          cacheScope = { ChatCacheScope("gateway-test", 1L) },
+          requestGateway = gateway::request,
+          captureRequestLease = {
+            GatewaySession.RequestLease("gateway-test") { method, params, timeoutMs, enqueue ->
+              if (method == "sessions.compact") timeouts += timeoutMs
+              enqueue {}
+              gateway.request(method, params)
+            }
+          },
+        )
+      controller.outboxPresentationRestored.first { it }
+      controller.load("agent:main:thread")
+      runCurrent()
+      val owner = ChatComposerOwner("gateway-test", "main", "agent:main:thread")
+
+      suspend fun compact(reply: String): SessionCompactResult? {
+        replies.clear()
+        replies += CompletableDeferred()
+        val result = async { controller.compactSession(owner) }
+        runCurrent()
+        assertEquals(setOf(owner), controller.compactingSessions.value)
+        assertNull("A second request must not join the first", controller.compactSession(owner))
+        replies.first().complete(reply)
+        return result.await().also { assertEquals(emptySet<ChatComposerOwner>(), controller.compactingSessions.value) }
+      }
+
+      val before = gateway.callCount("chat.history")
+      assertEquals(SessionCompactResult.NotNeeded("No chat history to compact."), compact("""{"ok":true,"compacted":false,"reason":"No chat history to compact."}"""))
+      runCurrent()
+      assertEquals(before, gateway.callCount("chat.history"))
+      assertEquals(SessionCompactResult.Failed("bound to an ACP harness"), compact("""{"ok":false,"compacted":false,"reason":"bound to an ACP harness"}"""))
+      assertEquals(SessionCompactResult.Compacted, compact("""{"ok":true,"compacted":true}"""))
+      runCurrent()
+      assertTrue("The shortened transcript must be read again", gateway.callCount("chat.history") > before)
+
+      assertEquals(listOf(0L, 0L, 0L), timeouts)
+      val params = json.parseToJsonElement(gateway.calls.last { it.method == "sessions.compact" }.paramsJson!!).jsonObject
+      assertEquals(mapOf("key" to JsonPrimitive("agent:main:thread"), "agentId" to JsonPrimitive("main")), params.toMap())
+      assertNull("Another chat's menu cannot compact this one", controller.compactSession(owner.copy(sessionKey = "agent:main:other")))
+    }
+
+  @Test
   fun personalPinWriteNeedsSupportOnItsOwnSocketAndCannotCarrySharedSettings() =
     runTest {
       val gateway = ScriptedGateway(json)

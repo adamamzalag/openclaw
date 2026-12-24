@@ -69,6 +69,7 @@ internal fun ChatMessageActionHost(
   modifier: Modifier = Modifier,
   showSessionActions: Boolean = false,
   onRewind: (() -> Unit)? = null,
+  onRetry: (() -> Unit)? = null,
   onFork: (() -> Unit)? = null,
   enabled: Boolean = true,
   listenActive: Boolean = false,
@@ -98,6 +99,21 @@ internal fun ChatMessageActionHost(
       expanded = menuExpanded,
       onDismissRequest = { menuExpanded = false },
     ) {
+      if (showSessionActions) {
+        // Rewind already returns the prompt to the composer; the leading item names that use.
+        onRewind?.let { edit ->
+          MessageActionItem(label = nativeString("Edit & resend")) {
+            edit()
+            menuExpanded = false
+          }
+        }
+        onRetry?.let { retry ->
+          MessageActionItem(label = nativeString("Retry")) {
+            retry()
+            menuExpanded = false
+          }
+        }
+      }
       onAddReaction?.let { addReaction ->
         MessageActionItem(label = nativeString("Add reaction")) {
           menuExpanded = false

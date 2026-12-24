@@ -265,7 +265,26 @@ class ChatFullMessageOwnershipLayoutTest {
     assertEquals("Rewound chat's composer after returning", earlier, inputText())
   }
 
-  private fun clickRewindAndAwaitRequest(): Job {
+  @Test
+  fun retryResendsTheEarlierPromptAndLeavesTheOpenDraft() {
+    val earlier = "Plan the garden beds."
+    val draft = "Check the planting dates."
+    gateway.historyRole = "user"
+    gateway.historyTruncated = false
+    gateway.historyTextOverride = earlier
+    refreshSelectedChat()
+    val input = composeRule.onNode(hasSetTextAction())
+    input.performTextInput(draft)
+    composeRule.onNodeWithText(earlier).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+    clickRewindAndAwaitRequest(action = "Retry")
+    assertEquals("Nothing is sent before the rewind lands", emptyList<String>(), gateway.sentMessages.value)
+    gateway.releaseFullResponses()
+    awaitRewind { gateway.sentMessages.value.isNotEmpty() }
+    assertEquals(listOf(earlier), gateway.sentMessages.value)
+    assertEquals(draft, input.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+  }
+
+  private fun clickRewindAndAwaitRequest(action: String = "Rewind to here"): Job {
     // Capture the caller at the real RPC: its lifetime includes applying the result after history returns.
     val field = ChatController::class.java.getDeclaredField("requestGatewayForGateway").apply { isAccessible = true }
 
@@ -278,7 +297,7 @@ class ChatFullMessageOwnershipLayoutTest {
     }
     field.set(runtime.chat, observe)
     try {
-      composeRule.onNodeWithText("Rewind to here").performClick()
+      composeRule.onNodeWithText(action).performClick()
       awaitRewind { gateway.heldResponses.value.isNotEmpty() }
       return checkNotNull(rewind.get())
     } finally {
@@ -2100,6 +2119,8 @@ internal class FullMessageGateway : AutoCloseable {
 
   @Volatile var historyMessagesOverride: JsonArray? = null
 
+  val sentMessages = MutableStateFlow<List<String>>(emptyList())
+
   @Volatile var historyRole = "assistant"
 
   @Volatile var historyTruncated = true
@@ -2272,6 +2293,14 @@ internal class FullMessageGateway : AutoCloseable {
 
             "sessions.rewind" -> {
               buildJsonObject { put("editorText", JsonPrimitive(historyText(session))) }
+            }
+
+            "chat.send" -> {
+              sentMessages.update { it + params.getValue("message").jsonPrimitive.content }
+              buildJsonObject {
+                put("runId", params.getValue("idempotencyKey"))
+                put("status", JsonPrimitive("started"))
+              }
             }
 
             "sessions.branches.list" -> {

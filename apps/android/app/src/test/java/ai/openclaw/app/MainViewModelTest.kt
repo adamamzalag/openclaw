@@ -1,9 +1,11 @@
 package ai.openclaw.app
 
 import ai.openclaw.app.chat.ChatComposerOwner
+import ai.openclaw.app.chat.ChatDraftStore
 import ai.openclaw.app.gateway.GatewayRegistryEntry
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.ui.chat.ChatComposerStateStore
+import ai.openclaw.app.ui.chat.LoadedChatAttachments
 import ai.openclaw.app.ui.chat.PendingAttachment
 import android.content.Context
 import android.content.Intent
@@ -26,6 +28,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -365,6 +368,27 @@ class MainViewModelTest {
     }
 
   @Test
+  fun typedDraftSurvivesForceStopWhileSentTextDoesNotReturn() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication() as NodeApp
+      val owner = ChatComposerOwner("gateway-a", "main", "agent:main:main")
+      val sentOwner = owner.copy(sessionKey = "agent:main:sent")
+      val (first, _) = createViewModel()
+      first.chatComposerState.textDrafts[owner] = "half-typed message"
+      first.chatComposerState.textDrafts[sentOwner] = "already sent"
+      val request = requireNotNull(first.chatComposerState.beginSend(sentOwner).request)
+      first.chatComposerState.completeSend(request, accepted = true)
+      app.chatDraftStore.flush()
+
+      // Force-stop never clears the ViewModel and drops saved state; only the file remains.
+      ReflectionHelpers.setField(app, "chatDraftStore\$delegate", lazyOf(ChatDraftStore(File(app.noBackupFilesDir, "chat-drafts.json"), this)))
+      val (relaunched, _) = createViewModel()
+
+      assertEquals("half-typed message", relaunched.chatComposerState.textDrafts[owner])
+      assertEquals("", relaunched.chatComposerState.textDrafts[sentOwner])
+    }
+
+  @Test
   fun gatewayAuthResetRejectsMediaCompletionsCapturedByRetiredCredentials() =
     runBlocking {
       val (viewModel, _) = createViewModel()
@@ -382,9 +406,9 @@ class MainViewModelTest {
           candidates = listOf(PendingAttachment("late", "late.txt", "text/plain", "YQ==")),
         ),
       )
-      viewModel.importChatComposerAttachments(owner, authorizationId, mainSessionKey = "main", expectedCount = 1) {
+      viewModel.importChatComposerAttachments(owner, authorizationId, mainSessionKey = "main") {
         imageLoaderCalled = true
-        listOf(PendingAttachment("late-image", "late.jpg", "image/jpeg", "YQ=="))
+        LoadedChatAttachments(listOf(PendingAttachment("late-image", "late.jpg", "image/jpeg", "YQ==")))
       }
       assertFalse(imageLoaderCalled)
       assertNull(viewModel.chatComposerState.attachments.value[owner])

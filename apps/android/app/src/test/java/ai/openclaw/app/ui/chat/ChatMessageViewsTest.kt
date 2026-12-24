@@ -314,6 +314,7 @@ class ChatMessageViewsTest {
             onReplyMessage = {},
             sessionActionsEnabled = true,
             onRewindMessage = {},
+            onRetryMessage = {},
             onForkMessage = {},
             speechState = null,
             onToggleListen = { _, _ -> },
@@ -351,7 +352,7 @@ class ChatMessageViewsTest {
     composeRule.onAllNodesWithText("OpenClaw · Live", useUnmergedTree = true).assertCountEquals(1)
 
     userBubble.performSemanticsAction(SemanticsActions.OnLongClick) { action -> action() }
-    listOf("Select text", "Reply", "Rewind to here", "Fork from here").forEach { label ->
+    listOf("Edit & resend", "Retry", "Select text", "Reply", "Rewind to here", "Fork from here").forEach { label ->
       composeRule.onNode(hasText(label) and hasClickAction()).assertExists()
     }
     composeRule.onNodeWithText("Select text").performClick()
@@ -401,6 +402,7 @@ class ChatMessageViewsTest {
             onReplyMessage = { actions += "reply:$it" },
             sessionActionsEnabled = fileName != "disabled.pdf",
             onRewindMessage = { actions += "rewind:$it" },
+            onRetryMessage = { actions += "retry:$it" },
             onForkMessage = { actions += "fork:$it" },
             speechState = null,
             onToggleListen = { _, _ -> actions += "listen" },
@@ -424,7 +426,12 @@ class ChatMessageViewsTest {
       assertTrue(SemanticsActions.OnLongClick !in semantics)
     }
 
-    listOf("photo.png" to "Rewind to here", "report.pdf" to "Fork from here").forEach { (fileName, selectedAction) ->
+    listOf(
+      "photo.png" to "Rewind to here",
+      "report.pdf" to "Fork from here",
+      "photo.png" to "Edit & resend",
+      "report.pdf" to "Retry",
+    ).forEach { (fileName, selectedAction) ->
       composeRule
         .onNode(hasContentDescription("You") and hasText(fileName))
         .performSemanticsAction(SemanticsActions.OnLongClick) { action -> action() }
@@ -439,7 +446,7 @@ class ChatMessageViewsTest {
       composeRule.onNodeWithText(selectedAction).performClick()
     }
 
-    assertEquals(listOf("rewind:photo-entry", "fork:document-entry"), actions)
+    assertEquals(listOf("rewind:photo-entry", "fork:document-entry", "rewind:photo-entry", "retry:document-entry"), actions)
   }
 
   @Test
