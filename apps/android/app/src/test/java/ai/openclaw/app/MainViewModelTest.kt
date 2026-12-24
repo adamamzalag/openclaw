@@ -389,6 +389,34 @@ class MainViewModelTest {
     }
 
   @Test
+  fun signingOutInOneTaskPurgesEveryOtherTask() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication() as NodeApp
+      val retired = ChatComposerOwner("gateway-a", "main", "agent:main:main")
+      val kept = ChatComposerOwner("gateway-b", "main", "agent:main:main")
+      val (other, _) = createViewModel()
+      other.chatComposerState.textDrafts[retired] = "old account"
+      other.chatComposerState.addAttachments(retired, listOf(PendingAttachment("a", "a.txt", "text/plain", "YQ==")))
+      other.chatComposerState.textDrafts[kept] = "keep"
+
+      // This task never touched the other task's composer, and that one never attached a runtime.
+      app.chatDraftStore.removeGateway("gateway-a")
+      assertTrue(
+        waitUntil {
+          other.chatComposerState.textDrafts[retired]
+            .isEmpty()
+        },
+      )
+      assertNull(other.chatComposerState.attachments.value[retired])
+
+      other.chatComposerState.textDrafts[kept] = "keep this"
+      app.chatDraftStore.flush()
+      val stored = File(app.noBackupFilesDir, "chat-drafts.json").readText()
+      assertFalse("old account" in stored)
+      assertTrue("keep this" in stored)
+    }
+
+  @Test
   fun gatewayAuthResetRejectsMediaCompletionsCapturedByRetiredCredentials() =
     runBlocking {
       val (viewModel, _) = createViewModel()

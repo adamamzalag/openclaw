@@ -165,7 +165,7 @@ data class SessionBranch(
 data class SessionRewindResult(
   val editorText: String?,
   val editorAttachments: List<SessionEditorAttachment>,
-  /** The Gateway could not return every file the original message carried. */
+  /** Not every file the original message carried came back usable. */
   val editorAttachmentsIncomplete: Boolean = false,
 )
 
@@ -185,6 +185,7 @@ data class SessionForkResult(
   val sessionKey: String,
   val editorText: String?,
   val editorAttachments: List<SessionEditorAttachment>,
+  val editorAttachmentsIncomplete: Boolean = false,
 )
 
 data class SessionEditorAttachment(

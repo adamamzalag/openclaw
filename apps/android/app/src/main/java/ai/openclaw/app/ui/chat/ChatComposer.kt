@@ -42,21 +42,24 @@ internal data class ChatComposerDraftSnapshot(
       )
     }
   }
+
+  fun toStored(): List<StoredChatDraft> =
+    pendingSends.map { StoredChatDraft(it.owner, it.inputSnapshot.orEmpty(), it.commandId) } +
+      drafts.map { (owner, text) -> StoredChatDraft(owner, text) }
 }
 
-internal class ChatDraftTextGuard(
-  val text: String,
-)
+/** Follows one composer through alias changes until a rewind or fork answers; retirement voids it. */
+internal class ChatDraftRestoreTicket
 
 internal class ChatComposerTextDraftStore(
   initial: ChatComposerDraftSnapshot = ChatComposerDraftSnapshot(),
   private val onSnapshotChanged: (ArrayList<String>) -> Unit = {},
-  private val onDraftsChanged: (List<StoredChatDraft>) -> Unit = {},
+  private val onDraftsChanged: (read: () -> List<StoredChatDraft>) -> Unit = {},
 ) {
   private val drafts = mutableStateListOf<Pair<ChatComposerOwner, String>>()
 
-  // Only in-flight rewind/fork requests retain a guard.
-  private val restoreGuards = WeakHashMap<ChatDraftTextGuard, ChatComposerOwner>()
+  // Only in-flight rewind/fork requests retain a ticket.
+  private val restoreTickets = WeakHashMap<ChatDraftRestoreTicket, ChatComposerOwner>()
   private val pendingSends = LinkedHashMap<String, PendingChatComposerSend>()
 
   init {
@@ -68,20 +71,13 @@ internal class ChatComposerTextDraftStore(
 
   operator fun get(owner: ChatComposerOwner): String = draftText(owner).orEmpty()
 
-  fun captureForRestore(owner: ChatComposerOwner): ChatDraftTextGuard =
-    synchronized(restoreGuards) {
-      ChatDraftTextGuard(this[owner]).also { restoreGuards[it] = owner }
-    }
+  fun captureForRestore(owner: ChatComposerOwner): ChatDraftRestoreTicket = synchronized(restoreTickets) { ChatDraftRestoreTicket().also { restoreTickets[it] = owner } }
 
-  fun takeRestoreOwner(guard: ChatDraftTextGuard): ChatComposerOwner? = synchronized(restoreGuards) { restoreGuards.remove(guard)?.takeIf { this[it] == guard.text } }
+  fun takeRestoreOwner(ticket: ChatDraftRestoreTicket): ChatComposerOwner? = synchronized(restoreTickets) { restoreTickets.remove(ticket) }
 
   private fun publishSnapshot() {
-    synchronized(restoreGuards) { restoreGuards.entries.removeAll { (guard, owner) -> this[owner] != guard.text } }
     onSnapshotChanged(snapshot())
-    onDraftsChanged(
-      pendingSends.values.map { StoredChatDraft(it.owner, it.inputSnapshot.orEmpty(), it.commandId) } +
-        drafts.map { (owner, text) -> StoredChatDraft(owner, text) },
-    )
+    onDraftsChanged { ChatComposerDraftSnapshot(drafts.toMap(), pendingSends.values.toList()).toStored() }
   }
 
   private fun draftText(owner: ChatComposerOwner): String? = drafts.firstOrNull { it.first == owner }?.second
@@ -109,7 +105,7 @@ internal class ChatComposerTextDraftStore(
     to: ChatComposerOwner,
   ) {
     if (from == to) return
-    synchronized(restoreGuards) { restoreGuards.replaceAll { _, owner -> if (owner == from) to else owner } }
+    synchronized(restoreTickets) { restoreTickets.replaceAll { _, owner -> if (owner == from) to else owner } }
     val draft = draftText(from)
     drafts.removeAll { it.first == from }
     val existing = draftText(to)
@@ -133,9 +129,9 @@ internal class ChatComposerTextDraftStore(
     to: ChatComposerOwner,
     mainSessionKey: String,
   ): Set<ChatComposerOwner> {
-    val guardedOwners = synchronized(restoreGuards) { restoreGuards.values.toList() }
+    val restoringOwners = synchronized(restoreTickets) { restoreTickets.values.toList() }
     val sources =
-      (drafts.map { it.first } + pendingSends.values.map(PendingChatComposerSend::owner) + guardedOwners)
+      (drafts.map { it.first } + pendingSends.values.map(PendingChatComposerSend::owner) + restoringOwners)
         .filterTo(linkedSetOf()) { source -> shouldMigrateComposerDraft(source, to, mainSessionKey) }
     sources.forEach { source -> migrate(from = source, to = to) }
     return sources
@@ -184,7 +180,7 @@ internal class ChatComposerTextDraftStore(
   fun pendingAdmission(commandId: String): PendingChatComposerSend? = pendingSends[commandId]
 
   fun removeOwners(matches: (ChatComposerOwner) -> Boolean) {
-    synchronized(restoreGuards) { restoreGuards.values.removeAll(matches) }
+    synchronized(restoreTickets) { restoreTickets.values.removeAll(matches) }
     val owners = drafts.map { it.first }.filterTo(linkedSetOf(), matches)
     val removedPending = pendingSends.entries.removeAll { matches(it.value.owner) }
     if (owners.isEmpty() && !removedPending) return
@@ -254,7 +250,7 @@ internal fun chatComposerTextDraftsFromSnapshot(values: List<String>?): ChatComp
   return ChatComposerDraftSnapshot(drafts = restored, pendingSends = pending)
 }
 
-private fun mergeChatComposerDraftText(
+internal fun mergeChatComposerDraftText(
   existing: String?,
   incoming: String?,
 ): String? =
@@ -263,19 +259,6 @@ private fun mergeChatComposerDraftText(
     incoming.isNullOrEmpty() || incoming == existing -> existing
     else -> "$existing\n\n$incoming"
   }
-
-internal fun ChatComposerOwner.matchesSession(
-  gatewayStableId: String,
-  agentId: String,
-  sessionKey: String,
-  mainSessionKey: String,
-): Boolean {
-  if (this.gatewayStableId != gatewayStableId) return false
-  val canonicalMain = mainSessionKey.trim().ifEmpty { "main" }
-  val ownerKey = this.sessionKey.trim().let { if (it == "main") canonicalMain else it }
-  val deletedKey = sessionKey.trim().let { if (it == "main") canonicalMain else it }
-  return ownerKey == deletedKey && (this.agentId == agentId || !routingVerified)
-}
 
 /** One-shot owner lease for picker and voice results; requestId distinguishes recordings. */
 internal class ChatComposerMediaCheckpoint(

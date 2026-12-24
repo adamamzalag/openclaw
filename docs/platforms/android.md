@@ -151,7 +151,7 @@ openclaw gateway call node.list --params "{}"
 - Canceling a first sign-in preserves pairing and drafts. Signing out or changing accounts clears local chats, drafts, and grants for the Gateways that share it.
 - **Add Gateway** opens the QR scanner, setup-code entry, or manual URL without disconnecting the current Gateway. **Manage Gateways** lets you **Rename** a Gateway on this phone or replace its setup.
 - If a previously trusted Gateway presents an untrusted certificate, Android warns that the connection may be intercepted. Verify the fingerprint on the Gateway host before accepting.
-- Draft text stays with its Gateway and session when you switch away, and survives a force-stop or restart (the 24 most recent drafts, up to 64K characters each). Staged attachments do not survive a restart.
+- Draft text stays with its Gateway and session when you switch away, and survives a force-stop or restart (the 24 most recent drafts, up to 64K characters each). Drafts in incognito chats, and text typed before a Gateway is connected, are never written to that file. Staged attachments do not survive a restart.
 
 ## Chat
 
@@ -166,7 +166,7 @@ Open **Home** from the sidebar's **Pages** menu, or select a session in the side
 - To delete a chat, archive it, open **Threads → Archived**, long-press it, and choose **Delete…**.
 - Completed answers show up to eight source cards for cited web pages. Favicons honor `gateway.controlUi.automaticallyFetchFavicons`.
 - Mermaid code blocks render as zoomable diagrams, offline.
-- **Edit & resend** and **Retry**: long-press one of your messages between runs. Both rewind the chat to that message; **Edit & resend** puts it back in the composer, **Retry** sends it again unchanged.
+- **Edit & resend** and **Retry**: long-press one of your messages between runs. Both rewind the chat to that message; **Edit & resend** puts it back in the composer ahead of any draft already there, **Retry** sends it again unchanged. If some of its files cannot be restored, **Retry** returns the message to the composer instead of sending it without them.
 - **Listen**: long-press an assistant message to play it through Gateway `tts.speak`, falling back to on-device TTS.
 
 ### Attachments and dictation

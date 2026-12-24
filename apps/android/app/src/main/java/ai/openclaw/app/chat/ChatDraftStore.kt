@@ -31,11 +31,34 @@ internal data class StoredChatDraft(
   val pendingCommandId: String? = null,
 )
 
+/** Drafts from an Activity's saved state and the store revision they were saved at. */
+internal data class SavedChatDrafts(
+  val drafts: List<StoredChatDraft> = emptyList(),
+  val revision: Long = 0L,
+)
+
+private val incognitoSessionKey = Regex("agent:[^:]+:[^:]+:incognito-", RegexOption.IGNORE_CASE)
+
+/**
+ * Only a verified Gateway chat may reach the disk. An unbound draft could be claimed by whichever
+ * Gateway is selected next, incognito chats must leave no copy, and catalog or unknown keys are
+ * placeholders. packages/session-url-contract/src/session-key.ts marks incognito in the key itself.
+ */
+internal fun ChatComposerOwner.keepsDraftOnDisk(): Boolean =
+  !gatewayStableId.isNullOrBlank() &&
+    routingVerified &&
+    !incognitoSessionKey.containsMatchIn(sessionKey) &&
+    !isReactionCatalogSession(sessionKey) &&
+    !sessionKey.equals("unknown", ignoreCase = true)
+
 /**
  * Process-wide disk copy of unsent composer text, kept across force-stop and swipe-away.
  *
  * Several MainActivity tasks can each own a composer, so every composer publishes through its own
  * [Session]. A new session claims only drafts no live composer holds.
+ *
+ * Every change gets a revision that is stored in the file and handed to the composer's saved
+ * state, so a restart can tell which of the two copies is newer.
  */
 internal class ChatDraftStore(
   file: File,
@@ -53,64 +76,135 @@ internal class ChatDraftStore(
   private var loaded = false
   private var revision = 0L
   private var writtenRevision = 0L
+
+  // Saved state older than this may still hold text of a signed-out Gateway or deleted chat.
+  private var retiredRevision = 0L
   private var delayedWrite: Job? = null
 
   inner class Session internal constructor(
-    /** Null when nothing usable was stored and the caller may use another recovery source. */
-    val restored: List<StoredChatDraft>?,
+    /** What this composer starts with, oldest draft first. */
+    val restored: List<StoredChatDraft>,
+    internal val onRetired: (matches: (ChatComposerOwner) -> Boolean) -> Unit,
   ) {
-    /** Replaces everything this composer holds, oldest draft first. */
-    fun publish(drafts: List<StoredChatDraft>) {
+    // Retired owners this composer has not purged yet; its publications must not bring them back.
+    internal val unpurged = mutableListOf<(ChatComposerOwner) -> Boolean>()
+
+    /**
+     * Replaces everything this composer holds and returns the revision that covers it.
+     * [read] runs under the store lock, so a slower caller cannot publish an older list last.
+     */
+    fun publish(read: () -> List<StoredChatDraft>): Long =
       synchronized(lock) {
-        val previous = sessions[this] ?: return
-        val next = bounded(drafts)
+        val previous = sessions[this] ?: return@synchronized revision
+        val next = durable(read().filterNot { draft -> unpurged.any { matches -> matches(draft.owner) } })
         if (unclaimed == null) unclaimed = emptyList()
-        if (next == previous) return
-        sessions[this] = next
-        // Sent and cleared text must leave the disk now; only edits to a kept draft may coalesce.
-        markChangedLocked(immediate = previous.map { it.key } != next.map { it.key })
+        if (next != previous) {
+          sessions[this] = next
+          // Sent and cleared text must leave the disk now; only edits to a kept draft may coalesce.
+          markChangedLocked(immediate = previous.map { it.key } != next.map { it.key })
+        }
+        revision
       }
-    }
+
+    /** Called once the composer has dropped every owner [matches] covers. */
+    fun acknowledgeRetirement(matches: (ChatComposerOwner) -> Boolean): Long =
+      synchronized(lock) {
+        unpurged.remove(matches)
+        revision
+      }
 
     /** Leaves the drafts on disk for the next composer. */
     fun close() {
       synchronized(lock) {
         val drafts = sessions.remove(this) ?: return
-        if (unclaimed != null || drafts.isNotEmpty()) unclaimed = bounded(unclaimed.orEmpty() + drafts)
+        if (unclaimed != null || drafts.isNotEmpty()) unclaimed = durable(unclaimed.orEmpty() + drafts)
       }
     }
   }
 
-  fun openSession(): Session =
+  /** Reads the file off the main thread; call before the first [openSession] on a UI thread. */
+  suspend fun load() = withContext(Dispatchers.IO) { synchronized(lock) { loadLocked() } }
+
+  fun openSession(
+    saved: SavedChatDrafts = SavedChatDrafts(),
+    onRetired: (matches: (ChatComposerOwner) -> Boolean) -> Unit = {},
+  ): Session =
     synchronized(lock) {
       loadLocked()
-      val restored = unclaimed
-      if (restored != null) unclaimed = emptyList()
-      Session(restored).also { sessions[it] = restored.orEmpty() }
+      val stored = unclaimed
+      val restored = if (stored == null) saved.drafts else reconcileLocked(stored, saved)
+      if (stored != null) unclaimed = emptyList()
+      revision = maxOf(revision, saved.revision)
+      Session(restored, onRetired).also { session ->
+        val kept = durable(restored)
+        sessions[session] = kept
+        if (kept != stored.orEmpty()) markChangedLocked(immediate = true)
+      }
     }
+
+  /**
+   * The disk wins unless saved state outran its last write. Text the disk never holds comes from
+   * saved state alone, but not when its Gateway may have been signed out since.
+   */
+  private fun reconcileLocked(
+    stored: List<StoredChatDraft>,
+    saved: SavedChatDrafts,
+  ): List<StoredChatDraft> {
+    val (durable, memoryOnly) = saved.drafts.partition { it.owner.keepsDraftOnDisk() }
+    val keptMemoryOnly = memoryOnly.filter { it.owner.gatewayStableId == null || saved.revision >= retiredRevision }
+    if (saved.revision <= revision) return stored + keptMemoryOnly
+    val newerKeys = durable.mapTo(hashSetOf()) { it.key }
+    val sending = durable.filter { it.pendingCommandId != null }.mapTo(hashSetOf()) { it.owner to it.text }
+    val older =
+      stored.filter { draft ->
+        // The pre-send copy of text that is now waiting for its outbox receipt is not a draft.
+        draft.key !in newerKeys && (draft.pendingCommandId != null || (draft.owner to draft.text) !in sending)
+      }
+    return older + durable + keptMemoryOnly
+  }
+
+  /**
+   * Erases every matching draft, claimed or not, and tells each live composer to purge its copy.
+   * Until a composer acknowledges, its publications are filtered.
+   */
+  fun retire(matches: (ChatComposerOwner) -> Boolean) {
+    val live =
+      synchronized(lock) {
+        loadLocked()
+        unclaimed = unclaimed?.filterNot { matches(it.owner) }
+        sessions.replaceAll { _, drafts -> drafts.filterNot { matches(it.owner) } }
+        markChangedLocked(immediate = true)
+        retiredRevision = revision
+        sessions.keys.toList().onEach { it.unpurged += matches }
+      }
+    live.forEach { it.onRetired(matches) }
+  }
 
   /** Returns after the retired Gateway's text is off the disk; throws when that write fails. */
   suspend fun removeGateway(gatewayStableId: String) {
-    synchronized(lock) {
-      loadLocked()
-      val retained = { draft: StoredChatDraft -> draft.owner.gatewayStableId != gatewayStableId }
-      if ((unclaimed.orEmpty() + sessions.values.flatten()).all(retained)) return@synchronized
-      unclaimed = unclaimed?.filter(retained)
-      sessions.replaceAll { _, drafts -> drafts.filter(retained) }
-      revision += 1
-    }
+    retire { it.gatewayStableId == gatewayStableId }
     flush()
+  }
+
+  /** Waits until everything published so far is on disk. A failed write is logged, not thrown. */
+  suspend fun checkpoint() {
+    try {
+      flush()
+    } catch (err: IOException) {
+      Log.w("ChatDraftStore", "Could not save chat drafts", err)
+    }
   }
 
   suspend fun flush() {
     writeMutex.withLock {
-      val (target, drafts) =
+      val snapshot =
         synchronized(lock) {
           if (revision == writtenRevision) return
-          revision to bounded(unclaimed.orEmpty() + sessions.values.flatten())
+          val drafts = durable(unclaimed.orEmpty() + sessions.values.flatten())
+          StoredDraftFile(CHAT_DRAFT_STORE_VERSION, drafts.map(::StoredDraftEntry), revision, retiredRevision)
         }
-      withContext(Dispatchers.IO) { write(drafts) }
-      synchronized(lock) { writtenRevision = target }
+      withContext(Dispatchers.IO) { write(snapshot) }
+      synchronized(lock) { writtenRevision = snapshot.revision }
     }
   }
 
@@ -119,23 +213,15 @@ internal class ChatDraftStore(
     if (immediate) {
       delayedWrite?.cancel()
       delayedWrite = null
-      scope.launch { flushOrLog() }
+      scope.launch { checkpoint() }
     } else if (delayedWrite == null) {
       delayedWrite =
         scope.launch {
           delay(writeDelayMs)
           // Past this point the write must finish, so a later clear can no longer cancel it.
           synchronized(lock) { delayedWrite = null }
-          flushOrLog()
+          checkpoint()
         }
-    }
-  }
-
-  private suspend fun flushOrLog() {
-    try {
-      flush()
-    } catch (err: IOException) {
-      Log.w("ChatDraftStore", "Could not save chat drafts", err)
     }
   }
 
@@ -147,7 +233,10 @@ internal class ChatDraftStore(
         if (atomicFile.baseFile.length() > CHAT_DRAFT_STORE_MAX_FILE_BYTES) throw SerializationException("draft file too large")
         val stored = json.decodeFromString<StoredDraftFile>(atomicFile.readFully().decodeToString())
         if (stored.version != CHAT_DRAFT_STORE_VERSION) throw SerializationException("unknown draft file version")
-        bounded(stored.drafts.map(StoredDraftEntry::toDraft))
+        revision = stored.revision
+        writtenRevision = stored.revision
+        retiredRevision = stored.retiredRevision
+        durable(stored.drafts.map(StoredDraftEntry::toDraft))
       } catch (_: FileNotFoundException) {
         null
       } catch (err: IOException) {
@@ -161,8 +250,8 @@ internal class ChatDraftStore(
       }
   }
 
-  private fun write(drafts: List<StoredChatDraft>) {
-    val payload = json.encodeToString(StoredDraftFile(CHAT_DRAFT_STORE_VERSION, drafts.map(::StoredDraftEntry))).encodeToByteArray()
+  private fun write(snapshot: StoredDraftFile) {
+    val payload = json.encodeToString(snapshot).encodeToByteArray()
     val output = atomicFile.startWrite()
     try {
       output.write(payload)
@@ -173,11 +262,11 @@ internal class ChatDraftStore(
     }
   }
 
-  /** Keeps every pending send plus the newest drafts; the composer bounds pending sends itself. */
-  private fun bounded(drafts: List<StoredChatDraft>): List<StoredChatDraft> {
+  /** Keeps every pending send plus the newest storable drafts; the composer bounds pending sends itself. */
+  private fun durable(drafts: List<StoredChatDraft>): List<StoredChatDraft> {
     val newestByKey = LinkedHashMap<Pair<ChatComposerOwner, String?>, StoredChatDraft>()
     for (draft in drafts) {
-      if (draft.text.isEmpty() && draft.pendingCommandId == null) continue
+      if (!draft.owner.keepsDraftOnDisk() || (draft.text.isEmpty() && draft.pendingCommandId == null)) continue
       newestByKey.remove(draft.key)
       newestByKey[draft.key] = draft.copy(text = draft.text.takeUtf16Safe(CHAT_DRAFT_STORE_MAX_TEXT_CHARS))
     }
@@ -192,6 +281,8 @@ internal class ChatDraftStore(
 private data class StoredDraftFile(
   val version: Int,
   val drafts: List<StoredDraftEntry>,
+  val revision: Long = 0L,
+  val retiredRevision: Long = 0L,
 )
 
 @Serializable

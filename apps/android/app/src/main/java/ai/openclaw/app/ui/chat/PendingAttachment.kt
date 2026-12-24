@@ -42,15 +42,6 @@ internal class ChatComposerAttachmentStore(
   private val _attachments = MutableStateFlow<Map<ChatComposerOwner, List<PendingAttachment>>>(emptyMap())
   val attachments: StateFlow<Map<ChatComposerOwner, List<PendingAttachment>>> = _attachments.asStateFlow()
 
-  fun replace(
-    owner: ChatComposerOwner,
-    candidates: List<PendingAttachment>,
-  ): List<ChatAttachmentRejection> {
-    val admission = admitWithAggregateLimit(owner = owner, current = emptyList(), candidates = candidates)
-    replaceLocked(owner, admission.accepted)
-    return admission.rejections
-  }
-
   fun beginImport(owner: ChatComposerOwner): Long = (++importSequence).also { importOwners[it] = owner }
 
   fun hasPendingImport(owner: ChatComposerOwner): Boolean = importOwners.containsValue(owner)

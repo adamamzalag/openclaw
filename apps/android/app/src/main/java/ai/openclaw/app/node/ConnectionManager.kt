@@ -156,6 +156,7 @@ class ConnectionManager internal constructor(
           add("presence-deltas")
           add("health-summary")
           add("question-form-message")
+          add("session-editor-attachment-warnings")
           add(PERSONAL_SESSION_PINS_CAPABILITY)
         },
       commands = emptyList(),

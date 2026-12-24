@@ -119,16 +119,20 @@ class ChatComposerDraftTest {
   }
 
   @Test
-  fun restoredAttachmentsReplaceTheCurrentComposerSet() {
+  fun restoredAttachmentsJoinFilesAddedWhileTheRequestWasInFlight() {
     val owner = ChatComposerOwner(gatewayStableId = "gateway-a", agentId = "main", sessionKey = "agent:main:first")
     val state = ChatComposerStateStore()
     val existing = PendingAttachment("existing", "existing.jpg", "image/jpeg", "YQ==")
-    val guard = state.textDrafts.captureForRestore(owner)
+    val ticket = state.textDrafts.captureForRestore(owner)
+    // No text changes here, so nothing but the attachment list shows that the composer is in use.
     state.addAttachments(owner, listOf(existing))
 
-    state.restoreSessionEditor(guard, "", listOf(SessionEditorAttachment("application/pdf", "Yg==", "report.pdf")))
+    state.restoreSessionEditor(ticket, "", listOf(SessionEditorAttachment("application/pdf", "Yg==", "report.pdf")), attachmentsIncomplete = true)
 
-    val restored = requireNotNull(state.attachments.value[owner]).single()
+    val attachments = requireNotNull(state.attachments.value[owner])
+    assertEquals(existing, attachments.first())
+    assertEquals(ChatComposerAttachmentNotice(listOf(ChatAttachmentRejection.OriginalFilesMissing)), state.attachmentNotices.value[owner])
+    val restored = attachments.last()
     assertEquals("application/pdf", restored.mimeType)
     assertEquals("report.pdf", restored.fileName)
     assertEquals("Yg==", restored.base64)
@@ -608,26 +612,41 @@ class ChatComposerDraftTest {
   }
 
   @Test
-  fun guardedReplacementPreservesComposerEditsMadeWhileActionWasInFlight() {
+  fun rewoundPromptGoesAheadOfTheDraftInsteadOfReplacingIt() {
     val owner = ChatComposerOwner("gateway", "main", "first")
     val state = ChatComposerStateStore()
     state.textDrafts[owner] = "before"
-    val guard = state.textDrafts.captureForRestore(owner)
+    val untouched = state.textDrafts.captureForRestore(owner)
+    state.restoreSessionEditor(untouched, "rewound text", emptyList())
+    assertEquals("rewound text\n\nbefore", state.textDrafts[owner])
+
+    val edited = state.textDrafts.captureForRestore(owner)
     state.textDrafts[owner] = "typed while waiting"
-    state.restoreSessionEditor(guard, "rewound text", emptyList())
-    assertEquals("typed while waiting", state.textDrafts[owner])
+    state.restoreSessionEditor(edited, "earlier text", emptyList())
+    assertEquals("earlier text\n\ntyped while waiting", state.textDrafts[owner])
   }
 
   @Test
-  fun rewindReplacementCanIntentionallyClearTheComposer() {
+  fun rewindCannotRefillAComposerWhoseGatewaySignedOut() {
+    val owner = ChatComposerOwner("gateway", "main", "first")
+    val state = ChatComposerStateStore()
+    val ticket = state.textDrafts.captureForRestore(owner)
+    state.removeOwners({ it.gatewayStableId == "gateway" })
+    state.restoreSessionEditor(ticket, "old account's prompt", listOf(SessionEditorAttachment("image/png", "YQ==")))
+    assertEquals("", state.textDrafts[owner])
+    assertEquals(null, state.attachments.value[owner])
+  }
+
+  @Test
+  fun rewindToAMessageWithoutTextKeepsTheDraft() {
     val owner = ChatComposerOwner("gateway", "main", "first")
     val state = ChatComposerStateStore()
     state.textDrafts[owner] = "before"
-    val guard = state.textDrafts.captureForRestore(owner)
+    val ticket = state.textDrafts.captureForRestore(owner)
     state.textDrafts[owner.copy(sessionKey = "second")] = "another draft"
-    state.textDrafts[owner] = "before"
-    state.restoreSessionEditor(guard, null, emptyList())
-    assertEquals("", state.textDrafts[owner])
+    state.restoreSessionEditor(ticket, null, emptyList())
+    assertEquals("before", state.textDrafts[owner])
+    assertEquals("another draft", state.textDrafts[owner.copy(sessionKey = "second")])
   }
 
   @Test

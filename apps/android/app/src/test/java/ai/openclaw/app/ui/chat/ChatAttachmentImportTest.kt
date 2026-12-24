@@ -172,6 +172,37 @@ class ChatAttachmentImportTest {
     }
 
   @Test
+  fun oneFileThatExhaustsMemoryDoesNotStopTheRest() =
+    runBlocking {
+      val loaded =
+        loadChatAttachments(listOf("a", "huge", "c"), emptyList(), { it }) {
+          if (it == "huge") throw OutOfMemoryError("synthetic")
+          attachment(it)
+        }
+
+      assertEquals(listOf("a", "c"), loaded.attachments.map { it.fileName })
+      assertEquals(listOf(ChatAttachmentRejection.NotEnoughMemory("huge")), loaded.rejections)
+    }
+
+  @Test
+  fun emptyFilesAreNamedAndSkipped() =
+    runBlocking {
+      val resolver = RuntimeEnvironment.getApplication().contentResolver
+      val valid = registerDocument(ReadCase("beside-empty", 32, 32))
+      val empty = registerDocument(ReadCase("empty", 0, 0))
+      val emptyWithoutSize = registerDocument(ReadCase("empty-unknown", 0, null))
+
+      val loaded =
+        loadChatAttachments(listOf(empty, valid, emptyWithoutSize), emptyList(), { "unused" }) {
+          loadPickedMediaOrDocumentAttachment(resolver, it.uri)
+        }
+
+      assertEquals(listOf(32L), loaded.attachments.map { decodedBase64ByteCount(it.base64) })
+      assertEquals(List(2) { ChatAttachmentRejection.FileEmpty("document.pdf") }, loaded.rejections)
+      assertEquals("“document.pdf” is empty. Choose another file.", noticeText(loaded.rejections.first()))
+    }
+
+  @Test
   fun noticesStateTheEnforcedLimitsWithoutRoundingUp() {
     val video = ChatAttachmentRejection.FileTooLarge("clip.mp4", chatComposerAttachmentDecodedByteLimit("video/mp4"), video = true)
     assertEquals("“clip.mp4” is over the 11.8 MiB video limit. Choose a shorter or smaller video.", noticeText(video))

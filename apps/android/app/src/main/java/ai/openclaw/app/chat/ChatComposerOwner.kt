@@ -54,6 +54,19 @@ internal fun resolveChatComposerOwner(
   )
 }
 
+internal fun ChatComposerOwner.matchesSession(
+  gatewayStableId: String,
+  agentId: String,
+  sessionKey: String,
+  mainSessionKey: String,
+): Boolean {
+  if (this.gatewayStableId != gatewayStableId) return false
+  val canonicalMain = mainSessionKey.trim().ifEmpty { "main" }
+  val ownerKey = this.sessionKey.trim().let { if (it == "main") canonicalMain else it }
+  val deletedKey = sessionKey.trim().let { if (it == "main") canonicalMain else it }
+  return ownerKey == deletedKey && (this.agentId == agentId || !routingVerified)
+}
+
 /** Returns an owner only when routing can be proven from the session key or gateway hello. */
 internal fun resolveChatComposerRoutingOwner(
   gatewayStableId: String?,

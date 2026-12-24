@@ -1777,6 +1777,7 @@ class ChatController internal constructor(
     val entry = entryId.trim().takeIf { it.isNotEmpty() } ?: return null
     val snapshot = currentSessionActionSnapshot(sessionKey) ?: return null
     if (!canPerformMessageSessionAction(snapshot)) return null
+    val original = _messages.value.firstOrNull { it.entryId == entry }
     val mutationLease = beginOutboxSessionMutation(snapshot, expectedEventReason = "rewind") ?: return null
     if (!isCurrentSessionAction(snapshot)) {
       cancelOutboxSessionMutation(snapshot, mutationLease)
@@ -1804,10 +1805,11 @@ class ChatController internal constructor(
             mutationLease = mutationLease,
           )
       if (!branchApplied) recoverOutboxAfterSessionMutationRefreshFailure(snapshot, mutationLease)
+      val editorAttachments = parseSessionEditorAttachments(root?.get("editorAttachments"))
       SessionRewindResult(
         editorText = editorText,
-        editorAttachments = parseSessionEditorAttachments(root?.get("editorAttachments")),
-        editorAttachmentsIncomplete = root?.get("editorAttachmentsIncomplete").asBooleanOrNull() == true,
+        editorAttachments = editorAttachments,
+        editorAttachmentsIncomplete = sessionEditorAttachmentsIncomplete(root, editorAttachments, original),
       )
     }
   }
@@ -1816,7 +1818,18 @@ class ChatController internal constructor(
   internal suspend fun compactSession(owner: ChatComposerOwner): SessionCompactResult? {
     val snapshot = currentSessionActionSnapshot(owner.sessionKey)?.takeIf { isCurrentComposerOwner(owner) } ?: return null
     if (!canPerformMessageSessionAction(snapshot)) return null
+    val catalogRevision = currentGatewayCatalogRevision()
     val lease = captureRequestLease(snapshot.gatewayScope) ?: return SessionCompactResult.Failed(reason = null)
+    val method = GatewayMethod.SessionsCompact.rawValue
+
+    // The menu was drawn earlier; the chat, connection or grant can change until the frame is queued.
+    fun canDispatch() =
+      lease.supportsMethod(method) &&
+        catalogRevision == currentGatewayCatalogRevision() &&
+        "operator.admin" in reactionAccess.scopes &&
+        isCurrentSessionAction(snapshot) &&
+        canPerformMessageSessionAction(snapshot)
+
     if (owner in compactingSessionsState.getAndUpdate { it + owner }) return null
     return try {
       val params =
@@ -1825,7 +1838,14 @@ class ChatController internal constructor(
           put("agentId", JsonPrimitive(snapshot.ownerAgentId))
         }
       // A model summarizes the transcript, so only the reply or a lost socket ends this wait.
-      val root = json.parseToJsonElement(lease.request(GatewayMethod.SessionsCompact.rawValue, params.toString(), timeoutMs = 0L)).asObjectOrNull()
+      val response =
+        lease.request(method, params.toString(), timeoutMs = 0L) { enqueue ->
+          synchronized(gatewayScopeApplyLock) {
+            if (!canDispatch()) throw GatewayRequestNotEnqueued("compaction no longer applies")
+            enqueue()
+          }
+        }
+      val root = json.parseToJsonElement(response).asObjectOrNull()
       val reason = root.nonBlankString("reason")
       when {
         root?.get("ok").asBooleanOrNull() != true -> {
@@ -1843,6 +1863,8 @@ class ChatController internal constructor(
       }
     } catch (err: CancellationException) {
       throw err
+    } catch (_: GatewayRequestNotEnqueued) {
+      SessionCompactResult.Failed(reason = null)
     } catch (err: Exception) {
       SessionCompactResult.Failed(err.message)
     } finally {
@@ -1858,6 +1880,7 @@ class ChatController internal constructor(
     val entry = entryId.trim().takeIf { it.isNotEmpty() } ?: return null
     val snapshot = currentSessionActionSnapshot(sessionKey) ?: return null
     if (!canPerformMessageSessionAction(snapshot)) return null
+    val original = _messages.value.firstOrNull { it.entryId == entry }
     val mutationLease = beginOutboxSessionMutation(snapshot, expectedEventReason = null) ?: return null
     if (!isCurrentSessionAction(snapshot)) {
       cancelOutboxSessionMutation(snapshot, mutationLease)
@@ -1874,10 +1897,12 @@ class ChatController internal constructor(
       val createdKey = root.nonBlankString("sessionKey") ?: return@runOutboxSessionMutation null
       if (snapshot.gatewayScope != currentCacheScope()) return@runOutboxSessionMutation null
       if (!isCurrentSessionAction(snapshot)) refreshSessionsForCurrentWindow()
+      val editorAttachments = parseSessionEditorAttachments(root?.get("editorAttachments"))
       SessionForkResult(
         sessionKey = createdKey,
         editorText = root?.get("editorText").asStringOrNull(),
-        editorAttachments = parseSessionEditorAttachments(root?.get("editorAttachments")),
+        editorAttachments = editorAttachments,
+        editorAttachmentsIncomplete = sessionEditorAttachmentsIncomplete(root, editorAttachments, original),
       )
     }
   }
@@ -10221,6 +10246,22 @@ private fun parseSessionEditorAttachments(value: JsonElement?): List<SessionEdit
     if (decoded.isEmpty() || decoded.size.toLong() > OUTBOX_MAX_COMMAND_ATTACHMENT_BYTES) return@mapNotNull null
     SessionEditorAttachment(mimeType = mimeType, data = data, fileName = attachment.nonBlankString("fileName"))
   } ?: emptyList()
+
+/**
+ * True unless every file is accounted for. Gateways that predate the warning say nothing, so the
+ * files shown in the original message count too.
+ */
+private fun sessionEditorAttachmentsIncomplete(
+  root: JsonObject?,
+  restored: List<SessionEditorAttachment>,
+  original: ChatMessage?,
+): Boolean {
+  val offered = root?.get("editorAttachments").asArrayOrNull()?.size ?: 0
+  val shown = original?.content.orEmpty().count { it.type in sentFileContentTypes }
+  return root?.get("editorAttachmentsIncomplete").asBooleanOrNull() == true || restored.size < maxOf(offered, shown)
+}
+
+private val sentFileContentTypes = setOf("image", "audio", "video", "file")
 
 private fun JsonElement?.asJsonNumberOrNull(): Double? =
   (this as? JsonPrimitive)

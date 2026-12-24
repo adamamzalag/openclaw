@@ -23,6 +23,7 @@ import ai.openclaw.app.chat.SelectedTalkTarget
 import ai.openclaw.app.chat.SessionDiffSnapshot
 import ai.openclaw.app.chat.SessionForkResult
 import ai.openclaw.app.chat.SessionRewindResult
+import ai.openclaw.app.chat.matchesSession
 import ai.openclaw.app.gateway.DeviceAuthEntry
 import ai.openclaw.app.gateway.DeviceAuthStore
 import ai.openclaw.app.gateway.DeviceIdentityStore
@@ -2043,6 +2044,12 @@ class NodeRuntime internal constructor(
 
   private fun publishChatSessionDeletion(deletion: ChatSessionDeletion) {
     synchronized(gatewayDataScopeLock) { chatSelectionSeq.incrementAndGet() }
+    deletion.gatewayId?.let { gatewayId ->
+      // Listeners cover composers attached to this runtime; the store also holds unopened drafts.
+      (appContext as? NodeApp)?.chatDraftStore?.retire { owner ->
+        owner.matchesSession(gatewayId, deletion.agentId, deletion.sessionKey, deletion.mainSessionKey)
+      }
+    }
     chatSessionDeletionListeners.values.forEach { listener -> listener(deletion) }
   }
 

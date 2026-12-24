@@ -28,6 +28,9 @@ import kotlin.math.roundToInt
 private const val CHAT_ATTACHMENT_MAX_WIDTH = 1600
 private const val CHAT_ATTACHMENT_START_QUALITY = 85
 private const val CHAT_DECODE_MAX_DIMENSION = 1600
+
+// Above 200 MP phone cameras. Some formats need every source pixel in memory however small the output.
+private const val CHAT_IMAGE_MAX_SOURCE_PIXELS = 256L * 1024L * 1024L
 private const val CHAT_IMAGE_CACHE_BYTES = 16 * 1024 * 1024
 private const val VIDEO_THUMBNAIL_MAX_DIMENSION = 192
 private const val VIDEO_THUMBNAIL_QUALITY = 72
@@ -64,13 +67,17 @@ internal fun loadSharedAttachment(
 
   val maxBytes = chatComposerAttachmentDecodedByteLimit(mimeType)
   val bytes =
-    readBoundedAttachmentBytes(resolver, attachment.uri, maxBytes) ?: throw ChatAttachmentTooLargeException(
+    readBoundedAttachmentBytes(resolver, attachment.uri, maxBytes) ?: throw ChatAttachmentRejectedException(
       ChatAttachmentRejection.FileTooLarge(
         fileName = sharedAttachmentFileName(resolver, attachment.uri),
         limitBytes = maxBytes,
         video = kind == SharedAttachmentKind.Video,
       ),
+      "attachment too large",
     )
+  if (bytes.isEmpty()) {
+    throw ChatAttachmentRejectedException(ChatAttachmentRejection.FileEmpty(sharedAttachmentFileName(resolver, attachment.uri)), "attachment empty")
+  }
   return PendingAttachment(
     id = attachment.uri.toString() + "#" + System.currentTimeMillis(),
     fileName = sharedAttachmentFileName(resolver, attachment.uri),
@@ -96,18 +103,20 @@ private fun loadVideoThumbnailBase64(
           retriever.setDataSource(descriptor.fileDescriptor)
         }
       } ?: return@runCatching null
-      val frame = retriever.getFrameAtTime(-1L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return@runCatching null
+      // The platform fits the frame inside this box, so an 8K frame never becomes a full-size bitmap.
+      val preview =
+        retriever.getScaledFrameAtTime(
+          -1L,
+          MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+          VIDEO_THUMBNAIL_MAX_DIMENSION,
+          VIDEO_THUMBNAIL_MAX_DIMENSION,
+        ) ?: return@runCatching null
       try {
-        val preview = frame.scaleToMaxDimension(VIDEO_THUMBNAIL_MAX_DIMENSION)
-        try {
-          val output = ByteArrayOutputStream()
-          if (!preview.compress(Bitmap.CompressFormat.JPEG, VIDEO_THUMBNAIL_QUALITY, output)) return@runCatching null
-          Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
-        } finally {
-          if (preview !== frame) preview.recycle()
-        }
+        val output = ByteArrayOutputStream()
+        if (!preview.compress(Bitmap.CompressFormat.JPEG, VIDEO_THUMBNAIL_QUALITY, output)) return@runCatching null
+        Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
       } finally {
-        frame.recycle()
+        preview.recycle()
       }
     } finally {
       retriever.release()
@@ -174,7 +183,12 @@ internal fun loadSizedImageAttachment(
   resolver: ContentResolver,
   uri: Uri,
 ): PendingAttachment {
-  val fileName = normalizeAttachmentFileName(sharedAttachmentFileName(resolver, uri))
+  val sourceName = sharedAttachmentFileName(resolver, uri)
+  val fileName = normalizeAttachmentFileName(sourceName)
+  // Decoders report an empty stream and an unknown format the same way.
+  if (resolver.openInputStream(uri)?.use { it.read() } == -1) {
+    throw ChatAttachmentRejectedException(ChatAttachmentRejection.FileEmpty(sourceName), "attachment empty")
+  }
   val oriented =
     decodeOrientedBitmap(CHAT_ATTACHMENT_MAX_WIDTH, Bitmap.Config.ARGB_8888) { resolver.openInputStream(uri) }
       ?: throw IllegalStateException("unsupported attachment")
@@ -247,6 +261,16 @@ internal fun normalizeAttachmentFileName(raw: String): String {
   return "$stem.jpg"
 }
 
+/** Null refuses the image; otherwise neither decoded edge exceeds [maxDimension]. */
+internal fun chatImageSampleSize(
+  width: Int,
+  height: Int,
+  maxDimension: Int,
+): Int? {
+  if (width <= 0 || height <= 0 || width.toLong() * height > CHAT_IMAGE_MAX_SOURCE_PIXELS) return null
+  return imageSampleSize(width, height, maxDimension, maxSample = 1 shl 30)
+}
+
 private fun decodeOrientedBitmap(
   maxDimension: Int,
   config: Bitmap.Config,
@@ -254,14 +278,14 @@ private fun decodeOrientedBitmap(
 ): Bitmap? {
   val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
   open()?.use { BitmapFactory.decodeStream(it, null, bounds) }
-  if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+  val sampleSize = chatImageSampleSize(bounds.outWidth, bounds.outHeight, maxDimension) ?: return null
   val decoded =
     open()?.use { input ->
       BitmapFactory.decodeStream(
         input,
         null,
         BitmapFactory.Options().apply {
-          inSampleSize = imageSampleSize(bounds.outWidth, bounds.outHeight, maxDimension, maxSample = 64)
+          inSampleSize = sampleSize
           inPreferredConfig = config
         },
       )

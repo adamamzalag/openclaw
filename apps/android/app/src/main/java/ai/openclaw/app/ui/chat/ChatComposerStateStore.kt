@@ -39,7 +39,7 @@ internal data class ChatComposerSendState(
 internal class ChatComposerStateStore(
   initialDrafts: ChatComposerDraftSnapshot = ChatComposerDraftSnapshot(),
   onDraftSnapshotChanged: (ArrayList<String>) -> Unit = {},
-  onDraftsChanged: (List<StoredChatDraft>) -> Unit = {},
+  onDraftsChanged: (read: () -> List<StoredChatDraft>) -> Unit = {},
 ) {
   private val lock = Any()
   private val attachmentStore = ChatComposerAttachmentStore()
@@ -206,23 +206,32 @@ internal class ChatComposerStateStore(
     owner: ChatComposerOwner,
     text: String?,
     attachments: List<SessionEditorAttachment>,
+    attachmentsIncomplete: Boolean = false,
   ) {
     synchronized(lock) {
       if (textDrafts[owner].isNotEmpty() || attachmentStore.get(owner).isNotEmpty() || hasPendingGatewaySwitchWork(owner)) return
-      restoreSessionEditor(textDrafts.captureForRestore(owner), text, attachments)
+      restoreSessionEditor(textDrafts.captureForRestore(owner), text, attachments, attachmentsIncomplete)
     }
   }
 
+  /**
+   * Puts an earlier prompt back in its composer. The transcript has already dropped that prompt, so
+   * it goes ahead of whatever the user has typed or attached by now instead of replacing it.
+   */
   fun restoreSessionEditor(
-    guard: ChatDraftTextGuard,
+    ticket: ChatDraftRestoreTicket,
     text: String?,
     attachments: List<SessionEditorAttachment>,
+    attachmentsIncomplete: Boolean = false,
   ) {
     synchronized(lock) {
-      val owner = textDrafts.takeRestoreOwner(guard) ?: return
-      textDrafts[owner] = text.orEmpty()
-      // Rewind replaces the whole prompt, including images staged during the round trip.
-      recordNoticeLocked(owner, ChatComposerAttachmentNotice(attachmentStore.replace(owner, attachments.toPendingAttachments())))
+      val owner = textDrafts.takeRestoreOwner(ticket) ?: return
+      val current = textDrafts[owner]
+      val restored = mergeChatComposerDraftText(text, current.takeIf(String::isNotBlank)) ?: current
+      if (restored != current) textDrafts[owner] = restored
+      val rejections = attachmentStore.add(owner, attachments.toPendingAttachments())
+      val missing = if (attachmentsIncomplete) listOf(ChatAttachmentRejection.OriginalFilesMissing) else emptyList()
+      recordNoticeLocked(owner, ChatComposerAttachmentNotice(rejections + missing))
     }
   }
 

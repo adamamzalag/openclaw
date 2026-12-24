@@ -11,6 +11,7 @@ import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
@@ -36,6 +37,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileDescriptor
 import java.io.OutputStream
 
 @RunWith(RobolectricTestRunner::class)
@@ -73,6 +75,51 @@ class ChatImageCodecTest {
   fun imageSampleSizeCapsLongestEdge() {
     assertEquals(4, imageSampleSize(width = 4032, height = 3024, maxDimension = 1600, maxSample = 64))
     assertEquals(1, imageSampleSize(width = 800, height = 600, maxDimension = 1600, maxSample = 64))
+  }
+
+  @Test
+  fun extremeDimensionsNeverDecodePastTheRequestedEdge() {
+    val wide = Bitmap.createBitmap(110_000, 2, Bitmap.Config.ARGB_8888)
+    val bytes = ByteArrayOutputStream().also { assertTrue(wide.compress(Bitmap.CompressFormat.PNG, 100, it)) }.toByteArray()
+    wide.recycle()
+
+    val decoded = requireNotNull(decodeImageBytes(bytes, maxDimension = 1600))
+    assertTrue("decoded ${decoded.width}x${decoded.height}", decoded.width in 1..1600)
+
+    assertEquals(128, chatImageSampleSize(width = 200_000, height = 1_000, maxDimension = 1600))
+    assertEquals("200 MP phone photos stay attachable", 16, chatImageSampleSize(width = 16_320, height = 12_240, maxDimension = 1600))
+    assertNull(chatImageSampleSize(width = 60_000, height = 60_000, maxDimension = 1600))
+    assertNull(chatImageSampleSize(width = Int.MAX_VALUE, height = Int.MAX_VALUE, maxDimension = 1600))
+  }
+
+  @Test
+  fun emptyPickedImageIsReportedAsEmpty() {
+    val image = File.createTempFile("empty-", ".jpg", RuntimeEnvironment.getApplication().cacheDir).also(temporaryImages::add)
+
+    val error =
+      assertThrows(ChatAttachmentRejectedException::class.java) {
+        loadSizedImageAttachment(RuntimeEnvironment.getApplication().contentResolver, Uri.fromFile(image))
+      }
+
+    assertEquals(ChatAttachmentRejection.FileEmpty(image.name), error.rejection)
+  }
+
+  @Test
+  @Config(shadows = [ScaledFrameRetriever::class])
+  fun videoThumbnailNeverRequestsAFullSizeFrame() {
+    val authority = "ai.openclaw.app.video-proof"
+    val video = File.createTempFile("clip-", ".mp4", RuntimeEnvironment.getApplication().cacheDir).also(temporaryImages::add)
+    video.writeBytes(byteArrayOf(1, 2, 3))
+    val provider = TestImageContentProvider(video, "clip.mp4", failQuery = false, mimeType = "video/mp4")
+    provider.attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { this.authority = authority })
+    ShadowContentResolver.registerProviderInternal(authority, provider)
+    ScaledFrameRetriever.requested = null
+
+    val attachment = loadPickedMediaOrDocumentAttachment(RuntimeEnvironment.getApplication().contentResolver, Uri.parse("content://$authority/videos/1"))
+
+    assertEquals(192 to 192, ScaledFrameRetriever.requested)
+    val thumbnail = Base64.decode(requireNotNull(attachment.videoThumbnailBase64), Base64.DEFAULT)
+    assertEquals(192, requireNotNull(BitmapFactory.decodeByteArray(thumbnail, 0, thumbnail.size)).width)
   }
 
   @Test
@@ -364,10 +411,43 @@ class AttachmentEncodingBitmap : ShadowNativeBitmap() {
   }
 }
 
+/** The unscaled call is left unimplemented, so using it yields no thumbnail and fails the test. */
+@Implements(MediaMetadataRetriever::class)
+class ScaledFrameRetriever {
+  @Implementation
+  fun setDataSource(
+    descriptor: FileDescriptor,
+    offset: Long,
+    length: Long,
+  ) = Unit
+
+  @Implementation
+  fun setDataSource(descriptor: FileDescriptor) = Unit
+
+  @Implementation
+  fun getScaledFrameAtTime(
+    timeUs: Long,
+    option: Int,
+    width: Int,
+    height: Int,
+  ): Bitmap {
+    requested = width to height
+    return Bitmap.createBitmap(width, height * 9 / 16, Bitmap.Config.ARGB_8888)
+  }
+
+  @Implementation
+  fun release() = Unit
+
+  companion object {
+    var requested: Pair<Int, Int>? = null
+  }
+}
+
 private class TestImageContentProvider(
   private val image: File,
   private val displayName: String,
   private val failQuery: Boolean,
+  private val mimeType: String = "image/jpeg",
 ) : ContentProvider() {
   override fun onCreate(): Boolean = true
 
@@ -387,7 +467,7 @@ private class TestImageContentProvider(
     mode: String,
   ): ParcelFileDescriptor = ParcelFileDescriptor.open(image, ParcelFileDescriptor.MODE_READ_ONLY)
 
-  override fun getType(uri: Uri): String = "image/jpeg"
+  override fun getType(uri: Uri): String = mimeType
 
   override fun insert(
     uri: Uri,

@@ -65,7 +65,10 @@ class MainActivity : AppCompatActivity() {
       LaunchedEffect(Unit) {
         withFrameNanos { }
         withContext(Dispatchers.Default) {
-          (application as NodeApp).prefs
+          val app = application as NodeApp
+          app.prefs
+          // The ViewModel reads restored drafts while it is constructed on the main thread.
+          app.chatDraftStore.load()
         }
         val readyViewModel = viewModel
         screenshotScene?.let(readyViewModel::enterScreenshotFixtureMode)

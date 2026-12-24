@@ -39,11 +39,24 @@ internal sealed interface ChatAttachmentRejection {
   data class Unreadable(
     val fileName: String,
   ) : ChatAttachmentRejection
+
+  data class FileEmpty(
+    val fileName: String,
+  ) : ChatAttachmentRejection
+
+  /** This phone could not hold the decoded file, whatever its size on disk. */
+  data class NotEnoughMemory(
+    val fileName: String,
+  ) : ChatAttachmentRejection
+
+  /** A rewound or forked message had files that did not come back; the Gateway does not name them. */
+  data object OriginalFilesMissing : ChatAttachmentRejection
 }
 
-internal class ChatAttachmentTooLargeException(
-  val rejection: ChatAttachmentRejection.FileTooLarge,
-) : IllegalStateException("attachment too large")
+internal class ChatAttachmentRejectedException(
+  val rejection: ChatAttachmentRejection,
+  message: String,
+) : IllegalStateException(message)
 
 /** [unidentified] covers files dropped before the composer learned their names. */
 internal data class ChatComposerAttachmentNotice(
@@ -85,8 +98,11 @@ internal suspend fun <T> loadChatAttachments(
       rejections += admission.rejections
     } catch (err: CancellationException) {
       throw err
-    } catch (err: ChatAttachmentTooLargeException) {
+    } catch (err: ChatAttachmentRejectedException) {
       rejections += err.rejection
+    } catch (_: OutOfMemoryError) {
+      // The failed allocation belongs to this file alone; the ones around it can still fit.
+      rejections += ChatAttachmentRejection.NotEnoughMemory(nameOf(candidate))
     } catch (_: Exception) {
       rejections += ChatAttachmentRejection.Unreadable(nameOf(candidate))
     }
@@ -142,6 +158,18 @@ private fun ChatAttachmentRejection.text(): NativeText =
 
     is ChatAttachmentRejection.Unreadable -> {
       nativeText("Couldn’t attach “$fileName”. It may be unavailable or an unsupported type.", fileName)
+    }
+
+    is ChatAttachmentRejection.FileEmpty -> {
+      nativeText("“$fileName” is empty. Choose another file.", fileName)
+    }
+
+    is ChatAttachmentRejection.NotEnoughMemory -> {
+      nativeText("This phone doesn’t have enough memory to attach “$fileName”. Choose a smaller file.", fileName)
+    }
+
+    ChatAttachmentRejection.OriginalFilesMissing -> {
+      nativeText("Some files from the original message couldn’t be restored. Add them again before sending.")
     }
   }
 
