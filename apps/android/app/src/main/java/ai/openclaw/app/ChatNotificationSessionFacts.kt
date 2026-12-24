@@ -85,9 +85,9 @@ internal class NotificationConnection(
       val matches = rows.filterIsInstance<JsonObject>().filter { it["key"] == JsonPrimitive(owner.sessionKey) }
       if (matches.isNotEmpty()) {
         if (matches.any { it["incognito"] == JsonPrimitive(true) }) return NotificationSessionLookup.Incognito
+        if (matches.any { "agentId" in it && it["agentId"] != JsonPrimitive(owner.agentId) }) return NotificationSessionLookup.AgentMismatch
         if (matches.any { it["hiddenFromInvolvingMe"] == JsonPrimitive(true) }) return NotificationSessionLookup.ConfirmedHiddenOrExcluded
         val row = matches.singleOrNull() ?: return NotificationSessionLookup.Unavailable
-        if ("agentId" in row && row["agentId"] != JsonPrimitive(owner.agentId)) return NotificationSessionLookup.AgentMismatch
         val facts = row.notificationSession(owner) ?: return NotificationSessionLookup.Unavailable
         return NotificationSessionLookup.Resolved(facts)
       }

@@ -334,6 +334,7 @@ class ChatNotificationRuntimeTest {
       awaitReplyQueue()
       assertEquals(emptyList<String>(), postedReplies())
 
+      choose { it.copy(mutedSessionKeys = emptySet()) }
       respond = { request ->
         if (request.isFactsLookup()) """{"sessions":[]}""" else answer(request)
       }
@@ -342,7 +343,7 @@ class ChatNotificationRuntimeTest {
       assertEquals(emptyList<String>(), postedReplies())
 
       respond = { request ->
-        if (request.isFactsLookup()) """{"sessions":[{"key":"agent:main:or","agentId":"other","sessionId":"s"}]}""" else answer(request)
+        if (request.isFactsLookup()) """{"sessions":[{"key":"agent:main:or","agentId":"other","sessionId":"s","hiddenFromInvolvingMe":true}]}""" else answer(request)
       }
       finishReply("agent:main:or", "wrong-agent")
       awaitReplyQueue()

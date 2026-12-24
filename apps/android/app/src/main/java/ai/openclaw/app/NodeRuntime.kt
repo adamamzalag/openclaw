@@ -2181,8 +2181,9 @@ class NodeRuntime internal constructor(
         replyNotificationMutex.withLock {
           // The caller can hold the chat scope lock; leave its stack before the policy takes runtime locks.
           yield()
+          val prefRevision = chatNotificationPreferenceRevision.get()
           if (!shouldNotify(ChatNotificationCategory.Reply, owner, origin)) return@withLock
-          postAllowedReply(notifier, owner, runId, text, session, origin, revision)
+          postAllowedReply(notifier, owner, runId, text, session, origin, revision, prefRevision)
         }
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -2201,9 +2202,9 @@ class NodeRuntime internal constructor(
     session: ChatSessionEntry?,
     origin: ChatNotificationOrigin,
     revision: Long,
+    prefRevision: Long,
   ) {
     val allowed = chatNotificationSettingsState.value
-    val prefRevision = chatNotificationPreferenceRevision.get()
     val source = notificationConnection
     val lookup = source?.lookup(owner) ?: NotificationSessionLookup.Unavailable
     if (excludesAllowedChat(lookup, allowed)) return
