@@ -520,6 +520,23 @@ class ChatFullMessageOwnershipLayoutTest {
               .isEmpty(),
           )
         }
+        // Even after A -> B -> A finishes recomposing, a retained callback still carries A's old generation.
+        selectChat(FULL_MESSAGE_FIRST_CHAT)
+        composeRule.onNodeWithText(earlier).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+        val retainedPress = retainActionClick(action)
+        selectChat(FULL_MESSAGE_SECOND_CHAT)
+        selectChat(FULL_MESSAGE_FIRST_CHAT)
+        composeRule.runOnIdle { retainedPress() }
+        composeRule.waitForIdle()
+        assertTrue(
+          "A retained $action after recomposed A -> B -> A must not rewind",
+          rewound.isEmpty(),
+        )
+        assertTrue(
+          "A retained $action after recomposed A -> B -> A must not claim the composer",
+          model.chatComposerState.sendStates.value
+            .isEmpty(),
+        )
       }
       // A current action still works, and by reaching the Gateway proves no stale one was merely pending.
       selectChat(FULL_MESSAGE_SECOND_CHAT)
@@ -533,6 +550,27 @@ class ChatFullMessageOwnershipLayoutTest {
       field.set(runtime.chat, original)
     }
   }
+
+  private fun retainActionClick(action: String): () -> Unit =
+    composeRule
+      .onNodeWithText(action)
+      .fetchSemanticsNode()
+      .layoutInfo
+      .getModifierInfo()
+      .firstNotNullOf { info ->
+        var clazz: Class<*>? = info.modifier.javaClass
+        var callback: (() -> Unit)? = null
+        while (clazz != null && callback == null) {
+          @Suppress("UNCHECKED_CAST")
+          callback =
+            clazz.declaredFields
+              .firstOrNull { it.name == "onClick" }
+              ?.apply { isAccessible = true }
+              ?.get(info.modifier) as? (() -> Unit)
+          clazz = clazz.superclass
+        }
+        callback
+      }
 
   private fun clickRewindAndAwaitRequest(action: String = "Rewind to here"): Job {
     // Capture the caller at the real RPC: its lifetime includes applying the result after history returns.

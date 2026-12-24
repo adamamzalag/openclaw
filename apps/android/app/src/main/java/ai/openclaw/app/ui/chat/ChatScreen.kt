@@ -1145,13 +1145,18 @@ internal fun ChatScreen(
       streaming = streamingAssistant != null,
       settingsMutationPending = sessionSettingsPending,
     )
+  val renderedSelectionGeneration = selectionGeneration
+  val renderedGatewayCatalogRevision = gatewayCatalogRevision
+  val renderedThinkingLevel = thinkingLevel
   ChatMessageList(
     sessionKey = sessionKey,
     mainSessionKey = mainSessionKey,
     fullMessageOwner = composerOwner,
-    selectionGeneration = selectionGeneration,
-    gatewayCatalogRevision = gatewayCatalogRevision,
-    prepareFullMessageRead = { message -> viewModel.prepareFullMessageRead(composerOwner, selectionGeneration, gatewayCatalogRevision, message) },
+    selectionGeneration = renderedSelectionGeneration,
+    gatewayCatalogRevision = renderedGatewayCatalogRevision,
+    prepareFullMessageRead = { message ->
+      viewModel.prepareFullMessageRead(composerOwner, renderedSelectionGeneration, renderedGatewayCatalogRevision, message)
+    },
     session = activeSession,
     messages = messages,
     sideAnswers = sideAnswers,
@@ -1171,7 +1176,7 @@ internal fun ChatScreen(
     historyLoading = historyLoading,
     historyPaging = historyPaging,
     onLoadHistoryPage = { older ->
-      if (viewModel.isCurrentChatSelection(composerOwner, selectionGeneration)) viewModel.loadChatHistoryPage(older)
+      if (viewModel.isCurrentChatSelection(composerOwner, renderedSelectionGeneration)) viewModel.loadChatHistoryPage(older)
     },
     localSendAdmission = pendingSendAdmissionIds.lastOrNull(),
     activeRunCount = selectedActiveRun.count,
@@ -1203,9 +1208,9 @@ internal fun ChatScreen(
     onStarterPrompt = { prompt -> if (viewModel.isCurrentChatComposerOwner(composerOwner)) inputDrafts[composerOwner] = prompt },
     onReplyMessage = { value -> viewModel.setChatReplyDraft(value, composerOwner) },
     sessionActionsEnabled = sessionActionsEnabled,
-    onRewindMessage = { entryId -> viewModel.rewindChatAtEntry(entryId, composerOwner, selectionGeneration) },
-    onRetryMessage = { entryId -> viewModel.retryChatAtEntry(entryId, composerOwner, selectionGeneration, thinkingLevel) },
-    onForkMessage = { entryId -> viewModel.forkChatAtEntry(entryId, composerOwner, selectionGeneration) },
+    onRewindMessage = { entryId -> viewModel.rewindChatAtEntry(entryId, composerOwner, renderedSelectionGeneration) },
+    onRetryMessage = { entryId -> viewModel.retryChatAtEntry(entryId, composerOwner, renderedSelectionGeneration, renderedThinkingLevel) },
+    onForkMessage = { entryId -> viewModel.forkChatAtEntry(entryId, composerOwner, renderedSelectionGeneration) },
     speechState = messageSpeechState,
     onToggleListen = viewModel::toggleChatMessageSpeech,
     inlineMediaPlaybackBlocked = inlineMediaPlaybackBlocked,
