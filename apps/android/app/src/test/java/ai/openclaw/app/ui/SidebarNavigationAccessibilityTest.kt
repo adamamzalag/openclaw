@@ -448,6 +448,20 @@ class SidebarNavigationAccessibilityTest {
   }
 
   @Test
+  fun homeKeepsItsStatusBehindMorePages() {
+    prefs.setSidebarVisiblePages(listOf("threads"))
+    val home = ChatSessionEntry(key = "agent:main:main", displayName = "Main chat", updatedAtMs = 300, status = "running", hasActiveRun = true)
+    showSidebar(sessions = listOf(home), modalDrawer = true)
+    val working = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working")
+    val more = composeRule.onNodeWithTag("sidebar-more-pages")
+    more.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed, Working"))
+    assertEquals(1, composeRule.onAllNodes(working, useUnmergedTree = true).fetchSemanticsNodes().size)
+    more.performClick()
+    more.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+    composeRule.onNodeWithText("Home").assert(working)
+  }
+
+  @Test
   fun footerNewChatKeepsAFullTouchTargetBesideOrAboveTheGateway() {
     showSidebar(modalDrawer = true)
     val button = composeRule.onNodeWithTag("sidebar-new-chat").assertIsDisplayed().assert(hasText("New chat"))

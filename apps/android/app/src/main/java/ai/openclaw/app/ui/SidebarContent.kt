@@ -518,15 +518,19 @@ internal fun OpenClawSidebar(
       if (catalogAvailable) catalogSections.map { it.catalog.id } else emptyList(),
     )
   // Recent-first lists Home only as a page, so its row carries the state its chat row would have shown.
-  val homeBadge: (@Composable () -> Unit)? =
-    sessions.firstOrNull { recentFirst && isHomeSession(it.key, it) }?.let { home ->
-      val attention = attentionFor(listOf(sidebarAttentionSessionKey(home.key, home.ownerAgentId ?: attentionAgentId)))
-      val activity = sidebarSessionActivity(home.status, home.lastRunError, home.hasActiveRun, unread = home.unread == true)
-      when {
-        attention != null -> ({ SidebarAttentionIndicator(attention, palette) })
-        activity != null -> ({ SidebarSessionActivityIndicator(activity, palette) })
-        else -> null
-      }
+  val homeRow = sessions.firstOrNull { recentFirst && isHomeSession(it.key, it) }
+  val homeAttention = homeRow?.let { attentionFor(listOf(sidebarAttentionSessionKey(it.key, it.ownerAgentId ?: attentionAgentId))) }
+  val homeActivity =
+    homeRow
+      ?.takeIf { homeAttention == null }
+      ?.let { sidebarSessionActivity(it.status, it.lastRunError, it.hasActiveRun, unread = it.unread == true) }
+
+  fun pageBadge(destination: SidebarDestination): (@Composable () -> Unit)? =
+    when {
+      destination == SidebarDestination.Threads && threadAttentionCount > 0 -> ({ SidebarAttentionCount(threadAttentionCount) })
+      destination == SidebarDestination.Home && homeAttention != null -> ({ SidebarAttentionIndicator(homeAttention, palette) })
+      destination == SidebarDestination.Home && homeActivity != null -> ({ SidebarSessionActivityIndicator(homeActivity, palette) })
+      else -> null
     }
   val desktopObserveAvailable by viewModel.desktopObserveAvailable.collectAsState()
   val orderedPages = orderedSidebarDestinations(pageOrder).filter { it.settingsRoute?.isAvailable(desktopObserveAvailable) != false }
@@ -871,8 +875,6 @@ internal fun OpenClawSidebar(
             SessionRows(searchResults, dragSource = null, nested = false)
           }
         } else {
-          val threadsBadge: (@Composable () -> Unit)? =
-            if (threadAttentionCount > 0) ({ SidebarAttentionCount(threadAttentionCount) }) else null
           visiblePages.forEachIndexed { index, destination ->
             key(destination.stableId) {
               SidebarNavigationRow(
@@ -884,12 +886,7 @@ internal fun OpenClawSidebar(
                 canMoveDown = index < visiblePages.lastIndex,
                 onMove = { direction -> movePage(destination, direction, visibleOnly = true) },
                 onDragActiveChange = onDragActiveChange,
-                badge =
-                  when (destination) {
-                    SidebarDestination.Threads -> threadsBadge
-                    SidebarDestination.Home -> homeBadge
-                    else -> null
-                  },
+                badge = pageBadge(destination),
               )
             }
           }
@@ -897,7 +894,8 @@ internal fun OpenClawSidebar(
           SidebarMorePagesRow(
             expanded = morePagesExpanded,
             selected = !morePagesExpanded && activeDestination in morePages,
-            attentionCount = if (!morePagesExpanded && SidebarDestination.Threads in morePages) threadAttentionCount else 0,
+            hiddenBadges = if (morePagesExpanded) emptyList() else morePages.mapNotNull(::pageBadge),
+            hiddenActivity = homeActivity.takeIf { !morePagesExpanded && SidebarDestination.Home in morePages },
             editing = editingPages,
             destinations = orderedPages,
             visiblePageIds = visiblePageIdSet,
@@ -932,7 +930,7 @@ internal fun OpenClawSidebar(
                     if (showCloseButton) morePagesExpanded = false
                     onSelectDestination(destination)
                   },
-                  badge = threadsBadge.takeIf { destination == SidebarDestination.Threads },
+                  badge = pageBadge(destination),
                 )
               }
             }
@@ -1085,7 +1083,9 @@ internal fun OpenClawSidebar(
 private fun SidebarMorePagesRow(
   expanded: Boolean,
   selected: Boolean,
-  attentionCount: Int,
+  hiddenBadges: List<@Composable () -> Unit>,
+  /** Home activity behind this row; announced with the expansion state. */
+  hiddenActivity: SidebarSessionActivity?,
   editing: Boolean,
   destinations: List<SidebarDestination>,
   visiblePageIds: Set<String>,
@@ -1097,6 +1097,8 @@ private fun SidebarMorePagesRow(
   onReset: () -> Unit,
   onDragActiveChange: (Boolean) -> Unit,
 ) {
+  val expansionState = if (expanded) nativeString("Expanded") else nativeString("Collapsed")
+  val activityState = hiddenActivity?.let { sidebarSessionActivityLabel(it) }
   Row(
     modifier = Modifier.fillMaxWidth(),
     verticalAlignment = Alignment.CenterVertically,
@@ -1109,7 +1111,7 @@ private fun SidebarMorePagesRow(
           .clip(RoundedCornerShape(ClawTheme.radii.control))
           .sidebarSelection(selected, palette)
           .clickable(role = Role.Button, onClick = onToggleExpanded)
-          .semantics { stateDescription = if (expanded) nativeString("Expanded") else nativeString("Collapsed") }
+          .semantics { stateDescription = listOfNotNull(expansionState, activityState).joinToString(", ") }
           .testTag("sidebar-more-pages")
           // Aligns with the icon and label of the page rows above.
           .padding(start = ClawTheme.spacing.sm, end = ClawTheme.spacing.xxs),
@@ -1124,7 +1126,7 @@ private fun SidebarMorePagesRow(
         modifier = Modifier.weight(1f),
         maxLines = 1,
       )
-      if (attentionCount > 0) SidebarAttentionCount(attentionCount)
+      hiddenBadges.forEach { it() }
       SidebarDisclosureIcon(expanded, palette)
     }
 

@@ -25,7 +25,6 @@ internal data class SessionTreeSection(
   val title: String?,
   val entries: List<SessionTreeEntry>,
   val isCategory: Boolean = false,
-  val placement: ThreadPlacement? = null,
 )
 
 /** Where a whole thread family sits in Active Threads. Its state wins over its pin or folder. */
@@ -43,28 +42,12 @@ internal sealed interface ThreadPlacement {
   data object Recent : ThreadPlacement
 }
 
-/** Family placements by root key, in display order. */
-internal data class ThreadArrangement(
-  val placements: Map<String, ThreadPlacement>,
-)
-
 /** Orders Active Threads by priority instead of only by pin and folder. */
 internal data class ThreadTriage(
   val recentFirst: Boolean = true,
-  /** The arrangement on screen while the list is being touched; families in it stay where they are. */
-  val held: ThreadArrangement? = null,
+  /** What is on screen while the list is being touched. Its headings and rows stay put; only row content updates. */
+  val held: List<SessionTreeSection>? = null,
 )
-
-internal fun List<SessionTreeSection>.arrangement(): ThreadArrangement =
-  ThreadArrangement(
-    buildMap {
-      this@arrangement.forEach { section ->
-        section.placement?.let { placement ->
-          section.entries.filter { it.depth == 0 }.forEach { put(it.session.key, placement) }
-        }
-      }
-    },
-  )
 
 private val failedRunStatuses = setOf("failed", "timeout", "timed_out")
 
@@ -144,6 +127,21 @@ internal fun buildSessionTreeSections(
         ) { state, child -> state.merge(ownState(child)).merge(descendantState(child)) }
     }
 
+  triage?.held?.takeIf { it.isNotEmpty() }?.let { held ->
+    val current = entries.associateBy { it.key }
+    return held.map { section ->
+      section.copy(
+        entries =
+          section.entries.map { row ->
+            // A thread that just left keeps its row until release, so the rows below it do not shift.
+            current[row.session.key]?.let {
+              row.copy(session = it, hasChildren = families.childrenOf(it.key).isNotEmpty(), descendantState = descendantState(it))
+            } ?: row
+          },
+      )
+    }
+  }
+
   fun flatten(
     session: ChatSessionEntry,
     depth: Int,
@@ -176,7 +174,6 @@ internal fun buildSessionTreeSections(
       title = section.title,
       entries = section.entries.flatMap { root -> flatten(root, depth = 0) },
       isCategory = section.isCategory,
-      placement = section.placement,
     )
   }
 }
@@ -187,21 +184,18 @@ private fun triageSections(
   needsInput: (ChatSessionEntry) -> Boolean,
   triage: ThreadTriage,
 ): List<SessionSection> {
-  val held = triage.held?.placements.orEmpty()
-  val heldRank = held.keys.withIndex().associate { (index, key) -> key to index }
   val latestActivity =
     families.roots.associate { root ->
       root.key to families.membersOf(root).maxOf { it.lastActivityAt ?: it.updatedAtMs ?: 0L }
     }
   val byActivity = compareBy<ChatSessionEntry> { latestActivity.getValue(it.key) }
   val order = (if (triage.recentFirst) byActivity.reversed() else byActivity).thenBy { it.key }
-  val byPlacement = families.roots.groupBy { held[it.key] ?: families.placementOf(it, needsInput) }
+  val byPlacement = families.roots.groupBy { families.placementOf(it, needsInput) }
 
   fun rows(placement: ThreadPlacement): List<ChatSessionEntry> {
     val roots = byPlacement[placement].orEmpty()
     // Pins arrive in the person's saved order.
-    val sorted = if (placement == ThreadPlacement.Pinned) roots else roots.sortedWith(order)
-    return if (held.isEmpty()) sorted else sorted.sortedBy { heldRank[it.key] ?: Int.MAX_VALUE }
+    return if (placement == ThreadPlacement.Pinned) roots else roots.sortedWith(order)
   }
 
   // A folder keeps its heading, and its actions, while its threads are listed under their state.

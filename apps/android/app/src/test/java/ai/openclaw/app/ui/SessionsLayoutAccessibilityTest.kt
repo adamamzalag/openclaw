@@ -24,6 +24,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -32,6 +33,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,7 +42,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w1000dp-h1000dp-mdpi")
@@ -86,43 +88,80 @@ class SessionsLayoutAccessibilityTest {
     }
 
   @Test
-  fun threadsMoveToNeedsYouOnlyAfterTheListIsReleased() =
+  fun touchedThreadsStayPutUntilTheListIsReleased() =
     withThreads { _, model, runtime ->
-      val failed = AtomicBoolean()
+      val before =
+        """{"key":"agent:main:node-screenshot","agentId":"main","label":"Calm chat","updatedAt":9},
+          {"key":"agent:main:first","agentId":"main","label":"First helper","updatedAt":8,"parentSessionKey":"agent:main:node-screenshot"},
+          {"key":"agent:main:second","agentId":"main","label":"Second helper","updatedAt":7,"parentSessionKey":"agent:main:node-screenshot"},
+          {"key":"agent:main:failing","agentId":"main","label":"Failing chat","updatedAt":1,"status":"done"}"""
+      val after =
+        """{"key":"agent:main:urgent","agentId":"main","label":"Urgent chat","updatedAt":30,"status":"failed","unread":true},
+          {"key":"agent:main:second","agentId":"main","label":"Second helper","updatedAt":20,"parentSessionKey":"agent:main:node-screenshot"},
+          {"key":"agent:main:node-screenshot","agentId":"main","label":"Calm chat","updatedAt":9},
+          {"key":"agent:main:first","agentId":"main","label":"First helper","updatedAt":8,"parentSessionKey":"agent:main:node-screenshot"},
+          {"key":"agent:main:failing","agentId":"main","label":"Failing chat","updatedAt":1,"status":"failed","unread":true}"""
+      val publish = rosterPublisher(model, runtime)
 
-      fun roster(): String {
-        val state = if (failed.get()) """"status":"failed","unread":true""" else """"status":"done""""
-        return """{"sessions":[{"key":"agent:main:calm","agentId":"main","label":"Calm chat","updatedAt":2},{"key":"agent:main:failing","agentId":"main","label":"Failing chat","updatedAt":1,$state}]}"""
-      }
-      val controller = ReflectionHelpers.getField<ChatController>(runtime, "chat")
-      val original = ReflectionHelpers.getField<suspend (String, String?) -> String>(controller, "requestGateway")
-      val request: suspend (String, String?) -> String = { method, params -> if (method == "sessions.list") roster() else original(method, params) }
-      ReflectionHelpers.setField(controller, "requestGateway", request)
-
-      fun publish(isFailed: Boolean) {
-        failed.set(isFailed)
-        composeRule.runOnIdle { model.refreshChatSessions(limit = 200) }
-        composeRule.waitUntil {
-          composeRule.runOnIdle {
-            model.chatSessions.value
-              .firstOrNull { it.key == "agent:main:failing" }
-              ?.let { (it.status == "failed") == isFailed } == true
-          }
-        }
-      }
-
+      fun top(label: String): Float =
+        composeRule
+          .onNodeWithText(label)
+          .assertIsDisplayed()
+          .fetchSemanticsNode()
+          .positionInRoot.y
+      val labels = listOf("Calm chat", "First helper", "Second helper", "Failing chat")
       for (release in listOf<TouchInjectionScope.() -> Unit>({ up() }, { cancel() })) {
-        publish(isFailed = false)
+        publish(before)
         composeRule.onNodeWithText("Needs you").assertDoesNotExist()
+        val shown = labels.map(::top)
+        assertEquals(shown.sorted(), shown)
         // Empty space in the list, so releasing opens nothing.
         composeRule.onRoot().performTouchInput { down(Offset(centerX, height - 20f)) }
-        publish(isFailed = true)
-        composeRule.onNodeWithText("Failing chat").assertIsDisplayed()
+        publish(after)
+        assertEquals("Rows must not move under the finger", shown, labels.map(::top))
         composeRule.onNodeWithText("Needs you").assertDoesNotExist()
+        composeRule.onNodeWithText("Urgent chat").assertDoesNotExist()
         composeRule.onRoot().performTouchInput(release)
-        composeRule.onNodeWithText("Needs you").assertIsDisplayed()
+        val settled = listOf("Needs you", "Urgent chat", "Failing chat", "Calm chat", "Second helper", "First helper").map(::top)
+        assertEquals(settled.sorted(), settled)
       }
     }
+
+  @Test
+  fun aThreadKeyedSearchCoexistsWithTheSearchField() =
+    withThreads { _, model, runtime ->
+      rosterPublisher(model, runtime)(
+        """{"key":"agent:main:node-screenshot","agentId":"main","label":"Calm chat","updatedAt":2},
+          {"key":"search","agentId":"main","label":"Oddly keyed chat","updatedAt":1}""",
+      )
+      composeRule.onNodeWithContentDescription("Search threads").performClick()
+      composeRule.onNodeWithTag("threads-search").assertIsDisplayed()
+      composeRule.onNodeWithText("Oddly keyed chat").assertIsDisplayed()
+    }
+
+  /** Answers the roster read with the given rows, which must include the open chat, and waits for exactly those. */
+  private fun rosterPublisher(
+    model: MainViewModel,
+    runtime: NodeRuntime,
+  ): (String) -> Unit {
+    val controller = ReflectionHelpers.getField<ChatController>(runtime, "chat")
+    val original = ReflectionHelpers.getField<suspend (String, String?) -> String>(controller, "requestGateway")
+    val rows = AtomicReference("")
+    val request: suspend (String, String?) -> String = { method, params -> if (method == "sessions.list") """{"sessions":[${rows.get()}]}""" else original(method, params) }
+    ReflectionHelpers.setField(controller, "requestGateway", request)
+    return { next ->
+      rows.set(next)
+      val expected = Regex("\"key\":\"([^\"]+)\"").findAll(next).map { it.groupValues[1] }.toSet()
+      composeRule.runOnIdle { model.refreshChatSessions(limit = 200) }
+      composeRule.waitUntil {
+        composeRule.runOnIdle {
+          model.chatSessions.value
+            .map { it.key }
+            .toSet() == expected
+        }
+      }
+    }
+  }
 
   private fun withThreads(verify: (StateRestorationTester, MainViewModel, NodeRuntime) -> Unit) {
     val app = RuntimeEnvironment.getApplication() as NodeApp

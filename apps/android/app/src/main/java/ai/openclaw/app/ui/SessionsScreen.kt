@@ -17,9 +17,8 @@ import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.design.sessionColorNames
 import ai.openclaw.app.ui.design.sessionColorStripe
 import ai.openclaw.app.ui.sessions.SessionTreeEntry
-import ai.openclaw.app.ui.sessions.ThreadArrangement
+import ai.openclaw.app.ui.sessions.SessionTreeSection
 import ai.openclaw.app.ui.sessions.ThreadTriage
-import ai.openclaw.app.ui.sessions.arrangement
 import ai.openclaw.app.ui.sessions.buildSessionTreeSections
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -185,9 +184,9 @@ internal fun SessionsScreen(
   val listState = rememberLazyListState()
   var touchingList by remember { mutableStateOf(false) }
   val holdArrangement = touchingList || listState.isScrollInProgress
-  // A plain holder: remembering what was shown must not itself recompose the list. Choosing another view starts over.
-  val shownArrangement =
-    remember(activeGatewayStableId, filter, recentFirst, searchState.query) { arrayOfNulls<ThreadArrangement>(1) }
+  // A plain holder: remembering what was shown must not itself recompose the list. Choosing another view or folding a family starts over.
+  val shownSections =
+    remember(activeGatewayStableId, filter, recentFirst, searchState.query, collapsedSessionKeys) { arrayOfNulls<List<SessionTreeSection>>(1) }
   val sections =
     buildSessionTreeSections(
       entries = visibleSessions,
@@ -198,12 +197,12 @@ internal fun SessionsScreen(
       needsInput = { attentionStatus(it) != null },
       triage =
         if (filter == SessionFilter.Recent) {
-          ThreadTriage(recentFirst = recentFirst, held = shownArrangement[0].takeIf { holdArrangement })
+          ThreadTriage(recentFirst = recentFirst, held = shownSections[0].takeIf { holdArrangement })
         } else {
           null
         },
     )
-  SideEffect { if (!holdArrangement) shownArrangement[0] = sections.arrangement() }
+  SideEffect { shownSections[0] = sections }
   // Stored group names stay offered as move targets even while they have no members.
   val categories =
     ((sessions + searchState.entries).mapNotNull { it.category?.trim()?.takeIf(String::isNotEmpty) } + storedGroups)
@@ -390,7 +389,7 @@ internal fun SessionsScreen(
               }
             }
           }
-          items(section.entries, key = { it.session.key }) { treeEntry ->
+          items(section.entries, key = { "session:${it.session.key}" }) { treeEntry ->
             val session = treeEntry.session
             SessionRow(
               entry = treeEntry,

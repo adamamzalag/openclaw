@@ -87,31 +87,63 @@ class ThreadSectionsTest {
   }
 
   @Test
-  fun aHeldListKeepsFamiliesInPlaceUntilReleased() {
-    val before = listOf(session("a", 30), session("b", 20), session("c", 10, category = "Work"))
-    val held = triage(before).arrangement()
+  fun aHeldListUpdatesRowsInPlaceAndMovesFamiliesOnRelease() {
+    val shown = triage(listOf(session("a", 30), session("b", 20), session("gone", 15), session("c", 10, category = "Work")))
     val after =
       listOf(
         session("a", 30),
         session("b", 90).copy(hasActiveRun = true, displayName = "Renamed"),
         session("c", 95, category = "Work").copy(status = "failed", unread = true),
-        session("new", 99),
+        session("urgent", 99).copy(status = "failed", unread = true),
+        session("urgent-child", 98).copy(parentSessionKey = "urgent"),
+        session("filed", 97, category = "New folder"),
       )
 
-    val whileTouching = triage(after, triage = ThreadTriage(held = held))
-    assertEquals(listOf("Work" to listOf("c"), "Recent" to listOf("a", "b", "new")), whileTouching.summary())
-    assertEquals(
-      "Renamed",
-      whileTouching
-        .last()
-        .entries[1]
-        .session.displayName,
-    )
+    val held = triage(after, triage = ThreadTriage(held = shown))
+    assertEquals("No heading or row may arrive, leave or move", shown.summary(), held.summary())
+    val renamed = held.last().entries[1]
+    assertEquals("Renamed", renamed.session.displayName)
+    assertEquals(true, renamed.session.hasActiveRun)
 
     assertEquals(
-      listOf("Needs you" to listOf("c"), "Working" to listOf("b"), "Work" to emptyList(), "Recent" to listOf("new", "a")),
+      listOf(
+        "Needs you" to listOf("urgent", "urgent-child", "c"),
+        "Working" to listOf("b"),
+        "New folder" to listOf("filed"),
+        "Work" to emptyList(),
+        "Recent" to listOf("a"),
+      ),
       triage(after).summary(),
     )
+  }
+
+  @Test
+  fun expandedSiblingsKeepTheirPlacesWhileHeld() {
+    val parent = session("parent", 10)
+    val first = session("first", 9).copy(parentSessionKey = "parent")
+    val second = session("second", 8).copy(parentSessionKey = "parent")
+    val shown = triage(listOf(parent, first, second))
+    val after =
+      listOf(
+        session("newborn", 21).copy(parentSessionKey = "parent"),
+        second.copy(lastActivityAt = 20, hasActiveRun = true),
+        parent,
+        first,
+      )
+
+    val held = triage(after, triage = ThreadTriage(held = shown))
+    assertEquals(listOf(null to listOf("parent", "first", "second")), held.summary())
+    val rows = held.single().entries
+    assertEquals(listOf(0, 1, 1), rows.map { it.depth })
+    assertEquals(true, rows.last().session.hasActiveRun)
+    assertTrue("The parent still reports its child's new work", rows.first().descendantState.hasRunning)
+
+    assertEquals(listOf("Working" to listOf("parent", "newborn", "second", "first")), triage(after).summary())
+  }
+
+  @Test
+  fun anEmptyHeldListShowsWhatArrives() {
+    assertEquals(listOf(null to listOf("a")), triage(listOf(session("a", 1)), triage = ThreadTriage(held = emptyList())).summary())
   }
 
   @Test
