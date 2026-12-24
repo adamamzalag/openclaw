@@ -437,7 +437,7 @@ internal class ConversationReplyNotifier(
       val agentName = agentDisplayName?.trim()?.takeIf(String::isNotEmpty) ?: nativeString("OpenClaw")
       val generation = checkNotNull(publicationGeneration(target, PendingIntent.FLAG_CANCEL_CURRENT))
       val publication = ConversationPublication(target, generation, connection, facts)
-      publication.retired = arrival != null && arrival != arrivals[target.conversationDigest]
+      publication.retired = (arrival != null && arrival != arrivals[target.conversationDigest]) || facts?.endsWithAnotherRun(target.runId) == true
       try {
         val contentIntent = contentPendingIntent(target)
         val assistant = assistantPerson(agentName)

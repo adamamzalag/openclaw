@@ -1149,16 +1149,31 @@ class ConversationNotificationsTest {
     }
 
   @Test
+  fun replyWhoseFirstLookupAlreadyShowsANewerRunCannotMarkItRead() =
+    withMarkReadGateway { gateway, state ->
+      state.unread = true
+      state.lastRunId = "run-B"
+      state.startedAt = 20
+      gateway.finishReply("run-A")
+      gateway.await { notificationManager().activeNotifications.size == 1 }
+      assertEquals("run-A", postedText())
+      assertEquals(emptyList<Notification.Action>(), markReadActions())
+
+      gateway.finishReply("run-B")
+      gateway.await { markReadActions().size == 1 }
+      assertEquals("run-B", postedText())
+      assertEquals(0, state.patches)
+    }
+
+  @Test
   fun newerRunIsToldApartFromTheNotifiedRunSettling() {
     val notified = NotificationSession(target.toComposerOwner(), "s", null, null, lastRunId = null, startedAt = 10)
     assertFalse(notified.hasRunNewerThan(notified, "a"))
     assertFalse(notified.copy(lastRunId = "a", startedAt = 11).hasRunNewerThan(notified, "a"))
     assertTrue(notified.copy(lastRunId = "b").hasRunNewerThan(notified, "a"))
     assertTrue(notified.copy(startedAt = 20).hasRunNewerThan(notified, "a"))
-    // A command reply has no run of its own, so the previous run stays the last one.
-    val command = notified.copy(lastRunId = "older")
-    assertFalse(command.hasRunNewerThan(command, "command"))
-    assertTrue(command.copy(startedAt = 20).hasRunNewerThan(command, "command"))
+    val other = notified.copy(lastRunId = "b")
+    assertTrue(other.hasRunNewerThan(other, "a"))
   }
 
   private class MarkReadGatewayState {

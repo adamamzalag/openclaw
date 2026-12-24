@@ -27,16 +27,14 @@ internal data class NotificationSession(
   val lastRunId: String? = null,
   val startedAt: Long? = null,
 ) {
+  /** A command reply, which has no run of its own, looks the same as a missed newer run, so both count. */
+  fun endsWithAnotherRun(runId: String): Boolean = lastRunId != null && lastRunId != runId
+
   /** A starting run clears [lastRunId], so until it settles only [startedAt] reveals it. */
   fun hasRunNewerThan(
     notified: NotificationSession,
     runId: String,
-  ): Boolean =
-    when (lastRunId) {
-      runId -> false
-      null, notified.lastRunId -> startedAt != notified.startedAt
-      else -> true
-    }
+  ): Boolean = endsWithAnotherRun(runId) || (lastRunId == null && startedAt != notified.startedAt)
 }
 
 internal data class NotificationRunSummary(
