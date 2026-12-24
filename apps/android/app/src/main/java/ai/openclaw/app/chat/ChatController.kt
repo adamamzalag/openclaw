@@ -153,6 +153,8 @@ internal class ChatSessionMutationBinding(
   val lease: GatewaySession.RequestLease,
   private val ownsAction: () -> Boolean,
 ) {
+  val gatewayStableId: String get() = lease.endpointStableId
+
   fun isCurrent(): Boolean = lease.isCurrent() && ownsAction()
 }
 

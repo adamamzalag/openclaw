@@ -1,5 +1,8 @@
 package ai.openclaw.app.ui
 
+import ai.openclaw.app.ChatNotificationPreferences
+import ai.openclaw.app.ChatNotificationScope
+import ai.openclaw.app.ChatNotificationSettings
 import ai.openclaw.app.GatewayConnectionDisplay
 import ai.openclaw.app.GatewayConnectionHandoff
 import ai.openclaw.app.MainViewModel
@@ -174,6 +177,56 @@ class SidebarSessionActionsTest {
     choose("Archive")
     assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","archived":true}""")
     composeRule.runOnIdle { assertTrue("Managing a row must not open it", selected.isEmpty()) }
+  }
+
+  @Test
+  fun muteAlertsTogglesOnlyThisChatInTheCapturedScope() {
+    val scope = ChatNotificationScope("fixture", "adam")
+    publishAlertSettings(scope, mutedSessionKeys = setOf(notes.key))
+    openMenu()
+    composeRule.onNodeWithText("Unmute alerts").assertDoesNotExist()
+    choose("Mute alerts")
+    composeRule.waitUntil(10_000) { mutedKeys(scope) == setOf(notes.key, release.key) }
+    openMenu()
+    composeRule.onNodeWithText("Mute alerts").assertDoesNotExist()
+    choose("Unmute alerts")
+    composeRule.waitUntil(10_000) { mutedKeys(scope) == setOf(notes.key) }
+    composeRule.runOnIdle { assertTrue(selected.isEmpty()) }
+    assertTrue("Muting stays on this phone", requests.isEmpty())
+  }
+
+  @Test
+  fun muteAlertsStaysHiddenWithoutThisGatewaysSettings() {
+    val alerts = runtimeFlow<ChatNotificationSettings?>("chatNotificationSettingsState")
+    val unavailable = listOf(null, ChatNotificationSettings(ChatNotificationScope("gateway-b", "adam"), ChatNotificationPreferences(mutedSessionKeys = setOf(release.key))))
+    for (settings in unavailable) {
+      composeRule.runOnIdle { alerts.value = settings }
+      openMenu()
+      composeRule.onNodeWithText("Mute alerts").assertDoesNotExist()
+      composeRule.onNodeWithText("Unmute alerts").assertDoesNotExist()
+      choose("Mark as unread")
+      assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","unread":true}""")
+    }
+    publishAlertSettings(ChatNotificationScope("fixture", "adam"))
+    composeRule.runOnIdle { sessions.value = listOf(release, notes.copy(archived = true)) }
+    openMenu("Product notes")
+    composeRule.onNodeWithText("Mute alerts").assertDoesNotExist()
+    composeRule.onNodeWithText("Unmute alerts").assertDoesNotExist()
+  }
+
+  @Test
+  fun muteAlertsCannotReachAnotherProfileOrGateway() {
+    val scope = ChatNotificationScope("fixture", "adam")
+    for (replacement in listOf(ChatNotificationScope("fixture", "or"), ChatNotificationScope("gateway-b", "adam"))) {
+      publishAlertSettings(scope)
+      openMenu()
+      confirmBeforeTheNextFrame("Mute alerts") {
+        runtimeFlow<ChatNotificationSettings?>("chatNotificationSettingsState").value = ChatNotificationSettings(replacement, ChatNotificationPreferences())
+      }
+      composeRule.onNode(isPopup()).assertDoesNotExist()
+      assertEquals(emptySet<String>(), mutedKeys(scope))
+      assertEquals(emptySet<String>(), mutedKeys(replacement))
+    }
   }
 
   @Test
@@ -486,6 +539,19 @@ class SidebarSessionActionsTest {
       ClassParameter.from(Boolean::class.javaPrimitiveType, false),
     )
   }
+
+  private fun publishAlertSettings(
+    scope: ChatNotificationScope,
+    mutedSessionKeys: Set<String> = emptySet(),
+  ) {
+    composeRule.runOnIdle {
+      runtimeFlow<ChatNotificationSettings?>("chatNotificationSettingsState").value =
+        ChatNotificationSettings(scope, ChatNotificationPreferences(mutedSessionKeys = mutedSessionKeys))
+    }
+    composeRule.waitForIdle()
+  }
+
+  private fun mutedKeys(scope: ChatNotificationScope): Set<String> = prefs.loadChatNotificationPreferences(scope).mutedSessionKeys
 
   private fun <T> runtimeFlow(name: String): MutableStateFlow<T> = ReflectionHelpers.getField(runtime, name)
 

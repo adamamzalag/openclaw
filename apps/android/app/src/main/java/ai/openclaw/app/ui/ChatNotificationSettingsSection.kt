@@ -6,7 +6,6 @@ import ai.openclaw.app.ConversationReplyNotifier
 import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.chat.ChatSessionEntry
-import ai.openclaw.app.chatNotificationSessionKey
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.selectableAgents
 import ai.openclaw.app.ui.design.ClawListItem
@@ -276,8 +275,7 @@ private fun ChatNotificationMutePanel(
 private fun chatNotificationMuteTitles(sessions: List<ChatSessionEntry>): Map<String, String> =
   sessions
     .mapNotNull { session ->
-      val agentId = session.ownerAgentId ?: if (session.key.startsWith("agent:")) "" else return@mapNotNull null
-      chatNotificationSessionKey(agentId, session.key) to notificationThreadTitle(session)
+      session.notificationMuteKey()?.let { it to notificationThreadTitle(session) }
     }.toMap()
 
 @Composable

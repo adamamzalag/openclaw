@@ -1,5 +1,7 @@
 package ai.openclaw.app.ui
 
+import ai.openclaw.app.ChatNotificationScope
+import ai.openclaw.app.ChatNotificationSettings
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.PersonalSessionPinAccess
 import ai.openclaw.app.chat.ChatSelection
@@ -7,6 +9,7 @@ import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatSessionMutationBinding
 import ai.openclaw.app.chat.ChatSessionPatch
 import ai.openclaw.app.chat.SessionSnooze
+import ai.openclaw.app.chatNotificationSessionKey
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawTheme
 import androidx.compose.foundation.layout.Box
@@ -45,6 +48,8 @@ internal enum class SessionManagementAction {
   Wake,
   MarkRead,
   MarkUnread,
+  MuteAlerts,
+  UnmuteAlerts,
   Rename,
   Archive,
   Unarchive,
@@ -57,11 +62,15 @@ internal data class SessionManagementItem(
   val enabled: Boolean = true,
 )
 
-/** The Gateway only deletes archived sessions for a write-scoped operator, so active rows never offer it. */
+/**
+ * The Gateway only deletes archived sessions for a write-scoped operator, so active rows never offer it.
+ * A null [alertsMuted] means this phone has no alert settings for the session's Gateway.
+ */
 internal fun sessionManagementItems(
   session: ChatSessionEntry,
   pinAccess: PersonalSessionPinAccess,
   nowMs: Long,
+  alertsMuted: Boolean? = null,
 ): List<SessionManagementItem> =
   buildList {
     if (session.sessionId.isNullOrBlank()) return@buildList
@@ -94,6 +103,17 @@ internal fun sessionManagementItems(
         SessionManagementItem(SessionManagementAction.MarkUnread, nativeString("Mark as unread"))
       },
     )
+    when (alertsMuted) {
+      true -> {
+        add(SessionManagementItem(SessionManagementAction.UnmuteAlerts, nativeString("Unmute alerts")))
+      }
+
+      false -> {
+        add(SessionManagementItem(SessionManagementAction.MuteAlerts, nativeString("Mute alerts")))
+      }
+
+      null -> {}
+    }
     add(SessionManagementItem(SessionManagementAction.Rename, nativeString("Rename…")))
     add(SessionManagementItem(SessionManagementAction.Archive, nativeString("Archive")))
   }
@@ -137,6 +157,12 @@ internal fun ChatSessionEntry.archivePatch(archived: Boolean): ChatSessionPatch 
     archived = archived,
   )
 
+/** Null when the owning agent is unknown, because "main" and "global" exist once per agent. */
+internal fun ChatSessionEntry.notificationMuteKey(): String? {
+  val agentId = ownerAgentId ?: if (key.startsWith("agent:")) "" else return null
+  return chatNotificationSessionKey(agentId, key)
+}
+
 /** Search reaches past the loaded roster, but an older result must not stand in for a row the roster already has. */
 internal fun manageableSessionRows(
   loaded: List<ChatSessionEntry>,
@@ -152,8 +178,19 @@ internal data class SessionManagementTarget(
   val ownerAgentId: String?,
   val sessionId: String?,
   val binding: ChatSessionMutationBinding,
+  /** The viewer whose alert settings were offered; null when none were loaded for this Gateway. */
+  val notificationScope: ChatNotificationScope?,
 ) {
   fun matches(session: ChatSessionEntry): Boolean = session.key == key && session.ownerAgentId == ownerAgentId && session.sessionId == sessionId
+
+  /** Null once [settings] belong to another Gateway or profile than the one this target was opened for. */
+  fun alertsMuted(
+    session: ChatSessionEntry,
+    settings: ChatNotificationSettings?,
+  ): Boolean? {
+    if (settings == null || settings.scope != notificationScope) return null
+    return session.notificationMuteKey()?.let { it in settings.preferences.mutedSessionKeys }
+  }
 }
 
 /** One frame's manageable sessions and the connection they were drawn for. */
@@ -204,6 +241,9 @@ internal class SessionManagementState(
   @Composable
   fun pinAccess(): PersonalSessionPinAccess = viewModel.personalSessionPinAccess.collectAsState().value
 
+  @Composable
+  fun notificationSettings(): ChatNotificationSettings? = viewModel.chatNotificationSettings.collectAsState().value
+
   fun openMenu(
     session: ChatSessionEntry,
     anchor: String,
@@ -242,6 +282,7 @@ internal class SessionManagementState(
       SessionManagementAction.Pin, SessionManagementAction.Unpin -> patch(target, action) { ChatSessionPatch(key = it.key, ownerAgentId = it.ownerAgentId, pinned = action == SessionManagementAction.Pin) }
       SessionManagementAction.Wake -> patch(target, action) { it.snoozePatch(null) }
       SessionManagementAction.MarkRead, SessionManagementAction.MarkUnread -> patch(target, action) { ChatSessionPatch(key = it.key, ownerAgentId = it.ownerAgentId, expectedSessionId = it.sessionId, unread = action == SessionManagementAction.MarkUnread) }
+      SessionManagementAction.MuteAlerts, SessionManagementAction.UnmuteAlerts -> setAlertsMuted(target, action)
       SessionManagementAction.Archive, SessionManagementAction.Unarchive -> patch(target, action) { it.archivePatch(action == SessionManagementAction.Archive) }
     }
   }
@@ -283,7 +324,22 @@ internal class SessionManagementState(
   private fun target(session: ChatSessionEntry): SessionManagementTarget? {
     val frame = rendered()
     val binding = viewModel.captureSessionMutationBinding(session, frame.gatewayStableId, frame.connectionRevision, frame.selection) ?: return null
-    return SessionManagementTarget(session.key, session.ownerAgentId, session.sessionId, binding)
+    val notificationScope =
+      viewModel.chatNotificationSettings.value
+        ?.scope
+        ?.takeIf { it.gatewayStableId == binding.gatewayStableId }
+    return SessionManagementTarget(session.key, session.ownerAgentId, session.sessionId, binding, notificationScope)
+  }
+
+  private fun setAlertsMuted(
+    target: SessionManagementTarget,
+    action: SessionManagementAction,
+  ) = dispatch(target, action) { session ->
+    val scope = target.notificationScope ?: return@dispatch
+    val key = session.notificationMuteKey() ?: return@dispatch
+    viewModel.updateChatNotificationPreferences(scope) {
+      it.copy(mutedSessionKeys = if (action == SessionManagementAction.MuteAlerts) it.mutedSessionKeys + key else it.mutedSessionKeys - key)
+    }
   }
 
   private fun patch(
@@ -300,7 +356,8 @@ internal class SessionManagementState(
     // An archive can outlast the screen that requested it; its acknowledgement still has to land.
     viewModel.viewModelScope.launch {
       val session = current(target) ?: return@launch
-      val offered = sessionManagementItems(session, viewModel.personalSessionPinAccess.value, System.currentTimeMillis())
+      val alertsMuted = target.alertsMuted(session, viewModel.chatNotificationSettings.value)
+      val offered = sessionManagementItems(session, viewModel.personalSessionPinAccess.value, System.currentTimeMillis(), alertsMuted)
       if (offered.any { it.action == action && it.enabled }) command(session)
     }
   }
@@ -412,7 +469,8 @@ private fun SessionManagementMenuItems(
   target: SessionManagementTarget,
 ) {
   val session = state.current(target) ?: return
-  sessionManagementItems(session, state.pinAccess(), System.currentTimeMillis()).forEach { item ->
+  val alertsMuted = target.alertsMuted(session, state.notificationSettings())
+  sessionManagementItems(session, state.pinAccess(), System.currentTimeMillis(), alertsMuted).forEach { item ->
     SessionMenuItem(item.label, enabled = item.enabled) { state.select(target, item.action) }
   }
 }
