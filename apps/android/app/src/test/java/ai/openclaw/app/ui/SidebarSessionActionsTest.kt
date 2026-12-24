@@ -16,6 +16,7 @@ import ai.openclaw.app.SessionCatalog
 import ai.openclaw.app.SessionCatalogEntry
 import ai.openclaw.app.SessionCatalogHost
 import ai.openclaw.app.SessionCatalogState
+import ai.openclaw.app.SidebarLayoutMode
 import ai.openclaw.app.chat.ChatCacheScope
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.closeNodeRuntimeTestFixture
@@ -33,6 +34,7 @@ import android.view.inspector.WindowInspector
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
@@ -41,7 +43,10 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -71,6 +76,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.util.UUID
@@ -82,6 +88,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SidebarSessionActionsTest {
   @get:Rule val composeRule = createComposeRule()
+  private val restoration by lazy { StateRestorationTester(composeRule) }
   private val models = ViewModelStore()
   private val mounted = mutableStateOf(true)
   private val visible = mutableStateOf(true)
@@ -140,7 +147,7 @@ class SidebarSessionActionsTest {
     runtimeFlow<PersonalSessionPinAccess>("personalSessionPinAccessState").value = PersonalSessionPinAccess.Verified(ownSessionsOnly = false)
     val model = MainViewModel(app, prefs, SavedStateHandle()).also { models.put("sidebar", it) }
     ReflectionHelpers.getField<MutableStateFlow<NodeRuntime?>>(model, "runtimeRef").value = runtime
-    composeRule.setContent {
+    restoration.setContent {
       if (mounted.value) {
         ClawDesignTheme {
           OpenClawSidebar(
@@ -216,8 +223,70 @@ class SidebarSessionActionsTest {
     choose("Move to folder")
     composeRule.onNode(isDialog()).assertIsDisplayed()
     composeRule.onNode(hasText("Work") and hasAnyAncestor(isDialog())).performClick()
-    assertRequest("""{"key":"${release.key}","agentId":"main","category":"Work"}""")
+    assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","category":"Work"}""")
     composeRule.runOnIdle { assertTrue(selected.isEmpty()) }
+  }
+
+  @Test
+  fun aReplacementSessionCannotInheritAnOpenFolderPicker() {
+    enableFolders("sessions.patch")
+    composeRule.runOnIdle { publishRoster(notes.copy(category = "Work")) }
+    openMenu()
+    choose("Move to folder")
+    pressBeforeTheNextFrame(hasText("Work") and hasAnyAncestor(isDialog())) { publishRoster(release.copy(sessionId = "release-2")) }
+    assertStaleMoveRefused()
+  }
+
+  @Test
+  fun movingToANewFolderKeepsThePickedSessionAcrossRestoration() {
+    enableFolders("sessions.patch")
+    nameANewFolderForRelease("Launch")
+    composeRule.onNodeWithText("Create").performClick()
+    assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","category":"Launch"}""")
+  }
+
+  @Test
+  fun aReplacementSessionCannotInheritARestoredNewFolderDialog() {
+    enableFolders("sessions.patch")
+    nameANewFolderForRelease("Launch")
+    pressBeforeTheNextFrame(hasText("Create")) { publishRoster(release.copy(sessionId = "release-2")) }
+    assertStaleMoveRefused()
+    assertTrue("A refused move must not leave its folder behind", "Launch" !in prefs.sessionCustomGroups.value)
+  }
+
+  /** The dialog is saved and restored between picking the session and naming its folder. */
+  private fun nameANewFolderForRelease(name: String) {
+    openMenu()
+    choose("Move to folder")
+    composeRule.onNode(hasText("New folder") and hasAnyAncestor(isDialog())).performClick()
+    restoration.emulateSavedInstanceStateRestore()
+    composeRule.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextReplacement(name)
+  }
+
+  private fun assertStaleMoveRefused() {
+    composeRule.waitUntil(10_000) { ShadowToast.getTextOfLatestToast() == "This conversation is no longer available. Reopen it and try again." }
+    assertTrue(requests.isEmpty())
+  }
+
+  @Test
+  fun aSessionListedInRecentAndItsFolderOpensOnlyTheTappedMenu() {
+    val child = ChatSessionEntry(key = "agent:main:subagent:changelog", displayName = "Draft changelog", updatedAtMs = 90, sessionId = "changelog-1", ownerAgentId = "main", parentSessionKey = release.key)
+    composeRule.runOnIdle {
+      prefs.setSidebarLayoutMode(SidebarLayoutMode.RecentFirst)
+      sessions.value = listOf(release.copy(category = "Work"), child, notes)
+    }
+    composeRule.onNodeWithText("Work").performScrollTo().performClick()
+    composeRule.onAllNodesWithTag("sidebar-session-children-toggle")[0].performScrollTo().performClick()
+    for ((title, session) in listOf("Release planning" to release, "Draft changelog" to child)) {
+      val buttons = composeRule.onAllNodesWithContentDescription("Actions for $title")
+      assertEquals("$title is listed in Recent and in Work", 2, buttons.fetchSemanticsNodes().size)
+      for (occurrence in 0..1) {
+        buttons[occurrence].performScrollTo().performClick()
+        assertEquals("$title, occurrence $occurrence", 1, composeRule.onAllNodes(isPopup()).fetchSemanticsNodes().size)
+        choose("Mark as unread")
+        assertRequest("""{"key":"${session.key}","agentId":"main","expectedSessionId":"${session.sessionId}","unread":true}""")
+      }
+    }
   }
 
   @Test
@@ -569,11 +638,16 @@ class SidebarSessionActionsTest {
   private fun confirmBeforeTheNextFrame(
     label: String,
     change: () -> Unit,
+  ) = pressBeforeTheNextFrame(hasText(label, substring = label == "In 1 hour"), change)
+
+  private fun pressBeforeTheNextFrame(
+    control: SemanticsMatcher,
+    change: () -> Unit,
   ) {
     val press =
       requireNotNull(
         composeRule
-          .onNodeWithText(label, substring = label == "In 1 hour")
+          .onNode(control)
           .fetchSemanticsNode()
           .config[SemanticsActions.OnClick]
           .action,

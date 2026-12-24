@@ -160,6 +160,62 @@ class SessionGroupCatalogWriterTest {
       assertEquals(listOf("sessions.list", "sessions.list"), calls.map { it.first })
     }
 
+  /** Files sessions on a Gateway whose roster lists the one chat as [sessionId] says. */
+  private fun filingLease(
+    sessionId: () -> String,
+    onPatch: () -> Unit = {},
+  ) = GatewaySession.RequestLease(
+    endpointStableId = "gateway-test",
+    operatorScopes = listOf("operator.write"),
+    advertisedMethods = setOf("sessions.list", "sessions.patch", "sessions.groups.list", "sessions.groups.create"),
+  ) { method, params, _, enqueue ->
+    enqueue { calls += method to params }
+    if (method == "sessions.patch") onPatch()
+    if (method == "sessions.list") """{"sessions":[{"key":"agent:main:one","sessionId":"${sessionId()}"}]}""" else catalog
+  }
+
+  @Test
+  fun assignNamesTheSessionItWasOpenedForAndRefusesItsReplacement() =
+    runTest {
+      var sessionId = "one-1"
+      val lease = filingLease({ sessionId })
+      val controller = createChatController(captureRequestLease = { lease })
+      sessionId = "one-2"
+      controller.edit(FolderEdit.Assign("agent:main:one", "A", expectedSessionId = "one-1"))
+      assertEquals(
+        Json.parseToJsonElement("""{"key":"agent:main:one","agentId":"main","expectedSessionId":"one-1","category":"A"}"""),
+        Json.parseToJsonElement(calls.single { it.first == "sessions.patch" }.second!!),
+      )
+      // That move's readback shows another session under the key, so the same target is now stale.
+      assertEquals(
+        "one-2",
+        controller.sessions.value
+          .single()
+          .sessionId,
+      )
+      calls.clear()
+      for (edit in listOf(
+        FolderEdit.Assign("agent:main:one", "A", expectedSessionId = "one-1"),
+        FolderEdit.Assign("agent:main:one", null, expectedSessionId = "one-1"),
+        FolderEdit.Assign("agent:main:one", "New", create = true, expectedSessionId = "one-1"),
+      )) {
+        assertTrue(runCatching { controller.edit(edit) }.isFailure)
+      }
+      assertTrue("A stale move sends nothing and creates no folder", calls.isEmpty())
+      controller.edit(FolderEdit.Assign("agent:main:one", "A", expectedSessionId = "one-2"))
+      assertEquals(1, calls.count { it.first == "sessions.patch" })
+    }
+
+  @Test
+  fun aStaleMoveOnlyTheGatewayKnowsAboutIsReportedAndNotRetried() =
+    runTest {
+      val lease = filingLease({ "one-2" }) { error("changed before patch") }
+      val controller = createChatController(captureRequestLease = { lease })
+      val failure = runCatching { controller.edit(FolderEdit.Assign("agent:main:one", "A", expectedSessionId = "one-1")) }.exceptionOrNull()
+      assertEquals("changed before patch", failure?.message)
+      assertEquals(1, calls.count { it.first == "sessions.patch" })
+    }
+
   @Test
   fun readbackMismatchOrDisconnectCannotReportSuccessOrRetry() =
     runTest {

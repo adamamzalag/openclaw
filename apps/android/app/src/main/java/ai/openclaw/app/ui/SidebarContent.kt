@@ -632,7 +632,11 @@ internal fun OpenClawSidebar(
     dragSource: SidebarSessionDragSource?,
     nested: Boolean,
     selectedKey: String?,
+    /** The section, then each parent, this occurrence is drawn under. */
+    anchorScope: String,
   ) {
+    // One session can be listed in several sections; only the tapped occurrence may open its menu.
+    val anchor = "$anchorScope:${session.key}"
     val children = if (nested) recentPresentation.childrenByParent[session.key].orEmpty() else emptyList()
     val expanded =
       children.isNotEmpty() &&
@@ -676,21 +680,22 @@ internal fun OpenClawSidebar(
             },
           )
         },
-      trailingAction = sessionActions(session, anchor = session.key, title = sessionPresentationTitle(session) { session.key }),
+      trailingAction = sessionActions(session, anchor = anchor, title = sessionPresentationTitle(session) { session.key }),
     )
     // Child rows are reached through their parent; pinning by drag stays a top-level gesture.
-    if (expanded) children.forEach { child -> SessionNode(child, depth + 1, dragSource = null, nested = true, selectedKey = selectedKey) }
+    if (expanded) children.forEach { child -> SessionNode(child, depth + 1, dragSource = null, nested = true, selectedKey = selectedKey, anchorScope = anchor) }
   }
 
   @Composable
   fun SessionRows(
+    section: String,
     entries: List<ChatSessionEntry>,
     dragSource: SidebarSessionDragSource?,
     nested: Boolean = true,
     selectedKey: String? = selectedSessionKey,
   ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      entries.forEach { session -> SessionNode(session, depth = 0, dragSource = dragSource, nested = nested, selectedKey = selectedKey) }
+      entries.forEach { session -> SessionNode(session, depth = 0, dragSource = dragSource, nested = nested, selectedKey = selectedKey, anchorScope = section) }
     }
   }
   LaunchedEffect(connection.isConnected, gatewayStableId, selectedAgentId, visible) {
@@ -701,7 +706,7 @@ internal fun OpenClawSidebar(
   }
   val sectionRows: @Composable (String, List<ChatSessionEntry>, String?) -> Unit = { token, entries, selectedKey ->
     val window = sidebarSectionWindow(entries, visibleLimits[token] ?: SIDEBAR_SESSION_PAGE_SIZE, activeRootKey)
-    SessionRows(window.rows, SidebarSessionDragSource.Recent, selectedKey = selectedKey)
+    SessionRows(section = "folder:$token", window.rows, SidebarSessionDragSource.Recent, selectedKey = selectedKey)
     if (window.canShowMore) {
       SidebarActionRow(nativeString("Show more"), Icons.Default.KeyboardArrowDown, palette, onClick = {
         visibleLimits[token] = (visibleLimits[token] ?: SIDEBAR_SESSION_PAGE_SIZE) + SIDEBAR_SESSION_PAGE_SIZE
@@ -739,7 +744,7 @@ internal fun OpenClawSidebar(
       }
 
       recentFirst -> {
-        SessionRows(recentFirstWindow.rows, SidebarSessionDragSource.Recent)
+        SessionRows(section = "recent", recentFirstWindow.rows, SidebarSessionDragSource.Recent)
         if (recentFirstWindow.canShowMore || rosterHasMore) {
           SidebarActionRow(nativeString("View all threads"), Icons.AutoMirrored.Filled.KeyboardArrowRight, palette, onClick = {
             onSelectDestination(SidebarDestination.Threads)
@@ -944,7 +949,7 @@ internal fun OpenClawSidebar(
             }
           } else {
             // Search lists each match once, without pulling in children that did not match.
-            SessionRows(searchResults, dragSource = null, nested = false)
+            SessionRows(section = "search", searchResults, dragSource = null, nested = false)
           }
         } else {
           visiblePages.forEachIndexed { index, destination ->
@@ -1024,7 +1029,7 @@ internal fun OpenClawSidebar(
             }
             ClawPrimaryButton(text = nativeString("Reset filters"), onClick = { viewModel.setSessionViewOptions(SessionViewOptions()) })
           } else if (!options.folders) {
-            SessionRows(searchResults, dragSource = null, nested = false)
+            SessionRows(section = "all", searchResults, dragSource = null, nested = false)
           } else {
             if (pinnedSessions.isNotEmpty() || draggingSession || pinHint != null) {
               SidebarCollapsibleHeader(
@@ -1038,7 +1043,7 @@ internal fun OpenClawSidebar(
               )
               if (pinnedExpanded) {
                 pinHint?.let { SidebarCatalogStatus(it, palette) }
-                if (pinnedSessions.isNotEmpty()) SessionRows(pinnedSessions, SidebarSessionDragSource.Pinned)
+                if (pinnedSessions.isNotEmpty()) SessionRows(section = "pinned", pinnedSessions, SidebarSessionDragSource.Pinned)
               }
             }
 

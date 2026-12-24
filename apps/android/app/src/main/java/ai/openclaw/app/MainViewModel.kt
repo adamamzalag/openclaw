@@ -1977,10 +1977,12 @@ class MainViewModel internal constructor(
   internal fun rewindChatAtEntry(
     entryId: String,
     owner: ChatComposerOwner,
+    selectionGeneration: Long,
   ) {
+    if (!isCurrentChatSelection(owner, selectionGeneration)) return
     val ticket = chatComposerState.textDrafts.captureForRestore(owner)
     viewModelScope.launch {
-      val result = ensureRuntime().rewindChatAtEntry(entryId) ?: return@launch
+      val result = ensureRuntime().rewindChatAtEntry(entryId, ChatSelection(owner, selectionGeneration)) ?: return@launch
       chatComposerState.restoreSessionEditor(ticket, result.editorText, result.editorAttachments, result.editorAttachmentsIncomplete)
     }
   }
@@ -1989,13 +1991,15 @@ class MainViewModel internal constructor(
   internal fun retryChatAtEntry(
     entryId: String,
     owner: ChatComposerOwner,
+    selectionGeneration: Long,
     thinking: String,
   ) {
+    if (!isCurrentChatSelection(owner, selectionGeneration)) return
     val composerSendId = chatComposerState.tryBeginTrackedSend(owner) ?: return
     val ticket = chatComposerState.textDrafts.captureForRestore(owner)
     viewModelScope.launch {
       try {
-        val result = ensureRuntime().rewindChatAtEntry(entryId) ?: return@launch
+        val result = ensureRuntime().rewindChatAtEntry(entryId, ChatSelection(owner, selectionGeneration)) ?: return@launch
         val prompt = result.editorText.orEmpty()
         val attachments = result.editorAttachments.toPendingAttachments()
         val complete = !result.editorAttachmentsIncomplete && admitChatAttachments(emptyList(), attachments).omittedCount == 0

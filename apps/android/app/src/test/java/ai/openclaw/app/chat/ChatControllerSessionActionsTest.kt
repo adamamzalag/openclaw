@@ -1009,6 +1009,26 @@ class ChatControllerSessionActionsTest {
     }
 
   @Test
+  fun rewindForAnEarlierSelectionNeverReachesTheGateway() =
+    runTest {
+      val gateway = ScriptedGateway(json)
+      gateway.respondWith("sessions.rewind", """{"editorText":"restore me"}""")
+      gateway.respondWithBranchHistory()
+      val controller = controller(this, gateway)
+      val current = ChatSelection(checkNotNull(controller.selectedConversationOwner()), controller.selectionGeneration.value)
+      val stale =
+        listOf(
+          current.copy(generation = current.generation - 1),
+          current.copy(owner = current.owner.copy(agentId = "other")),
+          current.copy(owner = current.owner.copy(gatewayStableId = "gateway-b")),
+        )
+      for (selection in stale) assertNull(controller.rewindSessionAtEntryResult("main", "entry-user", selection))
+      assertEquals(0, gateway.callCount("sessions.rewind"))
+      assertEquals("restore me", controller.rewindSessionAtEntryResult("main", "entry-user", current)?.editorText)
+      assertEquals(1, gateway.callCount("sessions.rewind"))
+    }
+
+  @Test
   fun definitiveRewindFailureReloadsTheCurrentTranscript() =
     runTest {
       val gateway = ScriptedGateway(json)

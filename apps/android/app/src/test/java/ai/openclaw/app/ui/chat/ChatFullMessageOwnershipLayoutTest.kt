@@ -466,6 +466,74 @@ class ChatFullMessageOwnershipLayoutTest {
     assertEquals(draft, input.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
   }
 
+  @Test
+  fun staleRetryAndEditCannotRewindTheChatSelectedSince() {
+    val earlier = "Plan the garden beds."
+    gateway.historyRole = "user"
+    gateway.historyTruncated = false
+    gateway.historyTextOverride = earlier
+    refreshSelectedChat()
+    val rewound = CopyOnWriteArrayList<String>()
+    val field = ChatController::class.java.getDeclaredField("requestGatewayForGateway").apply { isAccessible = true }
+
+    @Suppress("UNCHECKED_CAST")
+    val original = field.get(runtime.chat) as suspend (String, String, String?) -> String
+    val observe: suspend (String, String, String?) -> String = { gatewayId, method, params ->
+      if (method == "sessions.rewind") {
+        rewound +=
+          Json
+            .parseToJsonElement(checkNotNull(params))
+            .jsonObject
+            .getValue("sessionKey")
+            .jsonPrimitive.content
+      }
+      original(gatewayId, method, params)
+    }
+    field.set(runtime.chat, observe)
+    try {
+      // Both chats hold the same entry ID, so only the captured selection tells them apart.
+      val departures =
+        listOf(
+          listOf(FULL_MESSAGE_SECOND_CHAT),
+          listOf(FULL_MESSAGE_SECOND_CHAT, FULL_MESSAGE_FIRST_CHAT),
+        )
+      for (action in listOf("Retry", "Edit & resend", "Rewind to here")) {
+        for (departure in departures) {
+          selectChat(FULL_MESSAGE_FIRST_CHAT)
+          composeRule.onNodeWithText(earlier).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+          val press =
+            checkNotNull(
+              composeRule
+                .onNodeWithText(action)
+                .fetchSemanticsNode()
+                .config[SemanticsActions.OnClick]
+                .action,
+            )
+          composeRule.runOnIdle {
+            departure.forEach(::selectBeforeRecomposition)
+            press()
+          }
+          composeRule.waitForIdle()
+          assertTrue(
+            "A stale $action must not claim the composer",
+            model.chatComposerState.sendStates.value
+              .isEmpty(),
+          )
+        }
+      }
+      // A current action still works, and by reaching the Gateway proves no stale one was merely pending.
+      selectChat(FULL_MESSAGE_SECOND_CHAT)
+      composeRule.onNodeWithText(earlier).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+      composeRule.onNodeWithText("Edit & resend").performClick()
+      awaitRewind { gateway.heldResponses.value.isNotEmpty() }
+      assertEquals(listOf(FULL_MESSAGE_SECOND_CHAT), rewound.toList())
+      assertEquals(emptyList<String>(), gateway.sentMessages.value)
+      gateway.releaseFullResponses()
+    } finally {
+      field.set(runtime.chat, original)
+    }
+  }
+
   private fun clickRewindAndAwaitRequest(action: String = "Rewind to here"): Job {
     // Capture the caller at the real RPC: its lifetime includes applying the result after history returns.
     val field = ChatController::class.java.getDeclaredField("requestGatewayForGateway").apply { isAccessible = true }

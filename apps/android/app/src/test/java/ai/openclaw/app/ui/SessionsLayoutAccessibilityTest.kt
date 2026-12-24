@@ -37,6 +37,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -147,6 +148,28 @@ class SessionsLayoutAccessibilityTest {
         composeRule.onRoot().performTouchInput(release)
         composeRule.onNodeWithText("No threads yet").assertIsDisplayed()
         row.assertDoesNotExist()
+      }
+    }
+
+  @Test
+  fun heldThreadsDoNotOutliveTheirConnectionOrAgent() =
+    withThreads { _, model, runtime ->
+      val snoozed = """{"key":"agent:main:node-screenshot","agentId":"main","label":"Open chat","updatedAt":2,"snoozedUntil":${Long.MAX_VALUE / 2}}"""
+      val last = """{"key":"agent:main:last","agentId":"main","label":"Last chat","updatedAt":1}"""
+      val publish = rosterPublisher(model, runtime)
+      val epoch = ReflectionHelpers.getField<MutableStateFlow<Long>>(runtime, "gatewayMethodsEpoch")
+      val agent = ReflectionHelpers.getField<MutableStateFlow<String?>>(ReflectionHelpers.getField<ChatController>(runtime, "chat"), "_sessionOwnerAgentId")
+      val originalAgent = agent.value
+      for (change in listOf<() -> Unit>({ epoch.value += 1 }, { agent.value = "other" })) {
+        publish("$snoozed,$last")
+        composeRule.onRoot().performTouchInput { down(Offset(centerX, height - 20f)) }
+        publish(snoozed)
+        composeRule.onNodeWithText("Last chat").assertIsDisplayed()
+        // Same Gateway and still touching: only the owner changes.
+        composeRule.runOnIdle(change)
+        composeRule.onNodeWithText("Last chat").assertDoesNotExist()
+        composeRule.onRoot().performTouchInput { up() }
+        composeRule.runOnIdle { agent.value = originalAgent }
       }
     }
 

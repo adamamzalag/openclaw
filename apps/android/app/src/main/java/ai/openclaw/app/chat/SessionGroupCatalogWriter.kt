@@ -33,6 +33,8 @@ internal sealed interface FolderEdit {
     val key: String,
     val folder: String?,
     val create: Boolean = false,
+    /** The session the move was opened for; another session can reuse [key] before it is sent. */
+    val expectedSessionId: String? = null,
   ) : FolderEdit
 
   data class NewChat(
@@ -92,6 +94,10 @@ internal class SessionGroupCatalogWriter(
       buildJsonObject {
         put("key", edit.key)
         put("agentId", agentId)
+        edit.expectedSessionId
+          ?.trim()
+          ?.takeIf { it.isNotEmpty() }
+          ?.let { put("expectedSessionId", it) }
         put("category", edit.folder?.let(::JsonPrimitive) ?: JsonNull)
       }.toString(),
     )

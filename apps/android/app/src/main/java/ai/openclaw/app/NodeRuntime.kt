@@ -6,6 +6,7 @@ import ai.openclaw.app.chat.ChatCacheScope
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatController
 import ai.openclaw.app.chat.ChatReactionAccess
+import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionDeletion
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatTranscriptCache
@@ -6454,7 +6455,10 @@ class NodeRuntime internal constructor(
 
   fun loadCurrentChat(): Unit = chat.loadCurrent(resolveMainSessionKey())
 
-  suspend fun rewindChatAtEntry(entryId: String): SessionRewindResult? = chat.rewindSessionAtEntryResult(chat.sessionKey.value, entryId)
+  internal suspend fun rewindChatAtEntry(
+    entryId: String,
+    source: ChatSelection,
+  ): SessionRewindResult? = chat.rewindSessionAtEntryResult(source.owner.sessionKey, entryId, source)
 
   internal suspend fun forkChatAtEntry(
     entryId: String,

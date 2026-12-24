@@ -41,8 +41,10 @@ private sealed interface FolderDialog {
     val session: ChatSessionEntry,
   ) : FolderDialog
 
+  /** With a [key], the new folder receives that session, still identified by the [sessionId] it was picked with. */
   data class Create(
     val key: String? = null,
+    val sessionId: String? = null,
   ) : FolderDialog
 
   data class Rename(
@@ -64,7 +66,7 @@ private fun folderDialogSaver(owner: FolderOwner): Saver<FolderDialog?, ArrayLis
         when (it) {
           is FolderDialog.Rename -> arrayListOf("rename", it.name, it.group.toString())
           is FolderDialog.Delete -> arrayListOf("delete", it.name, it.group.toString())
-          is FolderDialog.Create -> arrayListOf("create", it.key.orEmpty())
+          is FolderDialog.Create -> arrayListOf("create", it.key.orEmpty(), it.sessionId.orEmpty())
           else -> null
         }
       fields?.apply { addAll(identity) }
@@ -74,7 +76,7 @@ private fun folderDialogSaver(owner: FolderOwner): Saver<FolderDialog?, ArrayLis
       when (it.first()) {
         "rename" -> FolderDialog.Rename(it[1], it[2].toBoolean())
         "delete" -> FolderDialog.Delete(it[1], it[2].toBoolean())
-        "create" -> FolderDialog.Create(it[1].ifEmpty { null })
+        "create" -> FolderDialog.Create(it[1].ifEmpty { null }, it[2].ifEmpty { null })
         else -> null
       }
     },
@@ -122,12 +124,12 @@ internal fun sessionFolderActions(
             Column(
               Modifier.verticalScroll(rememberScrollState()),
             ) {
-              SessionMenuItem(nativeString("New folder")) { dialog = FolderDialog.Create(session.key) }
+              SessionMenuItem(nativeString("New folder")) { dialog = FolderDialog.Create(session.key, session.sessionId) }
               if (!session.category.isNullOrBlank()) {
-                SessionMenuItem(nativeString("Remove from folder")) { submit(FolderEdit.Assign(session.key, null)) }
+                SessionMenuItem(nativeString("Remove from folder")) { submit(FolderEdit.Assign(session.key, null, expectedSessionId = session.sessionId)) }
               }
               names.forEach { name ->
-                SessionMenuItem(name, enabled = session.category != name) { submit(FolderEdit.Assign(session.key, name)) }
+                SessionMenuItem(name, enabled = session.category != name) { submit(FolderEdit.Assign(session.key, name, expectedSessionId = session.sessionId)) }
               }
             }
           },
@@ -145,7 +147,7 @@ internal fun sessionFolderActions(
           onDismiss = { dialog = null },
           onConfirm = {
             val name = it.trim()
-            submit(if (target.key == null) FolderEdit.Create(name) else FolderEdit.Assign(target.key, name, create = true))
+            submit(if (target.key == null) FolderEdit.Create(name) else FolderEdit.Assign(target.key, name, create = true, expectedSessionId = target.sessionId))
           },
         )
       }

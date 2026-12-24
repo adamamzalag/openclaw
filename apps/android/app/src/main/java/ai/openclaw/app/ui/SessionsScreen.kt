@@ -118,6 +118,7 @@ internal fun SessionsScreen(
   val sessions by viewModel.chatSessions.collectAsState()
   val chatSessionKey by viewModel.chatSessionKey.collectAsState()
   val activeGatewayStableId by viewModel.activeGatewayStableId.collectAsState()
+  val gatewayCatalogRevision by viewModel.gatewayCatalogRevision.collectAsState()
   val isConnected by viewModel.isConnected.collectAsState()
   val coroutineScope = rememberCoroutineScope()
   val options by viewModel.sessionViewOptions.collectAsState()
@@ -185,9 +186,9 @@ internal fun SessionsScreen(
   val listState = rememberLazyListState()
   var touchingList by remember { mutableStateOf(false) }
   val holdArrangement = touchingList || listState.isScrollInProgress
-  // A plain holder: remembering what was shown must not itself recompose the list. Choosing another view or folding a family starts over.
+  // A plain holder: remembering what was shown must not itself recompose the list. Another owner, another view or folding a family starts over.
   val shownSections =
-    remember(activeGatewayStableId, options, searchState.query, collapsedSessionKeys) { arrayOfNulls<List<SessionTreeSection>>(1) }
+    remember(activeGatewayStableId, gatewayCatalogRevision, chatOwnerAgentId ?: defaultAgentId, options, searchState.query, collapsedSessionKeys) { arrayOfNulls<List<SessionTreeSection>>(1) }
   val showEmptyFolders = filter == SessionFilter.Recent && searchState.query.isEmpty()
   val sections =
     buildSessionTreeSections(

@@ -724,6 +724,19 @@ class ChatController internal constructor(
       fun current() = lease.isCurrent() && owner == currentRosterOwner()
       check(current()) { nativeString("Gateway unavailable") }
       check(operatorScopesAllowWrite(lease.operatorScopes)) { nativeString("Folders are read-only.") }
+      if (edit is FolderEdit.Assign) {
+        // The Gateway has the final say, but a move already known to be stale must not create its folder first.
+        val expectedSessionId = edit.expectedSessionId?.trim().orEmpty()
+        val liveSessionId =
+          _sessions.value
+            .firstOrNull { it.key == edit.key }
+            ?.sessionId
+            ?.trim()
+            .orEmpty()
+        check(expectedSessionId.isEmpty() || liveSessionId.isEmpty() || liveSessionId == expectedSessionId) {
+          nativeString("This conversation is no longer available. Reopen it and try again.")
+        }
+      }
       val writer = folderWriter(owner, lease)
       val legacy = lease.legacyFolders()
       if (edit is FolderEdit.NewChat) {
@@ -1966,12 +1979,16 @@ class ChatController internal constructor(
     FinalizeMutation,
   }
 
-  suspend fun rewindSessionAtEntryResult(
+  /** With [expectedSelection], rewinds only while the chat the action was offered in is still selected. */
+  internal suspend fun rewindSessionAtEntryResult(
     sessionKey: String,
     entryId: String,
+    expectedSelection: ChatSelection? = null,
   ): SessionRewindResult? {
     val entry = entryId.trim().takeIf { it.isNotEmpty() } ?: return null
     val snapshot = currentSessionActionSnapshot(sessionKey) ?: return null
+    // The snapshot is taken first, so a selection made after this check still fails isCurrentSessionAction below.
+    if (expectedSelection != null && !isSelectedConversation(expectedSelection.owner, expectedSelection.generation)) return null
     if (!canPerformMessageSessionAction(snapshot)) return null
     val original = _messages.value.firstOrNull { it.entryId == entry }
     val mutationLease = beginOutboxSessionMutation(snapshot, expectedEventReason = "rewind") ?: return null
