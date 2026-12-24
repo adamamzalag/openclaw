@@ -16,7 +16,10 @@ import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import android.content.Context
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
@@ -73,6 +76,11 @@ class ShellGatewayNavigationTest {
     val model = MainViewModel(app, prefs, SavedStateHandle())
     val models = ViewModelStore().apply { put("shell-chat-visible", model) }
     val mounted = mutableStateOf(true)
+    val windowFocused = mutableStateOf(true)
+    val windowInfo =
+      object : WindowInfo {
+        override val isWindowFocused: Boolean get() = windowFocused.value
+      }
 
     val originalAutoAdvance = composeRule.mainClock.autoAdvance
 
@@ -89,12 +97,25 @@ class ShellGatewayNavigationTest {
     try {
       composeRule.mainClock.autoAdvance = false
       model.enterScreenshotFixtureMode(AndroidScreenshotScene.Settings)
-      composeRule.setContent { if (mounted.value) ShellScreen(viewModel = model) }
+      composeRule.setContent {
+        CompositionLocalProvider(LocalWindowInfo provides windowInfo) {
+          if (mounted.value) ShellScreen(viewModel = model)
+        }
+      }
       pumpFrames()
       assertFalse(runtime.chatVisible.value)
 
       open(HomeDestination.Chat)
       assertTrue(runtime.chatVisible.value)
+
+      composeRule.runOnUiThread { windowFocused.value = false }
+      pumpFrames()
+      assertFalse(runtime.chatVisible.value)
+
+      composeRule.runOnUiThread { windowFocused.value = true }
+      pumpFrames()
+      assertTrue(runtime.chatVisible.value)
+
       open(HomeDestination.Connect)
       assertFalse(runtime.chatVisible.value)
       open(HomeDestination.Chat)

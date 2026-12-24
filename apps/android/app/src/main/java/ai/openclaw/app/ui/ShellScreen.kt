@@ -94,6 +94,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -200,12 +201,14 @@ fun ShellScreen(
       }
 
       val pendingConversationNavigations by viewModel.pendingConversationNavigations.collectAsState()
+      val windowFocused = LocalWindowInfo.current.isWindowFocused
       val shellUnobstructed =
         !commandOpen && pendingTrust == null && gatewayAddition == null &&
           (permanentSidebar || (sidebarDrawerState.currentValue == DrawerValue.Closed && sidebarDrawerState.targetValue == DrawerValue.Closed))
+      val chatSurfaceVisible = nav.activeTab == Tab.Chat && shellUnobstructed && windowFocused
       // Resume follows onNewIntent, so a tapped notification is already pending before the previous chat counts as read.
-      LifecycleResumeEffect(nav.activeTab, shellUnobstructed, requestedHomeDestination, pendingConversationNavigations, runtimeInitialized) {
-        viewModel.setChatVisible(nav.activeTab == Tab.Chat && shellUnobstructed)
+      LifecycleResumeEffect(chatSurfaceVisible, requestedHomeDestination, pendingConversationNavigations, runtimeInitialized) {
+        viewModel.setChatVisible(chatSurfaceVisible)
         onPauseOrDispose { viewModel.setChatVisible(false) }
       }
 
