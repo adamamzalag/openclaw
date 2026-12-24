@@ -2050,7 +2050,11 @@ class NodeRuntime internal constructor(
 
   @Volatile
   private var notificationConnection: NotificationConnection? = null
+
+  @Volatile
   private var notificationGatewayId: String? = null
+
+  @Volatile
   private var notificationViewer: String? = null
   private val loadedApprovalKinds = MutableStateFlow<Set<GatewayApprovalKind>>(emptySet())
   private val notificationQueue = Mutex()
@@ -2104,25 +2108,44 @@ class NodeRuntime internal constructor(
     val notifier = ConversationReplyNotifier(appContext)
     val session = conversationSession(owner)
 
-    fun show(facts: NotificationSession?) {
-      notifier.show(owner, runId, text, session, conversationAgentName(owner), source, facts) {
-        !_isForeground.value && revision == foregroundRevision.get() && source === notificationConnection
+    fun sameContext(): Boolean =
+      !_isForeground.value && revision == foregroundRevision.get() &&
+        (source == null || (notificationGatewayId == owner.gatewayStableId && notificationViewer == source.viewer))
+
+    fun show(
+      facts: NotificationSession?,
+      connection: NotificationConnection?,
+    ) {
+      notifier.show(owner, runId, text, session, conversationAgentName(owner), connection, facts) {
+        sameContext() && (connection == null || connection === notificationConnection)
       }
     }
     if (source == null) {
-      show(null)
+      show(null, null)
       return
     }
     notifier.invalidateMark(owner)
     scope.launch(start = CoroutineStart.UNDISPATCHED) {
       notificationQueue.withLock {
-        if (revision != foregroundRevision.get() || source !== notificationConnection) return@withLock
+        if (!sameContext()) return@withLock
         val lookup = source.lookup(owner)
-        if (!source.isCurrent()) return@withLock
+        if (!sameContext()) return@withLock
         when (lookup) {
-          NotificationSessionLookup.ConfirmedHiddenOrExcluded -> return@withLock
-          NotificationSessionLookup.Unavailable -> show(null)
-          is NotificationSessionLookup.Resolved -> if (session?.sessionId == null || session.sessionId == lookup.facts.sessionId) show(lookup.facts)
+          NotificationSessionLookup.ConfirmedHiddenOrExcluded -> {
+            return@withLock
+          }
+
+          NotificationSessionLookup.Unavailable -> {
+            show(null, null)
+          }
+
+          is NotificationSessionLookup.Resolved -> {
+            if (!source.isCurrent()) {
+              show(null, null)
+            } else if (session?.sessionId == null || session.sessionId == lookup.facts.sessionId) {
+              show(lookup.facts, source)
+            }
+          }
         }
       }
     }

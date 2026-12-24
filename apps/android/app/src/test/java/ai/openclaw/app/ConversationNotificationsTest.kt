@@ -338,6 +338,71 @@ class ConversationNotificationsTest {
     }
 
   @Test
+  fun disconnectDuringFactsLookupPostsReplyOnlyWhileGatewayOrViewerChangeStaysSilent() =
+    runBlocking {
+      shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+      val runtime = NodeRuntime(context, SecurePrefs(context, context.getSharedPreferences("reply-lookup-race", Context.MODE_PRIVATE)), initialForeground = false, initialReconnectSuppressed = true)
+      val gateway = NodeRuntimeGatewayTestFixture(runtime)
+      val methods = setOf("agents.list", "users.self", "sessions.list", "sessions.patch")
+      val caps = setOf(SESSION_UNREAD_ACK_CAPABILITY)
+      var viewer = "one"
+      val visible = "agent:main:visible"
+      var lookupStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+      var releaseLookup = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+      fun reply(run: String) {
+        runtime.chat.handleGatewayEvent("chat", chatTerminalPayload(visible, run, seq = 1, assistantText = run))
+      }
+      gateway.respond = { request ->
+        when (request.method) {
+          "users.self" -> {
+            """{"profile":{"id":"$viewer"}}"""
+          }
+
+          "sessions.list" -> {
+            lookupStarted.complete(Unit)
+            releaseLookup.await()
+            """{"sessions":[{"key":"$visible","sessionId":"v","hiddenFromInvolvingMe":false,"updatedAt":42,"unread":true}]}"""
+          }
+
+          else -> {
+            null
+          }
+        }
+      }
+      try {
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "one" }
+        reply("drop-mid-lookup")
+        lookupStarted.await()
+        runtime.disconnect()
+        releaseLookup.complete(Unit)
+        gateway.await { notificationManager().activeNotifications.size == 1 }
+        val posted = notificationManager().activeNotifications.single().notification
+        assertEquals(1, posted.actions.size)
+        assertNotNull(posted.actions.single().remoteInputs)
+
+        ConversationReplyNotifier.resetForTesting()
+        notificationManager().cancelAll()
+        lookupStarted = kotlinx.coroutines.CompletableDeferred()
+        releaseLookup = kotlinx.coroutines.CompletableDeferred()
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "one" }
+        reply("viewer-switch-mid-lookup")
+        lookupStarted.await()
+        viewer = "two"
+        gateway.connect(methods, capabilities = caps)
+        gateway.await { runtime.chat.reactionViewerId.value == "two" }
+        releaseLookup.complete(Unit)
+        gateway.awaitWire()
+        assertTrue(notificationManager().activeNotifications.isEmpty())
+      } finally {
+        releaseLookup.complete(Unit)
+        gateway.close()
+      }
+    }
+
+  @Test
   fun privateHistoryKeepsOnlyLastFiveRunsAndClearsOnOpen() {
     for (i in 1..6) postAssistantReply(target.copy(runId = "run-$i"), "Private $i")
     val notice = postAssistantReply(target.copy(runId = "run-6"), "Edited")
