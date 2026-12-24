@@ -9,7 +9,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -36,6 +35,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "en-rUS-w800dp-h600dp-mdpi")
@@ -43,6 +44,7 @@ import org.robolectric.annotation.GraphicsMode
 class ChatMarkdownTableLayoutTest {
   @get:Rule
   val composeRule = createComposeRule()
+  private var canvas = Color.Unspecified
 
   @Test
   fun headerAndBodyTextFollowColumnAlignment() {
@@ -189,6 +191,22 @@ class ChatMarkdownTableLayoutTest {
     assertFade(leftFaded = false, rightFaded = false)
   }
 
+  @Test
+  fun fadeBlendsIntoTheUserBubble() {
+    var bubble = Color.Unspecified
+    composeRule.setContent {
+      ClawDesignTheme(dark = true) {
+        bubble = ClawTheme.colors.userMessageSurface
+        Box(Modifier.width(VIEWPORT.dp).testTag("viewport")) {
+          ChatMessageTextSurface(user = true) {
+            ChatMarkdown(text = WIDE_TABLE.trimIndent(), textColor = ClawTheme.colors.text)
+          }
+        }
+      }
+    }
+    assertFade(leftFaded = false, rightFaded = true, surface = { bubble })
+  }
+
   private fun showTable(
     markdown: String,
     direction: LayoutDirection = LayoutDirection.Ltr,
@@ -196,8 +214,9 @@ class ChatMarkdownTableLayoutTest {
   ) {
     composeRule.setContent {
       ClawDesignTheme(dark = true) {
+        canvas = ClawTheme.colors.canvas
         CompositionLocalProvider(LocalLayoutDirection provides direction, LocalDensity provides Density(1f, fontScale)) {
-          Box(Modifier.width(VIEWPORT.dp).background(Color.Black).testTag("viewport")) {
+          Box(Modifier.width(VIEWPORT.dp).background(ClawTheme.colors.canvas).testTag("viewport")) {
             ChatMarkdown(text = markdown.trimIndent(), textColor = ClawTheme.colors.text)
           }
         }
@@ -231,14 +250,28 @@ class ChatMarkdownTableLayoutTest {
   private fun assertFade(
     leftFaded: Boolean,
     rightFaded: Boolean,
+    surface: () -> Color = { canvas },
   ) {
-    // The header rule spans the table, so its brightness at each edge isolates the mask.
+    // The header rule spans the table, so its color at each edge isolates the fade.
     val pixels = composeRule.onNodeWithTag("viewport").captureToImage().toPixelMap()
+    val viewport =
+      composeRule
+        .onNodeWithTag("viewport")
+        .fetchSemanticsNode()
+        .positionInRoot.x
+    val table = scroller().fetchSemanticsNode()
+    val left = (table.positionInRoot.x - viewport).roundToInt()
     val y = (bounds("Area").bottom + 8f).toInt()
-    val rule = pixels[pixels.width / 2, y].luminance()
-    assertTrue("The header rule must be visible", rule > 0f)
-    assertEquals("left edge", leftFaded, pixels[0, y].luminance() < rule / 2)
-    assertEquals("right edge", rightFaded, pixels[pixels.width - 1, y].luminance() < rule / 2)
+    val rule = pixels[left + table.size.width / 2, y]
+
+    fun distance(
+      a: Color,
+      b: Color,
+    ) = abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue)
+    val contrast = distance(rule, surface())
+    assertTrue("The header rule must be visible", contrast > 0.05f)
+    assertEquals("left edge", leftFaded, distance(pixels[left, y], surface()) < contrast / 4)
+    assertEquals("right edge", rightFaded, distance(pixels[left + table.size.width - 1, y], surface()) < contrast / 4)
   }
 
   private fun assertLeadingSpace(

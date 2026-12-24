@@ -12,15 +12,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.text.AnnotatedString
@@ -36,6 +34,9 @@ private val TABLE_COLUMN_MIN_WIDTH = 32.dp
 private val TABLE_COLUMN_WRAP_WIDTH = 112.dp
 private val TABLE_COLUMN_MAX_WIDTH = 240.dp
 private val TABLE_FADE_WIDTH = 24.dp
+
+/** Opaque color behind chat Markdown when it is not the canvas. */
+internal val LocalChatMarkdownSurface = staticCompositionLocalOf<Color?> { null }
 
 internal data class ChatTableRow(
   val isHeader: Boolean,
@@ -72,7 +73,7 @@ internal fun ChatMarkdownTable(
     modifier =
       Modifier
         .fillMaxWidth()
-        .fadeHiddenColumns(scrollState)
+        .fadeHiddenColumns(scrollState, LocalChatMarkdownSurface.current ?: ClawTheme.colors.canvas)
         .horizontalScroll(scrollState),
     measurePolicy = measurePolicy,
   )
@@ -212,28 +213,27 @@ private fun share(
   }
 }
 
-/** Masks the trailing edge instead of painting over it, so the hint works on any chat surface. */
-private fun Modifier.fadeHiddenColumns(scrollState: ScrollState): Modifier =
-  graphicsLayer {
-    compositingStrategy = if (scrollState.canScrollForward) CompositingStrategy.Offscreen else CompositingStrategy.Auto
-  }.drawWithContent {
+/** Fades into the surface color rather than masking, which would need an offscreen layer as tall as the table. */
+private fun Modifier.fadeHiddenColumns(
+  scrollState: ScrollState,
+  surface: Color,
+): Modifier =
+  drawWithContent {
     drawContent()
     val hidden = scrollState.maxValue - scrollState.value
     if (hidden > 0) {
       val fade = TABLE_FADE_WIDTH.toPx().coerceAtMost(size.width)
       val rtl = layoutDirection == LayoutDirection.Rtl
-      val edge = if (rtl) 0f else size.width
       drawRect(
         brush =
           Brush.horizontalGradient(
-            0f to Color.Black,
-            1f to Color.Black.copy(alpha = 1f - (hidden / fade).coerceAtMost(1f)),
+            0f to surface.copy(alpha = 0f),
+            1f to surface.copy(alpha = (hidden / fade).coerceAtMost(1f)),
             startX = if (rtl) fade else size.width - fade,
-            endX = edge,
+            endX = if (rtl) 0f else size.width,
           ),
         topLeft = Offset(if (rtl) 0f else size.width - fade, 0f),
         size = Size(fade, size.height),
-        blendMode = BlendMode.DstIn,
       )
     }
   }

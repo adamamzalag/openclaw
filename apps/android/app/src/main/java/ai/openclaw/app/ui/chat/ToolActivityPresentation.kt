@@ -48,23 +48,17 @@ internal data class FailedToolGroupHeader(
   val context: String?,
 )
 
-/** Names the failed tool, adding prepared titles only when they say something the label does not. */
+/** Names the visible failure, adding prepared titles only when they say something the label does not. */
 internal fun failedToolGroupHeader(tools: List<ChatToolActivity>): FailedToolGroupHeader? {
-  val failed = tools.filter { it.hasFailedOutcome }
+  val visible = tools.filter { it.activity?.isVisible != false }
+  val failed = visible.filter { it.hasFailedOutcome }
   if (failed.isEmpty()) return null
-  if (failed.size > 1) return FailedToolGroupHeader(nativeString("\$count tools failed", failed.size), preparedToolTitles(tools))
+  if (failed.size > 1) return FailedToolGroupHeader(nativeString("\$count tools failed", failed.size), preparedToolTitles(visible))
   val name = completedToolDisplayName(failed.single().name)
-  val context =
-    if (tools.size == 1) {
-      tools
-        .single()
-        .activity
-        ?.takeIf { it.isVisible && !it.suppressChannelProgress }
-        ?.title
-    } else {
-      preparedToolTitles(tools)
-    }
-  return FailedToolGroupHeader(nativeString("Failed — \$it", name), context?.takeUnless { it == name })
+  // Compare raw titles: formatting appends the outcome, which would hide a repeat of the label.
+  val informative = visible.filterNot { it.activity?.title.equals(name, ignoreCase = true) }
+  val context = if (visible.size == 1) informative.singleOrNull()?.activity?.title else preparedToolTitles(informative)
+  return FailedToolGroupHeader(nativeString("Failed — \$it", name), context)
 }
 
 internal fun completedCommandText(

@@ -3349,12 +3349,14 @@ private fun ProgressCardPill(
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         card.markdown?.let { markdown ->
-          ChatMarkdown(
-            text = markdown,
-            textColor = ClawTheme.colors.text,
-            isStreaming = false,
-            progressBars = true,
-          )
+          CompositionLocalProvider(LocalChatMarkdownSurface provides if (attachedToComposer) ClawTheme.colors.surface else null) {
+            ChatMarkdown(
+              text = markdown,
+              textColor = ClawTheme.colors.text,
+              isStreaming = false,
+              progressBars = true,
+            )
+          }
         }
         steps.forEach { step ->
           val textColor =
