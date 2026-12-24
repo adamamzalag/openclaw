@@ -95,6 +95,10 @@ class SidebarDisclosureStateTest {
   @Test
   fun pagesAnnounceExpansionWithoutHidingTheIndependentMenu() {
     showSidebar()
+    assertDisclosure("Recent", "Expanded")
+    click("Recent")
+    composeRule.runOnIdle { mounted.value = false }
+    composeRule.runOnIdle { mounted.value = true }
     assertDisclosure("Recent", "Collapsed")
     composeRule.onNodeWithText("Home").assertIsDisplayed()
     assertDisclosure("Pages", "Expanded")

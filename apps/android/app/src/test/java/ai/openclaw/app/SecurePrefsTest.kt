@@ -160,6 +160,20 @@ class SecurePrefsTest {
   }
 
   @Test
+  fun recentStartsOpenWithoutWritingAndRemembersBothChoices() {
+    val context = RuntimeEnvironment.getApplication()
+    val prefs = testPrefs(context)
+    assertTrue(prefs.sidebarRecentExpanded.value)
+    assertFalse(context.getSharedPreferences("openclaw.node", Context.MODE_PRIVATE).contains("sidebar.recentExpanded"))
+
+    prefs.setSidebarRecentExpanded(false)
+    val restored = testPrefs(context)
+    assertFalse(restored.sidebarRecentExpanded.value)
+    restored.setSidebarRecentExpanded(true)
+    assertTrue(testPrefs(context).sidebarRecentExpanded.value)
+  }
+
+  @Test
   fun sidebarPageOrderIsSanitizedReactiveAndPersisted() {
     val context = RuntimeEnvironment.getApplication()
     context

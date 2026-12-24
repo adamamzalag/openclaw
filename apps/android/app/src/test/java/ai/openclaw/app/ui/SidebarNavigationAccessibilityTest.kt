@@ -124,6 +124,7 @@ class SidebarNavigationAccessibilityTest {
 
   @Test
   fun compactSidebarTargetsDoNotRouteEdgeTapsToAdjacentActions() {
+    prefs.setSidebarRecentExpanded(false)
     showSidebar()
     val pinned = composeRule.onNodeWithText("Pinned")
     val pinnedCenter = pinned.fetchSemanticsNode().boundsInRoot.center
@@ -285,6 +286,7 @@ class SidebarNavigationAccessibilityTest {
       )
     val other = ChatSessionEntry(key = "agent:main:dashboard:notes", displayName = "Product notes", updatedAtMs = 40, lastActivityAt = 40)
     showSidebar(sessions = listOf(parent, child, other), activeSessionKey = other.key)
+    composeRule.onNodeWithText("Recent").performClick()
     // The collapsed section announces its hidden child's work with its expansion state.
     composeRule
       .onNodeWithText("Recent")
@@ -334,7 +336,6 @@ class SidebarNavigationAccessibilityTest {
         parentSessionKey = parent.key,
       )
     showSidebar(sessions = listOf(parent, child), activeSessionKey = child.key)
-    composeRule.onNodeWithText("Recent").performClick()
 
     composeRule.onNodeWithText("Draft changelog").assertIsDisplayed()
     composeRule.onNodeWithTag("sidebar-session-children-toggle").performClick()

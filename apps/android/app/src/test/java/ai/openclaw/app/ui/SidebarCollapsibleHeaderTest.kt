@@ -67,6 +67,7 @@ class SidebarCollapsibleHeaderTest {
     val previousRuntime = app.peekRuntime()
     val previousScale = Settings.Global.getString(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
     val prefs = SecurePrefs(app, app.getSharedPreferences("sidebar-accessibility-${UUID.randomUUID()}", Context.MODE_PRIVATE))
+    prefs.setSidebarRecentExpanded(false)
     val runtime = NodeRuntime(app, prefs, NodeRuntimeMode.ScreenshotFixture)
     val models = ViewModelStore()
     val mounted = mutableStateOf(true)
