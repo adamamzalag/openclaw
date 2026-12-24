@@ -1235,6 +1235,9 @@ class NodeRuntime internal constructor(
   private var chatNotificationViewerGeneration = 0L
 
   @Volatile
+  private var chatNotificationActiveLease: GatewaySession.RequestLease? = null
+
+  @Volatile
   private var sessionEventsLease: GatewaySession.RequestLease? = null
   private val chatNotificationSettingsState = MutableStateFlow<ChatNotificationSettings?>(null)
   internal val chatNotificationSettings: StateFlow<ChatNotificationSettings?> = chatNotificationSettingsState.asStateFlow()
@@ -1492,6 +1495,7 @@ class NodeRuntime internal constructor(
         )
         synchronized(gatewayDataScopeLock) { appearancePreferenceScopeOwner = null }
         retireChatNotificationViewer()
+        chatNotificationActiveLease = operatorSession.captureRequestLease()
         replaceGatewayMethods(hello.methods)
         replaceGatewayCapabilities(hello.capabilities, personalPinGrant(hello, operatorScopes))
         // Pairing capabilities require positive hello advertisement; an unknown catalog grants none.
@@ -1841,6 +1845,7 @@ class NodeRuntime internal constructor(
     _operatorScopes.value = emptyList()
     _operatorRoleAllowsAdmin.value = null
     chat.setReactionAccess(ChatReactionAccess())
+    chatNotificationActiveLease = null
     retireChatNotificationViewer()
     _devicePairingCapabilities.value = GatewayDevicePairingCapabilities()
     _gatewayAccentArgb.value = null
@@ -3865,9 +3870,8 @@ class NodeRuntime internal constructor(
 
   internal fun captureChatNotificationOrigin(owner: ChatComposerOwner): ChatNotificationOrigin? {
     val gatewayStableId = owner.gatewayStableId ?: return null
-    // Read before the lease: a switch in between must leave a stale origin.
     val viewerGeneration = chatNotificationViewerGeneration
-    val lease = operatorSession.captureRequestLease(gatewayStableId) ?: return null
+    val lease = chatNotificationActiveLease?.takeIf { it.endpointStableId == gatewayStableId && it.isCurrent() } ?: return null
     return ChatNotificationOrigin(lease, viewerGeneration)
   }
 
