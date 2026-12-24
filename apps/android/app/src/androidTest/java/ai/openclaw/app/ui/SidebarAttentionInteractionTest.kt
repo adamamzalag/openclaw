@@ -5,6 +5,7 @@ import ai.openclaw.app.NodeApp
 import ai.openclaw.app.extraAndroidScreenshotMode
 import ai.openclaw.app.extraAndroidScreenshotScene
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Instrumentation
 import android.content.Intent
 import android.os.SystemClock
 import android.view.InputDevice
@@ -30,8 +31,18 @@ class SidebarAttentionInteractionTest {
       instrumentation.uiAutomation.serviceInfo.apply {
         flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
       }
+    val prefs = (instrumentation.targetContext.applicationContext as NodeApp).prefs
+    val previous = prefs.sidebarRecentExpanded.value
+    try {
+      prefs.setSidebarRecentExpanded(false)
+      verifySidebarAttention(instrumentation)
+    } finally {
+      prefs.setSidebarRecentExpanded(previous)
+    }
+  }
+
+  private fun verifySidebarAttention(instrumentation: Instrumentation) {
     val device = UiDevice.getInstance(instrumentation)
-    (instrumentation.targetContext.applicationContext as NodeApp).prefs.setSidebarRecentExpanded(false)
     instrumentation.targetContext.startActivity(
       Intent(instrumentation.targetContext, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

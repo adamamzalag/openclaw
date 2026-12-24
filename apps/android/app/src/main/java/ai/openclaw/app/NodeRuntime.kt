@@ -5910,7 +5910,6 @@ class NodeRuntime internal constructor(
   }
 
   internal suspend fun awaitLaunchChat(gatewayId: String): ChatController.SessionActionSnapshot? {
-    val selection = chatSelectionSeq.get()
     val (attempt, _) =
       combine(acceptedConnectAttempt, gatewayConnectionHandoff) { current, handoff -> current to handoff }
         .first { (current, handoff) -> current != null || !handoff.pending }
@@ -5920,7 +5919,6 @@ class NodeRuntime internal constructor(
       restoration?.join()
       if (restoration?.isCancelled == true || acceptedConnectAttempt.value !== attempt) return null
     }
-    if (selection != chatSelectionSeq.get()) return null
     return launchChatSnapshot(gatewayId)
   }
 
