@@ -77,6 +77,10 @@ internal data class ClawSpacing(
   val row: Dp = 48.dp,
   val iconSlot: Dp = 32.dp,
   val icon: Dp = 18.dp,
+  val dock: Dp = 44.dp,
+  val iconChevron: Dp = 16.dp,
+  val iconV3: Dp = 20.dp,
+  val iconLarge: Dp = 24.dp,
 )
 
 @Immutable
@@ -88,6 +92,9 @@ internal data class ClawRadii(
   val sheet: Dp = 16.dp,
   // Full-round for a `control`-height capsule; larger surfaces use `panel`.
   val pill: Dp = 18.dp,
+  val rowHighlight: Dp = 12.dp,
+  val group: Dp = 16.dp,
+  val sheetV3: Dp = 24.dp,
 )
 
 /**
@@ -103,7 +110,13 @@ internal data class ClawTypography(
   val caption: TextStyle,
   val captionSmall: TextStyle,
   val mono: TextStyle,
+  val row: TextStyle,
+  val rowCaption: TextStyle,
+  val reading: TextStyle,
+  val sectionQuiet: TextStyle,
 )
+
+internal fun TextStyle.tabularNumerals(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 // Control UI palette (canvas #0e1015 through accent #ff5c5c). Soft variants stay
 // alpha-based so a tint composites correctly over canvas, panel, and row surfaces.
@@ -335,6 +348,10 @@ private fun clawTypography(fontFamily: FontFamily): ClawTypography {
     caption = base.copy(fontSize = 12.sp, lineHeight = 16.sp),
     captionSmall = base.copy(fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.4.sp),
     mono = base.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp),
+    row = base.copy(fontSize = 16.sp, lineHeight = 22.sp),
+    rowCaption = base.copy(fontSize = 13.sp, lineHeight = 18.sp),
+    reading = base.copy(fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 25.sp),
+    sectionQuiet = base.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 18.sp),
   )
 }
 

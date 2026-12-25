@@ -1,5 +1,11 @@
 package ai.openclaw.app.ui.design
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
@@ -7,6 +13,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 // Native counterparts of ui/src/components/icon-data.ts and icon-data-tools.ts. Keep the
@@ -171,15 +179,199 @@ internal object ClawIcons {
   val Chat: ImageVector by outline("MessageSquare", "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z")
 
   val Threads: ImageVector get() = About
+
+  val MenuTwoLine: ImageVector by outline("MenuTwoLine", "M4 9h16M4 15h10", autoMirror = true)
+
+  val FilterLines: ImageVector by outline("ListFilter", "M3 6h18M7 12h10M10 18h4")
+
+  val Search: ImageVector by outline(
+    "Search",
+    "M19 11a8 8 0 1 0-16 0a8 8 0 1 0 16 0Z",
+    "m21 21-4.3-4.3",
+  )
+
+  val Folder: ImageVector by outline(
+    "Folder",
+    "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+  )
+
+  val FolderPlus: ImageVector by outline(
+    "FolderPlus",
+    "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+    "M12 10v6M9 13h6",
+  )
+
+  val ChevronDown: ImageVector by outline("ChevronDown", "M6 9l6 6 6-6")
+
+  val ChevronRight: ImageVector by outline("ChevronRight", "M9 18l6-6-6-6", autoMirror = true)
+
+  val ArrowLeft: ImageVector by outline("ArrowLeft", "m12 19-7-7 7-7M19 12H5", autoMirror = true)
+
+  val ArrowDown: ImageVector by outline("ArrowDown", "M12 5v14m7-7-7 7-7-7")
+
+  val ArrowUp: ImageVector by outline("ArrowUp", "M12 19V5m-7 7 7-7 7 7")
+
+  val Pin: ImageVector by outline(
+    "Pin",
+    "M12 17v5",
+    "M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z",
+  )
+
+  val PinOff: ImageVector by outline(
+    "PinOff",
+    "M2 2l20 20M12 17v5",
+    "M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0-.39.04",
+  )
+
+  val Archive: ImageVector by outline(
+    "Archive",
+    "M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z",
+    "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4",
+  )
+
+  val Trash: ImageVector by outline("Trash", "M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6")
+
+  val Pencil: ImageVector by outline(
+    "Pencil",
+    "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+    "m15 5 4 4",
+  )
+
+  val Mail: ImageVector by outline(
+    "Mail",
+    "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z",
+    "m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7",
+  )
+
+  val BellOff: ImageVector by outline(
+    "BellOff",
+    "M10.268 21a2 2 0 0 0 3.464 0",
+    "M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742",
+    "M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05",
+    "m2 2 20 20",
+  )
+
+  val Clock: ImageVector by outline(
+    "Clock",
+    "M22 12a10 10 0 1 0-20 0a10 10 0 1 0 20 0Z",
+    "M12 6v6l4 2",
+  )
+
+  val Check: ImageVector by outline("Check", "M20 6 9 17l-5-5")
+
+  val CheckCircle: ImageVector by outline(
+    "CircleCheck",
+    "M22 12a10 10 0 1 0-20 0a10 10 0 1 0 20 0Z",
+    "m9 12 2 2 4-4",
+  )
+
+  val AlertCircle: ImageVector by outline(
+    "CircleAlert",
+    "M22 12a10 10 0 1 0-20 0a10 10 0 1 0 20 0Z",
+    "M12 8v4M12 16h.01",
+  )
+
+  val Copy: ImageVector by outline(
+    "Copy",
+    "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Z",
+    "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
+  )
+
+  val Plus: ImageVector by outline("Plus", "M5 12h14M12 5v14")
+
+  val Close: ImageVector by outline("X", "M18 6 6 18M6 6l12 12")
+
+  val MoreHorizontal: ImageVector by outline(
+    "Ellipsis",
+    "M6 12a1 1 0 1 0-2 0a1 1 0 1 0 2 0Z",
+    "M13 12a1 1 0 1 0-2 0a1 1 0 1 0 2 0Z",
+    "M20 12a1 1 0 1 0-2 0a1 1 0 1 0 2 0Z",
+  )
+
+  val MicOff: ImageVector by outline(
+    "MicOff",
+    "m2 2 20 20",
+    "M18.89 13.23A7.12 7.12 0 0 0 19 12v-2M5 10v2a7 7 0 0 0 12 5",
+    "M15 9.34V5a3 3 0 0 0-5.68-1.33M9 9v3a3 3 0 0 0 5.12 2.12M12 19v3",
+  )
+
+  val Waveform: ImageVector by outline("AudioLines", "M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3")
+
+  val Volume: ImageVector by outline(
+    "Volume2",
+    "M11 5 6 9H2v6h4l5 4V5Z",
+    "M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14",
+  )
+
+  val Camera: ImageVector by outline(
+    "Camera",
+    "M14.5 4 16 7h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h3l1.5-3z",
+    "M15 13a3 3 0 1 0-6 0a3 3 0 1 0 6 0Z",
+  )
+
+  val Sparkles: ImageVector by outline(
+    "Sparkles",
+    "M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z",
+    "M20 3v4M22 5h-4M4 17v2M5 18H3",
+  )
+
+  val Bell: ImageVector get() = Notifications
+
+  val GatewaySignal: ImageVector get() = Gateway
+
+  val Bot: ImageVector get() = Agents
+
+  val Subagent: ImageVector get() = Agents
+}
+
+@Composable
+internal fun ClawIcon(
+  icon: ImageVector,
+  contentDescription: String?,
+  modifier: Modifier = Modifier,
+  size: Dp = ClawTheme.spacing.iconV3,
+  tint: Color = LocalContentColor.current,
+) {
+  Icon(
+    imageVector = remember(icon, size) { icon.withPaintedStroke(size) },
+    contentDescription = contentDescription,
+    modifier = modifier.size(size),
+    tint = tint,
+  )
+}
+
+internal fun ImageVector.withPaintedStroke(size: Dp): ImageVector {
+  if (viewportWidth != 24f || viewportHeight != 24f) return this
+  val paths = root.map { it as? VectorPath ?: return this }
+  return ImageVector
+    .Builder(name, size, size, viewportWidth, viewportHeight, autoMirror = autoMirror)
+    .apply {
+      paths.forEach { path ->
+        addPath(
+          pathData = path.pathData,
+          pathFillType = path.pathFillType,
+          name = path.name,
+          fill = path.fill,
+          fillAlpha = path.fillAlpha,
+          stroke = path.stroke,
+          strokeAlpha = path.strokeAlpha,
+          strokeLineWidth = if (path.stroke == null) path.strokeLineWidth else 40f / size.value,
+          strokeLineCap = path.strokeLineCap,
+          strokeLineJoin = path.strokeLineJoin,
+          strokeLineMiter = path.strokeLineMiter,
+        )
+      }
+    }.build()
 }
 
 private fun outline(
   name: String,
   vararg paths: String,
+  autoMirror: Boolean = false,
 ): Lazy<ImageVector> =
   lazy {
     ImageVector
-      .Builder(name, 24.dp, 24.dp, 24f, 24f)
+      .Builder(name, 24.dp, 24.dp, 24f, 24f, autoMirror = autoMirror)
       .apply {
         paths.forEach { path ->
           addPath(

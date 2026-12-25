@@ -67,6 +67,26 @@ Rules:
 - Do not rely on the Material default color roles. `ClawTheme.kt` maps every token
   into `MaterialTheme`, including the container roles Material uses for selection.
 
+### Derived roles
+
+`ClawRoles.kt` derives these from the active palette, so they work in every theme family.
+New shared components use them; older screens move over one at a time.
+
+- `fill`: text at 7% in Dark and 6% in Light. Selected rows, neutral buttons, and the
+  sent message bubble. Red stays for unread, one primary action, and danger.
+- `hairline`: text at 9%, or the family's `border` where that is stronger. Card edges and
+  dividers.
+- `hairlineStrong`: text at 15%, or `borderStrong` where that is stronger. Composer,
+  chips, and pills.
+- `hairlineOn(background)` and `hairlineStrongOn(background)`: the same rules for lines
+  drawn on something other than `surface`, such as the canvas or a sheet.
+- `captionColor`: `textSubtle` where it reaches 4.5:1 on `surfaceRaised`, otherwise
+  `textMuted`. Use `textMuted` for captions on top of `fill`.
+- `statusTextColor(tone)`: a warning or danger tone where it is readable, otherwise `text`.
+- `drawerScrim`: 50% in Dark, 32% in Light. `sheetScrim`: 62% in Dark, 42% in Light.
+
+Archive can be undone, so it is neutral. Only permanent actions such as Delete use `danger`.
+
 ## 4. Typography
 
 Primary type family: Manrope (`400/500/600/700`).
@@ -81,6 +101,13 @@ Scale (`ClawTheme.type`):
 - `caption`: `12sp / 16sp`, medium — secondary and helper copy
 - `captionSmall`: `11sp / 14sp`, medium, `0.4sp` tracking — eyebrows and status text
 - `mono`: `13sp / 18sp` — commands, setup codes, endpoint-like values
+- `row`: `16sp / 22sp`, medium — titles in shared session, sheet, and grouped rows
+- `rowCaption`: `13sp / 18sp`, medium — second lines and times in those rows
+- `reading`: `16sp / 25sp`, regular — assistant replies and long text
+- `sectionQuiet`: `13sp / 18sp`, semibold, sentence case — labels above grouped content
+
+Use `tabularNumerals()` for times, counts, and table figures. Manrope's default digits
+vary in width.
 
 Use the shared scale for screen typography. The compact chat composer is a deliberate
 exception: its input uses `16sp / 22sp` for readable editing without expanding the
@@ -100,9 +127,13 @@ Hard rule: avoid ultra-thin weights on light backgrounds.
   capsules and segments, `iconSlot` 32dp for a bordered icon circle, `icon` 18dp for a
   bare glyph. Never grow the painted shape to reach the target.
 - `row` (48dp) is the minimum height for a full-width list or detail row.
+- Shared v3 components paint `iconV3` 20dp glyphs, `iconChevron` 16dp chevrons,
+  `iconLarge` 24dp Talk controls, and `dock` 44dp drawer footer controls.
 - Radius scale (`ClawTheme.radii`): `row 6`, `control 10`, `button 10`, `panel 12`,
   `sheet 16`, `pill 18`. `pill` is full-round for a `control`-height capsule only;
-  taller surfaces use `panel`.
+  taller surfaces use `panel`. Shared v3 components add `rowHighlight 12`, `group 16` for
+  grouped cards and bubbles, and `sheetV3 24` for sheets, the drawer edge, and the open
+  composer.
 - Panels are a flat surface plus a 1dp border. Do not add tonal or shadow elevation,
   and do not nest a panel inside a panel.
 - One emphasis zone per screen. Prefer a divider or whitespace over another card.
@@ -118,6 +149,36 @@ Hard rule: avoid ultra-thin weights on light backgrounds.
   controls and Claw controls agree on one floor.
 - Back buttons in action rows use the shared icon-button primitives and retain the
   same 48dp target.
+
+### Icons
+
+Use `ClawIcons` through `ClawIcon`. The paths sit on a 24-unit grid, and `ClawIcon` scales
+the stroke (`40 / size`) so it paints at 1.67dp at every size. Do not mix in filled
+Material icons or emoji.
+
+### Shared v3 components
+
+- `ClawTopBar`: 56dp, no divider by default. `ClawCircleIconButton` paints a 36dp circle
+  inside a 48dp target. Describe a status dot in words with `dotDescription`.
+- `ClawSessionRow`: one line at rest. A second line appears only for live work, something
+  that needs you, a failure, or an outside channel. The status slot shows work, then
+  attention, then failure, then unread. Pass every long-press action as an accessibility
+  action too.
+- `ClawGroupedCard`: a `surface` card with 52dp rows and dividers that start at the text.
+- `ClawSheetContainer`, `ClawFilterSheet`, `ClawActionSheet`: open them through
+  `rememberClawSheetController()`, which keeps the sheet clear of a hinge. Order actions as
+  everyday, organizing, then Archive and Delete.
+- `ClawCapsuleComposerChrome`, `ClawActivityPillStrip`, `ClawJumpToLatestPill`: the frame
+  around the chat composer. The caller owns the field and its state.
+
+Callers pass localized labels; these components contain no copy of their own.
+
+### Motion
+
+`ClawMotion` holds the durations: drawer and sheets 320ms, expansion 240ms, all on
+`StandardEasing` with no overshoot. Get specs from `rememberClawMotionSpec`, which switches
+to an instant change when system animations are off. Material does not expose the timing of
+its modal sheet, so `ClawSheetContainer` keeps Material's own sheet motion.
 
 ## 7. Inputs And Forms
 
@@ -156,6 +217,13 @@ Tokens and shared components:
 - `app/src/main/java/ai/openclaw/app/ui/design/ClawSurfaces.kt`
 - `app/src/main/java/ai/openclaw/app/ui/design/ClawComponents.kt`
 - `app/src/main/java/ai/openclaw/app/ui/design/ClawNavigation.kt`
+- `app/src/main/java/ai/openclaw/app/ui/design/ClawRoles.kt` and `ClawMotion.kt`
+- `app/src/main/java/ai/openclaw/app/ui/design/ClawIcons.kt` and `ClawControls.kt`
+- `app/src/main/java/ai/openclaw/app/ui/design/ClawTopBar.kt`
+- `app/src/main/java/ai/openclaw/app/ui/design/ClawSessionRow.kt`
+- `app/src/main/java/ai/openclaw/app/ui/design/ClawGroupedCard.kt`
+- `app/src/main/java/ai/openclaw/app/ui/design/ClawSheets.kt`
+- `app/src/main/java/ai/openclaw/app/ui/design/ClawCapsuleComposerChrome.kt`
 
 Shell and screens:
 
