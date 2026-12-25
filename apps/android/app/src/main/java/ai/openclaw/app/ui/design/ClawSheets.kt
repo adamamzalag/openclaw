@@ -39,6 +39,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +67,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+internal val LocalClawSheetOnCancel = compositionLocalOf<(() -> Unit)?> { null }
 
 @Stable
 internal class ClawSheetController(
@@ -158,7 +161,8 @@ internal class ClawSheetScope(
   private val sheetState: SheetState,
   private val coroutineScope: CoroutineScope,
 ) {
-  private var closing = false
+  var closing = false
+    private set
 
   fun update(action: () -> Unit) {
     if (!closing && geometry.refresh()) action()
@@ -200,9 +204,19 @@ internal fun ClawSheetContainer(
   content: @Composable ColumnScope.(ClawSheetScope) -> Unit,
 ) {
   val geometry = controller.opening ?: return
+  val onCancel = LocalClawSheetOnCancel.current
   ClawSheetContainer(
     geometry = geometry,
     onDismissRequest = { controller.retire(geometry) },
+    onCancel =
+      onCancel?.let { restore ->
+        {
+          if (controller.opening === geometry && !geometry.revoked) {
+            controller.retire(geometry)
+            restore()
+          }
+        }
+      },
     modifier = modifier,
     title = title,
     subtitle = subtitle,
@@ -219,6 +233,7 @@ internal fun ClawSheetContainer(
 internal fun ClawSheetContainer(
   geometry: FoldAwareSheetState,
   onDismissRequest: () -> Unit,
+  onCancel: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
   title: String? = null,
   subtitle: String? = null,
@@ -238,7 +253,7 @@ internal fun ClawSheetContainer(
       }
     CompositionLocalProvider(LocalTonalElevationEnabled provides false) {
       AppModalBottomSheet(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = { if (!sheet.closing && onCancel != null) onCancel() else onDismissRequest() },
         sheetState = sheetState,
         containerColor = colors.surfaceRaised,
         contentColor = colors.text,

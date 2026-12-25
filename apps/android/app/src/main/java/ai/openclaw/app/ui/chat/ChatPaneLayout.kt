@@ -108,7 +108,8 @@ internal fun ChatPaneLayout(
             headerPlaceable.place(upperBounds.left, upperBounds.top + inset)
             readerPlaceable.place(upperBounds.left, upperBounds.top + inset + headerPlaceable.height + headerGap)
             statusPlaceable.place(upperBounds.left, upperBounds.bottom - inset - statusPlaceable.height)
-            composerPlaceable.place(lowerBounds.left, lowerBounds.bottom - inset - composerPlaceable.height)
+            val bottom = if (compact || tabletop) inset else 8.dp.roundToPx()
+            composerPlaceable.place(lowerBounds.left, lowerBounds.bottom - bottom - composerPlaceable.height)
           }
         }
       }.single().measure(Constraints.fixed(width, height)).place(0, 0)

@@ -62,8 +62,15 @@ internal fun ChatInfoSheet(
   info: ChatInfo,
 ) {
   ClawSheetContainer(controller = controller, title = nativeString("Chat info"), subtitle = info.title) { sheet ->
-    // Each of these opens or changes something else, so the sheet gets out of the way first.
-    fun leavingFor(action: (() -> Unit)?): (() -> Unit)? = action?.let { { sheet.finish(it) } }
+    fun leavingFor(action: (() -> Unit)?): (() -> Unit)? =
+      action?.let {
+        {
+          sheet.update {
+            controller.close()
+            it()
+          }
+        }
+      }
     val manage = info.manage.filter { it.action in quickManageActions }
     ClawGroupedCard(Modifier.padding(horizontal = ClawTheme.spacing.sm)) {
       ClawGroupedRow(title = nativeString("Model"), icon = ClawIcons.Providers, value = info.model, onClick = leavingFor(info.onChooseModel))

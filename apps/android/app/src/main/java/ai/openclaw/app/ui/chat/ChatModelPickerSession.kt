@@ -12,10 +12,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 
+internal enum class ChatSheetParent { None, ChatInfo, ChatActions, Attachments }
+
 internal class ChatModelPickerSession(
   val composerOwner: ChatComposerOwner,
   val sessionKey: String,
   val geometry: FoldAwareSheetState,
+  val parent: ChatSheetParent = ChatSheetParent.None,
 )
 
 /** Main-thread admission is separate from deferred Compose removal. */
@@ -39,6 +42,7 @@ internal class ChatModelPickerSessionOwner(
   fun open(
     composerOwner: ChatComposerOwner,
     sessionKey: String,
+    parent: ChatSheetParent = ChatSheetParent.None,
   ) {
     if (active != null || !targetIsCurrent(composerOwner)) return
     var captured: ChatModelPickerSession? = null
@@ -49,10 +53,20 @@ internal class ChatModelPickerSessionOwner(
     // Preflight must not treat a missing first publication as a flat window.
     geometry.publishFeatures(features)
     if (!geometry.canOpen()) return
-    val session = ChatModelPickerSession(composerOwner, sessionKey, geometry)
+    val session = ChatModelPickerSession(composerOwner, sessionKey, geometry, parent)
     captured = session
     active = session
     visible = session
+  }
+
+  fun dismiss(
+    session: ChatModelPickerSession,
+    restore: (ChatSheetParent) -> Unit,
+  ) {
+    if (!admit(session)) return
+    retire(session)
+    visible = null
+    restore(session.parent)
   }
 
   fun retire(session: ChatModelPickerSession) {

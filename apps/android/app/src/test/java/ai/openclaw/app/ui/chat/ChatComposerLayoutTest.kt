@@ -560,6 +560,29 @@ class ChatComposerLayoutTest {
       composeRule.onNode(hasText("Work") and hasAnyAncestor(isDialog())).assertIsSelected()
       composeRule.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
 
+      composeRule.onNode(isDialog()).assertIsDisplayed()
+      composeRule.onNodeWithText("Chat info").assertIsDisplayed()
+      for ((row, child) in listOf("Model" to "Default model", "Context" to "Context window", "Manage chat…" to "Rename…")) {
+        inSheet(row).performScrollTo().performClick()
+        composeRule.onNode(isDialog()).assertIsDisplayed()
+        composeRule.onNodeWithText("Chat info").assertDoesNotExist()
+        if (row == "Context") {
+          composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, child)).assertIsDisplayed()
+        } else {
+          composeRule.onNode(hasText(child) and hasAnyAncestor(isDialog())).assertExists()
+        }
+        backFromSheet()
+        composeRule.onNodeWithText("Chat info").assertIsDisplayed()
+        inSheet(row).assertExists()
+      }
+      backFromSheet()
+      composeRule.onNode(isDialog()).assertDoesNotExist()
+      composeRule.onNodeWithContentDescription("Chat actions").performClick()
+      inSheet("Manage chat…").performScrollTo().performClick()
+      inSheet("Rename…").assertExists()
+      backFromSheet()
+      assertActionsThenDismiss()
+
       // A chat opened since is another selection, even under the same key.
       openInfo()
       val archive =
@@ -889,7 +912,7 @@ class ChatComposerLayoutTest {
 
     fun assertToolbarOrder(primaryAction: String) {
       val left =
-        listOf("Add attachment", "Model", "Thinking").map { label ->
+        listOf("Add attachment", "Permissions", "Model", "Thinking").map { label ->
           composeRule.onNodeWithContentDescription(nativeString(label)).getUnclippedBoundsInRoot()
         }
       val mic =
@@ -898,11 +921,12 @@ class ChatComposerLayoutTest {
           .getUnclippedBoundsInRoot()
       val primary = composeRule.onNodeWithContentDescription(nativeString(primaryAction)).getUnclippedBoundsInRoot()
       (left + listOf(mic, primary)).zipWithNext().forEach { (first, second) ->
-        assertTrue("Toolbar actions follow +, model, effort, mic, primary", first.right <= second.left)
+        assertTrue("Toolbar actions follow +, permissions, model, effort, mic, primary", first.right <= second.left)
         assertEquals("Toolbar actions stay in one row", first.top.value, second.top.value, 1f)
       }
-      assertEquals("The model starts beside +", left[0].right.value, left[1].left.value, 1f)
-      assertEquals("Effort stays beside the model", left[1].right.value, left[2].left.value, 1f)
+      assertEquals("The shield starts beside +", left[0].right.value, left[1].left.value, 1f)
+      assertEquals("The model starts beside the shield", left[1].right.value, left[2].left.value, 1f)
+      assertEquals("Effort stays beside the model", left[2].right.value, left[3].left.value, 1f)
       val modelLabel = composeRule.onNodeWithText("GPT-5.2", useUnmergedTree = true).getUnclippedBoundsInRoot()
       assertEquals("The model label is centered with the toolbar icons", ((primary.top + primary.bottom) / 2).value, ((modelLabel.top + modelLabel.bottom) / 2).value, 1f)
       assertTrue("The complete toolbar stays above the IME", primary.bottom <= 500.dp)
@@ -1004,13 +1028,13 @@ class ChatComposerLayoutTest {
       val measurer = TextMeasurer(textInput.fontFamilyResolver, density, textInput.layoutDirection)
       // Use the real font metrics, including nonlinear scaling and the font's minimum line box.
       val projectLine = measurer.measure("Project", style = textInput.style.copy(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Normal)).size.height
-      val titleLine = measurer.measure("Chat", style = textInput.style.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)).size.height
+      val titleLine = measurer.measure("Chat", style = textInput.style.copy(fontSize = 15.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)).size.height
       val readerLine = measurer.measure("Reader", style = textInput.style.copy(fontSize = 16.sp, lineHeight = 25.sp, fontWeight = FontWeight.Normal)).size.height
       val readerFloor = maxOf(touch, readerLine)
       val upperFloor = maxOf(touch, projectLine + titleLine) + readerFloor + touch + pad * 2 + gap * 2
       val lowerFloor =
         with(density) { maxOf(28.dp.roundToPx(), maxOf(fullLineHeight, ceil(22.sp.toPx()).toInt()) + 2.dp.roundToPx() * 2) } +
-          touch + with(density) { 13.dp.roundToPx() + 5.dp.roundToPx() + 3.dp.roundToPx() } + pad * 2
+          touch + with(density) { 12.dp.roundToPx() + 8.dp.roundToPx() + 1.dp.roundToPx() } + pad * 2
       val widthFloor = with(density) { 320.dp.roundToPx() }
       for ((upper, lower, paneWidth) in listOf(
         Triple(upperFloor, lowerFloor, widthFloor),
@@ -1274,7 +1298,9 @@ class ChatComposerLayoutTest {
       assertJumpFloatsAboveComposer()
       applyChatImeInsets()
       composeRule.runOnIdle { height.value = 440.dp }
-      jumpToLatestControl().assertIsDisplayed().assertIsEnabled()
+      val control = jumpToLatestControl().assertIsDisplayed().assertIsEnabled()
+      val jump = control.fetchSemanticsNode().boundsInRoot
+      assertTrue("Jump clears the transcript while typing", readerTranscript().fetchSemanticsNode().boundsInRoot.bottom <= jump.top)
       composeRule.onNodeWithContentDescription(nativeString("Details")).assertIsDisplayed().performClick()
 
       val detailsPane = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, nativeString("Details"))
@@ -1453,6 +1479,7 @@ class ChatComposerLayoutTest {
   }
 
   @Test
+  @Config(qualifiers = "w360dp-h1000dp-420dpi")
   fun growingViewportHidesJumpWhenTheSameLoadedHistoryFits() {
     val assistantCount = 6
     val viewportHeight = mutableStateOf(400.dp)
@@ -1467,7 +1494,7 @@ class ChatComposerLayoutTest {
       )
       composeRule.onNodeWithContentDescription(nativeString("Jump to latest")).assertIsDisplayed()
 
-      composeRule.runOnIdle { viewportHeight.value = 720.dp }
+      composeRule.runOnIdle { viewportHeight.value = 940.dp }
       composeRule.waitForIdle()
 
       val after = transcript.getUnclippedBoundsInRoot()
@@ -1569,9 +1596,10 @@ class ChatComposerLayoutTest {
   }
 
   @Test
+  @Config(qualifiers = "w360dp-h1000dp-420dpi")
   fun nearFittingHistoryRetiresJumpAfterRepeatedViewportChanges() {
     val assistantCount = 6
-    val viewportHeight = mutableStateOf(720.dp)
+    val viewportHeight = mutableStateOf(940.dp)
     withReaderHistory(assistantCount = assistantCount, viewportHeight = { viewportHeight.value }) {
       val transcript = readerTranscript()
       val contentSpan = assertReaderHistoryFits(assistantCount)
@@ -1762,14 +1790,14 @@ class ChatComposerLayoutTest {
   }
 
   @Test
-  fun thinkingLevelRemainsNamedBesideItsGaugeAtLargeText() {
+  fun thinkingLevelRemainsAccessibleOnItsGaugeAtLargeText() {
     val font = mutableStateOf(1f)
     showChat(fontScale = { font.value })
     openComposer()
-    composeRule.onNodeWithTag("chat-thinking-label", useUnmergedTree = true).assertIsDisplayed().assertTextEquals(nativeString("Low"))
+    composeRule.onNodeWithTag("chat-thinking-gauge", useUnmergedTree = true).assertIsDisplayed()
     assertComposerControlsVisible()
     composeRule.runOnIdle { font.value = 2f }
-    composeRule.onNodeWithTag("chat-thinking-label", useUnmergedTree = true).assertIsDisplayed().assertTextEquals(nativeString("Low"))
+    composeRule.onNodeWithTag("chat-thinking-gauge", useUnmergedTree = true).assertIsDisplayed()
     assertComposerControlsVisible()
   }
 
@@ -2555,7 +2583,7 @@ class ChatComposerLayoutTest {
           if (page == "Context") {
             openContextMenu()
           } else {
-            composeRule.onNodeWithContentDescription(nativeString(page)).performScrollTo()
+            composeRule.onNode(hasContentDescription(nativeString(page)) and hasAnyAncestor(isDialog())).performScrollTo()
           }.assertIsDisplayed().assertHasClickAction()
         val bounds = action.getUnclippedBoundsInRoot()
         assertTrue("Compact settings retain complete control targets", bounds.right - bounds.left >= 36.dp && bounds.bottom - bounds.top >= 48.dp)
@@ -2574,7 +2602,7 @@ class ChatComposerLayoutTest {
         composeRule.onNode(isDialog()).assertIsDisplayed()
         composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, nativeString(if (page == "Context") "Context window" else "Permissions"))).assertIsDisplayed()
         composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).performSemanticsAction(SemanticsActions.Dismiss) { assertTrue(it()) }
-        composeRule.onNode(isDialog()).assertDoesNotExist()
+        if (page == "Permissions") assertAttachmentsThenDismiss() else assertActionsThenDismiss()
         editor.assertTextEquals(edited)
         assertEquals("Compact settings preserve the editor", editorId, editor.fetchSemanticsNode().id)
         assertEquals(TextRange(13), editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
@@ -2774,6 +2802,38 @@ class ChatComposerLayoutTest {
           org.robolectric.shadows.ShadowKeyCharacterMap
             .nativeGetCharacter(ptr, keyCode, metaState)
         }
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "w800dp-h800dp-mdpi")
+  fun modelAndEffortWaitForTheOutgoingKeyboardBeforeMountingTheirWindows() {
+    showChat(viewportWidth = 720.dp, viewportHeight = { 720.dp }, useChatShell = true)
+    for (control in listOf("Model", "Thinking")) {
+      composerEditor().performClick().performTextReplacement("Keep draft")
+      applyChatImeInsets()
+      composeRule.mainClock.autoAdvance = false
+      try {
+        composeRule.onNodeWithContentDescription(nativeString(control)).performClick()
+        composeRule.mainClock.advanceTimeBy(80)
+        composeRule.onNode(isDialog()).assertDoesNotExist()
+        composeRule.runOnIdle {
+          ViewCompat.dispatchApplyWindowInsets(
+            insetView,
+            WindowInsetsCompat
+              .Builder()
+              .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+              .setVisible(WindowInsetsCompat.Type.ime(), false)
+              .build(),
+          )
+        }
+      } finally {
+        composeRule.mainClock.autoAdvance = true
+      }
+      composeRule.onNode(isDialog()).assertIsDisplayed()
+      backFromSheet()
+      composeRule.onNode(isDialog()).assertDoesNotExist()
+      composerEditor().assertTextEquals("Keep draft")
     }
   }
 
@@ -3102,7 +3162,7 @@ class ChatComposerLayoutTest {
       val reviewDialog = checkNotNull(ShadowDialog.getLatestDialog()) as ComponentDialog
       composeRule.runOnIdle { reviewDialog.onBackPressedDispatcher.onBackPressed() }
       composeRule.waitForIdle()
-      composeRule.onNode(isDialog()).assertDoesNotExist()
+      assertActionsThenDismiss()
       openReview()
       val other = model.chatSessions.value.first { it.key != sessionKey }
       composeRule.runOnIdle { model.switchChatSession(other.key, other.ownerAgentId) }
@@ -3263,7 +3323,7 @@ class ChatComposerLayoutTest {
         assertTrue(list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value() > 0f)
       }
       composeRule.runOnIdle { dialog.onBackPressedDispatcher.onBackPressed() }
-      composeRule.onNode(isDialog()).assertDoesNotExist()
+      assertActionsThenDismiss()
       editor.assertTextEquals("branch reading draft")
       assertEquals(editorId, editor.fetchSemanticsNode().id)
       assertEquals(TextRange(2, 7), editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
@@ -3478,7 +3538,7 @@ class ChatComposerLayoutTest {
       assertEquals(JsonPrimitive("main"), read.params["agentId"])
       branchRow(2).assertIsNotEnabled()
       composeRule.runOnIdle { old.onBackPressedDispatcher.onBackPressed() }
-      composeRule.onNode(isDialog()).assertDoesNotExist()
+      assertActionsThenDismiss()
       assertEquals(0, calls.count { it.method == "sessions.branches.switch" })
     }
 
@@ -3506,7 +3566,7 @@ class ChatComposerLayoutTest {
       assertReading()
       branchRow(12).assertIsDisplayed().assertIsEnabled()
       composeRule.runOnIdle { dialog.onBackPressedDispatcher.onBackPressed() }
-      composeRule.onNode(isDialog()).assertDoesNotExist()
+      assertActionsThenDismiss()
       assertDraft()
       assertEquals(0, calls.count { it.method == "sessions.branches.switch" })
     }
@@ -3537,7 +3597,7 @@ class ChatComposerLayoutTest {
       assertReading()
       branchRow(12).assertIsDisplayed().assertIsEnabled()
       composeRule.runOnIdle { dialog.onBackPressedDispatcher.onBackPressed() }
-      composeRule.onNode(isDialog()).assertDoesNotExist()
+      assertActionsThenDismiss()
       assertDraft()
       assertEquals(0, calls.count { it.method == "sessions.branches.switch" })
     }
@@ -3713,7 +3773,7 @@ class ChatComposerLayoutTest {
           controllerFlow<List<ai.openclaw.app.chat.SessionBranch>>("_sessionBranches").value = branches
           dialog.onBackPressedDispatcher.onBackPressed()
         }
-        composeRule.onNode(isDialog()).assertDoesNotExist()
+        assertActionsThenDismiss()
       }
       branchDiagnosticCase = "eligible"
       openBranchSheet(calls)
@@ -3815,7 +3875,7 @@ class ChatComposerLayoutTest {
       original.assertIsSelected()
       composeRule.runOnIdle { dialog.onBackPressedDispatcher.onBackPressed() }
       composeRule.waitForIdle()
-      composeRule.onNode(isDialog()).assertDoesNotExist()
+      assertActionsThenDismiss()
       assertEquals(0, calls.count { it.method == "sessions.branches.switch" })
     }
   }
@@ -4634,6 +4694,7 @@ class ChatComposerLayoutTest {
       composeRule.onNodeWithText(value).performScrollTo().assertIsDisplayed()
     }
     composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).performSemanticsAction(SemanticsActions.Dismiss) { assertTrue(it()) }
+    assertActionsThenDismiss()
     openPermissionPicker()
     val permissionSheet = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).getUnclippedBoundsInRoot()
     assertTrue("Permissions stay inside the native window", permissionSheet.left >= window.left && permissionSheet.right <= window.right && permissionSheet.top >= window.top && permissionSheet.bottom <= window.bottom)
@@ -4642,7 +4703,7 @@ class ChatComposerLayoutTest {
     composeRule.onNode(hasText(nativeString("Full access")) and hasClickAction()).assertIsDisplayed()
     sheetList.performScrollToNode(hasText(nativeString("Back")) and hasClickAction())
     composeRule.onNodeWithText(nativeString("Back")).performClick()
-    composeRule.onNode(isDialog()).assertDoesNotExist()
+    assertAttachmentsThenDismiss()
     composeRule.onNodeWithContentDescription(nativeString("Model")).performClick()
     val modelSheet = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).getUnclippedBoundsInRoot()
     assertTrue("Models stay inside the native window", modelSheet.left >= window.left && modelSheet.right <= window.right && modelSheet.top >= window.top && modelSheet.bottom <= window.bottom)
@@ -4848,6 +4909,7 @@ class ChatComposerLayoutTest {
       composeRule.onNodeWithText(nativeString("Latest model call").uppercase()).assertDoesNotExist()
     }
     composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).performSemanticsAction(SemanticsActions.Dismiss) { dismiss -> assertTrue(dismiss()) }
+    assertActionsThenDismiss()
     composeRule.onNode(isDialog()).assertDoesNotExist()
     assertEquals("Dismissing composer settings must preserve the draft", editorBounds, editor.getUnclippedBoundsInRoot())
     assertComposerControlsVisible(talkActive = true, thinkingLabel = "Ultra")
@@ -5121,9 +5183,9 @@ class ChatComposerLayoutTest {
       width.value = 320.dp
     }
     publishEffort("high")
-    composeRule.onNodeWithTag("chat-thinking-gauge", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("chat-thinking-gauge", useUnmergedTree = true).assertIsDisplayed()
     composeRule.onNodeWithTag("chat-fast-mode-badge", useUnmergedTree = true).assertIsDisplayed()
-    composeRule.onNodeWithTag("chat-thinking-label", useUnmergedTree = true).assertIsDisplayed().assertTextEquals(nativeString("High"))
+    composeRule.onNodeWithContentDescription(nativeString("Thinking")).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "High, Fast mode: On"))
     capture("compact-high")
     publishEffort("high", fastMode = false)
     composeRule.onNodeWithTag("chat-fast-mode-badge", useUnmergedTree = true).assertDoesNotExist()
@@ -5145,7 +5207,7 @@ class ChatComposerLayoutTest {
         """.trimIndent(),
       )
     }
-    composeRule.onNodeWithTag("chat-thinking-label", useUnmergedTree = true).assertIsDisplayed().assertTextEquals(nativeString("Unavailable"))
+    composeRule.onNodeWithTag("chat-thinking-gauge", useUnmergedTree = true).assertDoesNotExist()
     composeRule.onNodeWithTag("chat-fast-mode-badge", useUnmergedTree = true).assertIsDisplayed()
     composeRule.onNodeWithContentDescription(nativeString("Thinking")).assert(
       SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unavailable, Fast mode: On"),
@@ -5193,7 +5255,7 @@ class ChatComposerLayoutTest {
 
     updatePermissions(null, pending = false)
     composeRule.onNodeWithContentDescription(nativeString("Add attachment")).performClick()
-    val permissions = composeRule.onNodeWithContentDescription(nativeString("Permissions"))
+    val permissions = composeRule.onNode(hasContentDescription(nativeString("Permissions")) and hasAnyAncestor(isDialog()))
     permissions.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Policy default"))).performClick()
     composeRule.onNodeWithText(nativeString("Default model")).assertDoesNotExist()
     composeRule.onNode(isPopup()).assertDoesNotExist()
@@ -5209,7 +5271,7 @@ class ChatComposerLayoutTest {
       assertTrue("The dialog must actually be recreated", initialOwner !== recreatedOwner)
       recreatedOwner.onBackPressedDispatcher.onBackPressed()
     }
-    composeRule.onNode(isDialog()).assertDoesNotExist()
+    assertAttachmentsThenDismiss()
     openPermissionPicker()
     composeRule.onNode(hasText(nativeString("Policy default")) and hasClickAction()).performClick()
     composeRule.onNode(isDialog()).assertDoesNotExist()
@@ -5328,7 +5390,7 @@ class ChatComposerLayoutTest {
         composeRule.onNodeWithText(nativeString("Context")).performClick()
       }
       if (page == "Permissions") {
-        composeRule.onNodeWithContentDescription(nativeString("Permissions")).performScrollTo().performClick()
+        composeRule.onNode(hasContentDescription(nativeString("Permissions")) and hasAnyAncestor(isDialog())).performScrollTo().performClick()
       }
       composeRule.waitForIdle()
       val old = checkNotNull(ShadowDialog.getLatestDialog()) as ComponentDialog
@@ -5393,7 +5455,7 @@ class ChatComposerLayoutTest {
       }
       if (page == "Permissions") {
         composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, nativeString("Add attachment"))).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(nativeString("Permissions")).performScrollTo().performClick()
+        composeRule.onNode(hasContentDescription(nativeString("Permissions")) and hasAnyAncestor(isDialog())).performScrollTo().performClick()
         composeRule.runOnIdle {
           old.onBackPressedDispatcher.onBackPressed()
         }
@@ -5424,7 +5486,11 @@ class ChatComposerLayoutTest {
         }
       }
       composeRule.runOnIdle { fresh.onBackPressedDispatcher.onBackPressed() }
-      composeRule.onNode(isDialog()).assertDoesNotExist()
+      when (page) {
+        "Permissions" -> assertAttachmentsThenDismiss()
+        "Context" -> assertActionsThenDismiss()
+        else -> composeRule.onNode(isDialog()).assertDoesNotExist()
+      }
     }
   }
 
@@ -5705,7 +5771,7 @@ class ChatComposerLayoutTest {
     }
     composeRule.onNodeWithText("\$0.0015").performScrollTo().assertIsDisplayed()
     composeRule.runOnIdle { dialog.onBackPressedDispatcher.onBackPressed() }
-    composeRule.onNode(isDialog()).assertDoesNotExist()
+    assertActionsThenDismiss()
     editor.assertTextEquals("IME before selector")
     assertEquals(editorId, editor.fetchSemanticsNode().id)
     assertEquals(TextRange(3, 6), editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
@@ -5798,11 +5864,13 @@ class ChatComposerLayoutTest {
       composeRule.onNode(hasText("GPT-5.2") and hasClickAction()).assertDoesNotExist()
       composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).performSemanticsAction(SemanticsActions.Dismiss) { dismiss -> assertTrue(dismiss()) }
       composeRule.onNodeWithContentDescription(nativeString("Add attachment")).performClick()
-      composeRule.onNodeWithContentDescription(nativeString("Permissions")).assertIsEnabled().performClick()
+      composeRule.onNode(hasContentDescription(nativeString("Permissions")) and hasAnyAncestor(isDialog())).assertIsEnabled().performClick()
       composeRule.onNodeWithText(nativeString("Back")).performClick()
+      assertAttachmentsThenDismiss()
       openContextPicker()
       composeRule.onNodeWithText(nativeString("Latest run tokens").uppercase()).assertIsDisplayed()
       composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).performSemanticsAction(SemanticsActions.Dismiss) { assertTrue(it()) }
+      assertActionsThenDismiss()
       composeRule.onNodeWithContentDescription(nativeString("Thinking")).assertIsEnabled()
 
       composeRule.runOnIdle {
@@ -6004,6 +6072,7 @@ class ChatComposerLayoutTest {
       openContextPicker()
       composeRule.onNodeWithText("24k / 200k · 12%").assertIsDisplayed()
       composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).performSemanticsAction(SemanticsActions.Dismiss) { assertTrue(it()) }
+      assertActionsThenDismiss()
       val longName = "A very long model display name for a narrow screen"
       listOf(1f, 1.5f).forEach { scale ->
         composeRule.runOnIdle { fontScale.value = scale }
@@ -6294,27 +6363,19 @@ class ChatComposerLayoutTest {
 
   @Test
   @Config(qualifiers = "w360dp-h800dp-mdpi")
-  fun composerRestsInOneRowAndOpensItsToolbarOnlyToEditOrSend() {
+  fun composerKeepsItsToolbarAndHeightThroughFocusAndDraftChanges() {
     val viewModel = showChat(viewportHeight = { 640.dp }, useChatShell = true)
     val composer = composeRule.onNodeWithTag("chat-composer-surface")
     val editor = composerEditor()
 
     fun height() = composer.getUnclippedBoundsInRoot().let { (it.bottom - it.top).value }
 
+    val restingHeight = height()
+
     fun assertResting() {
-      assertEquals("The resting composer is one 54dp row", 54f, height(), 0.5f)
-      composeRule.onNodeWithContentDescription(nativeString("Model")).assertDoesNotExist()
-      composeRule.onNodeWithContentDescription(nativeString("Thinking")).assertDoesNotExist()
+      assertEquals("The card retains a steady height", restingHeight, height(), 0.5f)
+      assertComposerControlsVisible(primaryAction = "Stop")
       composeRule.onNodeWithContentDescription(nativeString("Send")).assertDoesNotExist()
-      val field = editor.assertIsDisplayed().getUnclippedBoundsInRoot()
-      val add = composeRule.onNodeWithContentDescription(nativeString("Add attachment")).assertIsDisplayed().getUnclippedBoundsInRoot()
-      val stop =
-        composeRule
-          .onNodeWithContentDescription(nativeString("Stop"))
-          .assertIsDisplayed()
-          .assertHasClickAction()
-          .getUnclippedBoundsInRoot()
-      assertTrue("Every resting control shares the field's row", field.left >= add.right && field.right <= stop.left && field.top >= add.top && field.bottom <= add.bottom)
     }
 
     /** Shows the keyboard, then dismisses it the way Back does. */
@@ -6339,7 +6400,7 @@ class ChatComposerLayoutTest {
     captureComposerProof("v5-composer-resting")
     val editorId = editor.fetchSemanticsNode().id
     editor.performClick()
-    assertTrue("Focus opens the toolbar", height() > 90f)
+    assertEquals("Focus never moves the toolbar", restingHeight, height(), 0.5f)
     assertComposerControlsVisible(primaryAction = "Stop")
     captureComposerProof("v5-composer-open")
     editor.performTextReplacement("Draft")
@@ -6665,7 +6726,7 @@ class ChatComposerLayoutTest {
     showChat(viewportWidth = 320.dp, viewportHeight = { 640.dp })
     updatePermissions("guarded", pending = false)
     composeRule.onNodeWithContentDescription(nativeString("Add attachment")).performClick()
-    val permissions = composeRule.onNodeWithContentDescription(nativeString("Permissions"))
+    val permissions = composeRule.onNode(hasContentDescription(nativeString("Permissions")) and hasAnyAncestor(isDialog()))
     permissions.assertIsEnabled().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Guarded")))
 
     updatePermissions("read-only", pending = true)
@@ -6678,6 +6739,7 @@ class ChatComposerLayoutTest {
     composeRule.onNode(hasText(nativeString("Read only")) and hasClickAction()).assertIsSelected().assertIsEnabled()
     composeRule.onNodeWithText(nativeString("Applying permissions…"), useUnmergedTree = true).assertDoesNotExist()
     composeRule.onNodeWithText(nativeString("Back")).performClick()
+    assertAttachmentsThenDismiss()
     composeRule.onNode(isDialog()).assertDoesNotExist()
     composeRule.onNodeWithContentDescription(nativeString("Add attachment")).performClick()
     permissions.assertIsEnabled().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Read only")))
@@ -7805,6 +7867,59 @@ class ChatComposerLayoutTest {
     return viewModel
   }
 
+  private fun backFromSheet() {
+    composeRule.onNode(isDialog()).assertIsDisplayed()
+    composeRule.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+    composeRule.waitForIdle()
+  }
+
+  private fun assertActionsThenDismiss() {
+    composeRule.onNode(hasText(nativeString("Chat actions")) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+    composeRule.onNode(hasText(nativeString("Context")) and hasClickAction()).assertExists()
+    backFromSheet()
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+  }
+
+  private fun assertAttachmentsThenDismiss() {
+    composeRule.onNode(hasText(nativeString("Gallery")) and hasAnyAncestor(isDialog())).assertExists()
+    backFromSheet()
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+  }
+
+  @Test
+  fun permissionShieldIsDirectButAttachmentPermissionsReturnOneLevel() {
+    showChat()
+    updatePermissions(null, pending = false)
+    for (direct in listOf(true, false)) {
+      for (button in listOf(true, false)) {
+        if (direct) {
+          composeRule.onNodeWithContentDescription(nativeString("Permissions")).assertIsEnabled().performClick()
+        } else {
+          openPermissionPicker()
+        }
+        composeRule.onNodeWithText(nativeString("Back")).assertIsDisplayed()
+        if (button) composeRule.onNodeWithText(nativeString("Back")).performClick() else backFromSheet()
+        if (direct) composeRule.onNode(isDialog()).assertDoesNotExist() else assertAttachmentsThenDismiss()
+      }
+    }
+  }
+
+  @Test
+  fun savedPermissionsBackCannotRestoreAttachmentsAfterReopeningTheSameChat() {
+    showChat()
+    updatePermissions(null, pending = false)
+    openPermissionPicker()
+    val button = composeRule.onNodeWithText(nativeString("Back")).fetchSemanticsNode()
+    val back = checkNotNull(button.config[SemanticsActions.OnClick].action)
+    composeRule.runOnIdle {
+      controllerFlow<Long>("chatSelectionGeneration").value += 2
+      back()
+    }
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+    composeRule.onNodeWithContentDescription(nativeString("Add attachment")).performClick()
+    assertAttachmentsThenDismiss()
+  }
+
   private fun openContextMenu(): SemanticsNodeInteraction {
     if (composeRule.onAllNodesWithContentDescription(nativeString("Chat actions")).fetchSemanticsNodes().isEmpty()) {
       composeRule.onNodeWithContentDescription(nativeString("Details")).performClick()
@@ -7820,14 +7935,13 @@ class ChatComposerLayoutTest {
   private fun openPermissionPicker() {
     composeRule.onNodeWithContentDescription(nativeString("Add attachment")).performClick()
     composeRule
-      .onNodeWithContentDescription(nativeString("Permissions"))
+      .onNode(hasContentDescription(nativeString("Permissions")) and hasAnyAncestor(isDialog()))
       .performScrollTo()
       .assertIsDisplayed()
       .assertIsEnabled()
       .performClick()
   }
 
-  /** The model and effort controls belong to the open composer; focusing the editor reveals them. */
   private fun openComposer() {
     composerEditor().performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
     composeRule.waitForIdle()
@@ -7846,7 +7960,7 @@ class ChatComposerLayoutTest {
     val editor = editorNode.getUnclippedBoundsInRoot()
     assertTrue("Editor must retain a visible line: $editor inside $viewport", editor.bottom > editor.top)
     val compact = composeRule.onAllNodesWithContentDescription(nativeString("Details")).fetchSemanticsNodes().isNotEmpty()
-    composeRule.onNodeWithContentDescription(nativeString("Permissions")).assertDoesNotExist()
+    composeRule.onNodeWithContentDescription(nativeString("Permissions")).assertIsDisplayed()
     composeRule.onNodeWithContentDescription(nativeString("Context")).assertDoesNotExist()
     val settings =
       if (compact) listOf(composeRule.onNodeWithContentDescription(nativeString("Details")).assertIsDisplayed().assertHasClickAction()) else emptyList()
@@ -7857,6 +7971,7 @@ class ChatComposerLayoutTest {
         } +
         listOf(
           composeRule.onNodeWithContentDescription(nativeString("Add attachment")).assertIsDisplayed().assertHasClickAction(),
+          composeRule.onNodeWithContentDescription(nativeString("Permissions")).assertIsDisplayed().assertHasClickAction(),
           composeRule
             .onNodeWithContentDescription(nativeString("Model"))
             .assertIsDisplayed()
@@ -7901,7 +8016,8 @@ class ChatComposerLayoutTest {
       assertTrue("Voice stays before the primary action", voice.right <= it.left)
       assertEquals("Voice and the primary action stay together", voice.top.value, it.top.value, 1f)
     }
-    controlBounds.forEach { bounds ->
+    if (compact) assertTrue("Details stays beside the editor", controlBounds.first().left >= editor.right)
+    controlBounds.drop(settings.size).forEach { bounds ->
       assertTrue("Every toolbar control stays below the full-width editor", bounds.top >= editor.bottom)
     }
     for ((index, first) in controlBounds.withIndex()) {

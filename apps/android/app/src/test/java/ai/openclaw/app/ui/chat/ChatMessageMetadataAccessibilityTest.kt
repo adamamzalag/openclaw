@@ -11,8 +11,10 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +27,37 @@ import org.robolectric.shadows.ShadowDialog
 class ChatMessageMetadataAccessibilityTest {
   @get:Rule
   val composeRule = createComposeRule()
+
+  @Test
+  fun footerOffersOnlyAvailableActionsAndQuotesTheDisplayedText() {
+    val available = mutableStateOf(true)
+    val calls = mutableListOf<String>()
+    composeRule.setContent {
+      ClawDesignTheme {
+        ChatAssistantFooter(
+          agentName = "Molty",
+          timestampMs = System.currentTimeMillis() - 720_000,
+          metadata = emptyList(),
+          text = "Answer",
+          onReply = { calls += it },
+          onToggleListen = if (available.value) ({ calls += "listen" }) else null,
+          listenActive = false,
+          onAddReaction = if (available.value) ({ calls += "react" }) else null,
+        )
+      }
+    }
+    composeRule.onNodeWithText("Molty").assertIsDisplayed()
+    composeRule.onNodeWithText("12m").assertIsDisplayed()
+    for (label in listOf("Reply", "Copy", "Listen", "Add reaction")) {
+      composeRule.onNodeWithContentDescription(label).assertIsDisplayed().performClick()
+    }
+    composeRule.runOnIdle {
+      assertEquals(listOf(quoteChatMessage("Answer"), "listen", "react"), calls)
+      available.value = false
+    }
+    composeRule.onNodeWithContentDescription("Listen").assertDoesNotExist()
+    composeRule.onNodeWithContentDescription("Add reaction").assertDoesNotExist()
+  }
 
   @Test
   fun timestampAnnouncesSheetStateAcrossOpeningDismissalAndReopening() {

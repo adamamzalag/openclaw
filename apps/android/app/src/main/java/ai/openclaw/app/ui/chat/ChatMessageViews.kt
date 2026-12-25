@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
@@ -818,7 +819,7 @@ fun ChatCodeBlock(
             modifier =
               Modifier
                 .fillMaxWidth()
-                .height(400.dp)
+                .height(minOf(400.dp, LocalConfiguration.current.screenHeightDp.dp * 0.4f))
                 .bringIntoViewRequester(requester)
                 .then(viewportAnchor?.modifier ?: Modifier),
           ) {

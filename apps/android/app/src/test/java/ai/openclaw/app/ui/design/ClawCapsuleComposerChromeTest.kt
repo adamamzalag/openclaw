@@ -7,7 +7,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
@@ -45,13 +44,11 @@ class ClawCapsuleComposerChromeTest {
   val composeRule = createComposeRule()
 
   @Test
-  fun openingTheComposerKeepsTheFieldFocusedAndRevealsItsOptions() {
-    val expanded = mutableStateOf(false)
+  fun focusingTheComposerKeepsItsFieldAndOptionsInPlace() {
     val text = mutableStateOf("Draft")
     composeRule.setContent {
       ClawDesignTheme {
         ClawCapsuleComposerChrome(
-          expanded = expanded.value,
           modifier = Modifier.testTag("composer"),
           leading = { ClawCircleIconButton(ClawIcons.Plus, "Add", onClick = {}) },
           trailing = { ClawCircleIconButton(ClawIcons.Mic, "Dictate", onClick = {}) },
@@ -60,15 +57,15 @@ class ClawCapsuleComposerChromeTest {
           BasicTextField(
             value = text.value,
             onValueChange = { text.value = it },
-            modifier = Modifier.testTag("field").onFocusChanged { expanded.value = it.isFocused },
+            modifier = Modifier.testTag("field"),
           )
         }
       }
     }
-    assertEquals(54f, bounds("composer").height, 0.5f)
-    composeRule.onNodeWithText("Opus").assertDoesNotExist()
-    assertTrue(bounds("field").left >= bounds("Add", description = true).right)
-
+    val resting = bounds("composer")
+    val field = bounds("field")
+    composeRule.onNodeWithText("Opus").assertIsDisplayed()
+    assertTrue(field.bottom <= bounds("Add", description = true).top)
     composeRule.onNodeWithTag("field").performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("field").assertIsFocused().performTextInput("ed ")
@@ -83,20 +80,20 @@ class ClawCapsuleComposerChromeTest {
     )
     assertTrue(text.value.contains("Draft") && text.value.contains("ed "))
     assertTrue("Controls move below the open field", bounds("Add", description = true).top >= bounds("field").bottom)
-    assertTrue(bounds("composer").height > 54f)
+    assertEquals(resting, bounds("composer"))
+    assertEquals(field, bounds("field"))
   }
 
   @Test
-  fun theFieldClearsEveryControlOnEveryFrameWhileOpeningAndClosing() {
-    val expanded = mutableStateOf(false)
+  fun theFieldClearsEveryControlOnEveryFrameWhileEditing() {
     val text = mutableStateOf("Draft")
-    showWithOptions(expanded, text)
+    showWithOptions(text)
     composeRule.mainClock.autoAdvance = false
     for (draft in listOf("Draft", "A longer draft that wraps onto several lines before the composer opens")) {
       composeRule.runOnIdle { text.value = draft }
       composeRule.mainClock.advanceTimeByFrame()
       for (opening in listOf(true, false)) {
-        composeRule.runOnIdle { expanded.value = opening }
+        if (opening) composeRule.onNodeWithTag("field").performClick() else composeRule.onNodeWithContentDescription("Options").performClick()
         val positions = mutableSetOf<Pair<Rect, Rect>>()
         repeat(ClawMotion.ExpandDurationMs / 16 + 4) { frame ->
           composeRule.mainClock.advanceTimeByFrame()
@@ -110,8 +107,8 @@ class ClawCapsuleComposerChromeTest {
           }
           positions += frames("composer").single() to field
         }
-        assertTrue("The composer skipped its intermediate frames: $positions", positions.size > 6)
-        assertEquals("Options settle with the composer", if (opening) 1 else 0, frames("Options", description = true).size)
+        assertEquals("Editing must not move the composer or field", 1, positions.size)
+        assertEquals("Options settle with the composer", 1, frames("Options", description = true).size)
       }
     }
   }
@@ -122,10 +119,9 @@ class ClawCapsuleComposerChromeTest {
     val previousScale = Settings.Global.getString(resolver, Settings.Global.ANIMATOR_DURATION_SCALE)
     Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
     try {
-      val expanded = mutableStateOf(false)
-      showWithOptions(expanded, mutableStateOf("Draft"))
+      showWithOptions(mutableStateOf("Draft"))
       composeRule.mainClock.autoAdvance = false
-      composeRule.runOnIdle { expanded.value = true }
+      composeRule.onNodeWithTag("field").performClick()
       repeat(4) {
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
@@ -175,13 +171,11 @@ class ClawCapsuleComposerChromeTest {
   }
 
   private fun showWithOptions(
-    expanded: State<Boolean>,
     text: State<String>,
   ) {
     composeRule.setContent {
       ClawDesignTheme {
         ClawCapsuleComposerChrome(
-          expanded = expanded.value,
           modifier = Modifier.testTag("composer"),
           leading = { ClawCircleIconButton(ClawIcons.Plus, "Add", onClick = {}) },
           trailing = { ClawCircleIconButton(ClawIcons.Mic, "Dictate", onClick = {}) },

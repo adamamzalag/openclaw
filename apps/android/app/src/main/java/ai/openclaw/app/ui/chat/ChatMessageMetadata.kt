@@ -7,6 +7,7 @@ import ai.openclaw.app.ui.design.ClawSheetContainer
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.tabularNumerals
+import ai.openclaw.app.ui.relativeSessionTime
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -63,35 +65,39 @@ internal fun ChatMessageTimestamp(
   timestampMs: Long,
   metadata: List<Pair<String, String>>,
   modifier: Modifier = Modifier,
+  relative: Boolean = false,
 ) {
+  val launchSheet = rememberChatSheetLauncher()
   val locale = LocalConfiguration.current.locales[0]
   var expanded by remember(timestampMs, metadata) { mutableStateOf(false) }
   val date = Date(timestampMs)
-  val label = DateFormat.getTimeInstance(DateFormat.SHORT, locale).format(date)
+  val label = if (relative) relativeSessionTime(timestampMs) else DateFormat.getTimeInstance(DateFormat.SHORT, locale).format(date)
   val absolute = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.LONG, locale).format(date)
   Box(modifier) {
-    Text(
-      text = label,
-      style =
-        ClawTheme.type.caption
-          .copy(lineHeight = 14.sp, fontWeight = FontWeight.Normal)
-          .tabularNumerals(),
-      // Timestamps sit outside the bubble, directly on the canvas.
-      color = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas),
+    Box(
+      contentAlignment = Alignment.CenterStart,
       modifier =
         if (metadata.isEmpty()) {
           Modifier.semantics { contentDescription = absolute }
         } else {
           Modifier
             .sizeIn(minWidth = ClawTheme.spacing.touchTarget, minHeight = ClawTheme.spacing.touchTarget)
-            .clickable(role = Role.Button, onClickLabel = nativeString("Message information")) { expanded = !expanded }
-            .padding(vertical = 8.dp)
+            .clickable(role = Role.Button, onClickLabel = nativeString("Message information")) { launchSheet { expanded = !expanded } }
             .semantics {
               contentDescription = nativeString("Message information for \$timestamp", absolute)
               stateDescription = if (expanded) nativeString("Expanded") else nativeString("Collapsed")
             }
         },
-    )
+    ) {
+      Text(
+        text = label,
+        style =
+          ClawTheme.type.caption
+            .copy(lineHeight = 14.sp, fontWeight = FontWeight.Normal)
+            .tabularNumerals(),
+        color = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas),
+      )
+    }
     if (expanded && metadata.isNotEmpty()) {
       key(LocalDensity.current) {
         ClawSheetContainer(
