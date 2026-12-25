@@ -3662,7 +3662,7 @@ class NodeRuntime internal constructor(
       }
     } else {
       stopMessageSpeech()
-      stopActiveVoiceSession()
+      stopForegroundOnlyVoiceCapture()
       publishNodePresenceAliveBeacon(NodePresenceAliveBeacon.Trigger.Background, throttleRecentSuccess = true)
     }
   }
@@ -4761,7 +4761,9 @@ class NodeRuntime internal constructor(
   ) {
     val suppressionUpdate =
       synchronized(voiceCaptureOwnershipLock) {
-        if (_voiceCaptureMode.value != VoiceCaptureMode.TalkMode || voiceCaptureOwnershipEpoch.get() != ownershipEpoch || !isCurrent()) return
+        // A finished push-to-talk turn advanced the epoch without replacing the call it paused.
+        val superseded = voiceCaptureOwnershipEpoch.get() != ownershipEpoch && talkMode.activePushToTalkCaptureId != null
+        if (_voiceCaptureMode.value != VoiceCaptureMode.TalkMode || superseded || !isCurrent()) return
         talkPttCommandEpoch.incrementAndGet()
         voiceCaptureOwnershipEpoch.incrementAndGet()
         _voiceCaptureMode.value = VoiceCaptureMode.Off
@@ -5086,6 +5088,28 @@ class NodeRuntime internal constructor(
   private fun stopManualVoiceSession() {
     if (_voiceCaptureMode.value != VoiceCaptureMode.ManualMic) return
     setVoiceCaptureMode(VoiceCaptureMode.Off)
+  }
+
+  /** A continuous Talk call outlives the visible app; every other capture ends with it. */
+  private fun stopForegroundOnlyVoiceCapture() {
+    val pttCaptureId =
+      synchronized(voiceCaptureOwnershipLock) {
+        if (_voiceCaptureMode.value == VoiceCaptureMode.TalkMode) {
+          talkPttCommandEpoch.incrementAndGet()
+          talkMode.activePushToTalkCaptureId ?: return
+        } else {
+          null
+        }
+      }
+    if (pttCaptureId == null) {
+      stopActiveVoiceSession()
+      return
+    }
+    // Cancelling the push-to-talk turn hands the microphone back to the call it interrupted.
+    scope.launch {
+      talkMode.cancelPushToTalk(pttCaptureId)
+      finishTalkCaptureIfIdleAfterPreparation(pttCaptureId)
+    }
   }
 
   private fun stopActiveVoiceSession() {

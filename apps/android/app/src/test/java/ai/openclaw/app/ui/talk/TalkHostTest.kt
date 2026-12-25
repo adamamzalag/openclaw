@@ -1,5 +1,6 @@
 package ai.openclaw.app.ui.talk
 
+import ai.openclaw.app.ACTION_RETURN_TO_TALK
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NodeApp
 import ai.openclaw.app.NodeRuntime
@@ -12,6 +13,7 @@ import ai.openclaw.app.voice.TalkChime
 import ai.openclaw.app.voice.TalkModeManager
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -183,6 +185,27 @@ class TalkHostTest {
     awaitUi { ui.onAllNodesWithText("OK").fetchSemanticsNodes().isNotEmpty() }
     ui.onNodeWithText("Talk failed: Realtime provider closed unexpectedly.").assertIsDisplayed()
     ui.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+  }
+
+  @Test
+  fun callNotificationReopensAMinimizedCall() {
+    startTalk()
+    ui.onNodeWithText("Show chat").performClick()
+    ui.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+
+    repeat(2) {
+      ui.runOnUiThread {
+        ReflectionHelpers.callInstanceMethod<Unit>(
+          ui.activity,
+          "onNewIntent",
+          ClassParameter.from(Intent::class.java, Intent(ACTION_RETURN_TO_TALK)),
+        )
+      }
+      ui.onNodeWithTag("talk-full-screen").assertIsDisplayed()
+      ui.onNodeWithText("Show chat").performClick()
+      ui.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+    }
+    assertTrue(model.talkModeEnabled.value)
   }
 
   private fun startTalk() {
