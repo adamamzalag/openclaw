@@ -5,6 +5,7 @@ import ai.openclaw.app.chat.ChatAgentSessionSelectionOwner
 import ai.openclaw.app.chat.ChatCacheScope
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatController
+import ai.openclaw.app.chat.ChatGoalSupport
 import ai.openclaw.app.chat.ChatReactionAccess
 import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionDeletion
@@ -19,6 +20,7 @@ import ai.openclaw.app.chat.MessageSpeechController
 import ai.openclaw.app.chat.MessageSpeechState
 import ai.openclaw.app.chat.OutgoingAttachment
 import ai.openclaw.app.chat.PERSONAL_SESSION_PINS_CAPABILITY
+import ai.openclaw.app.chat.SESSION_GOAL_START_CAPABILITY
 import ai.openclaw.app.chat.SESSION_UNREAD_ACK_CAPABILITY
 import ai.openclaw.app.chat.SelectedTalkTarget
 import ai.openclaw.app.chat.SessionDiffSnapshot
@@ -1346,6 +1348,8 @@ class NodeRuntime internal constructor(
   val sessionDiffAvailable: StateFlow<Boolean> = _sessionDiffAvailable.asStateFlow()
   private val _sessionCompactAvailable = MutableStateFlow(false)
   val sessionCompactAvailable: StateFlow<Boolean> = _sessionCompactAvailable.asStateFlow()
+  private val chatGoalSupportState = MutableStateFlow(ChatGoalSupport())
+  internal val chatGoalSupport: StateFlow<ChatGoalSupport> = chatGoalSupportState.asStateFlow()
   private val chatPermissionSettingsAvailableState = MutableStateFlow(false)
   internal val chatPermissionSettingsAvailable: StateFlow<Boolean> = chatPermissionSettingsAvailableState.asStateFlow()
   private val _sessionCatalogState = MutableStateFlow(SessionCatalogState())
@@ -9553,6 +9557,12 @@ class NodeRuntime internal constructor(
       _sessionCatalogAvailable.value = sessionCatalogAvailableFor(advertisedMethods, _operatorScopes.value)
       _sessionDiffAvailable.value = GatewayMethod.SessionsDiff.rawValue in advertisedMethods
       _sessionCompactAvailable.value = GatewayMethod.SessionsCompact.rawValue in advertisedMethods
+      chatGoalSupportState.update {
+        it.copy(
+          update = GatewayMethod.SessionsGoalUpdate.rawValue in advertisedMethods,
+          clear = GatewayMethod.SessionsGoalClear.rawValue in advertisedMethods,
+        )
+      }
       _desktopObserveAvailable.value = GatewayMethod.DesktopObserve.rawValue in advertisedMethods
       systemAgentChatSupported.value = GatewayMethod.OpenclawChat.rawValue in advertisedMethods
       gatewayMethodsEpoch.update { it + 1 }
@@ -9567,6 +9577,7 @@ class NodeRuntime internal constructor(
   ) {
     synchronized(gatewayMethodsLock) {
       gatewayAdvertisedCapabilities = capabilities
+      chatGoalSupportState.update { it.copy(start = SESSION_GOAL_START_CAPABILITY in capabilities.orEmpty()) }
       pinGrantIfProfileVerified = pinGrant
       // A new hello advertises the row contract, not a verified profile on this socket.
       personalSessionPinAccessState.value =

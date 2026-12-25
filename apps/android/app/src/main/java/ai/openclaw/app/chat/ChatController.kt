@@ -38,6 +38,7 @@ import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.i18n.resolveOptionalNativeText
 import ai.openclaw.app.i18n.verbatimText
 import ai.openclaw.app.nonBlankString
+import ai.openclaw.app.operatorScopesAllowSessionWrite
 import ai.openclaw.app.operatorScopesAllowWrite
 import ai.openclaw.app.parseGatewayModelCatalog
 import ai.openclaw.app.providerQualifiedRef
@@ -101,6 +102,7 @@ private const val CHAT_INPUT_RUN_ID_MAX_CHARS = 256
 private const val MAX_VISIBLE_SIDE_ANSWERS = 32
 private const val SESSION_SCOPED_CHAT_METADATA_CAPABILITY = "session-scoped-chat-metadata"
 private const val SESSION_SCOPED_MODEL_CATALOG_CAPABILITY = "session-scoped-model-catalog"
+private const val GOAL_REQUEST_TIMEOUT_MS = 30_000L
 private val sessionClassificationFields = arrayOf("classification", "accountId", "peerKind", "isMain", "isBackground")
 private val sessionContextUsageFields = arrayOf("totalTokens", "totalTokensFresh", "contextTokens")
 private val sessionSessionUsageFields = arrayOf("inputTokens", "outputTokens", "estimatedCostUsd")
@@ -608,6 +610,12 @@ class ChatController internal constructor(
 
   private val compactingSessionsState = MutableStateFlow<Set<ChatComposerOwner>>(emptySet())
   internal val compactingSessions: StateFlow<Set<ChatComposerOwner>> = compactingSessionsState.asStateFlow()
+
+  private val goalMutationsState = MutableStateFlow<Map<ChatComposerOwner, ChatGoalMutation>>(emptyMap())
+  internal val goalMutations: StateFlow<Map<ChatComposerOwner, ChatGoalMutation>> = goalMutationsState.asStateFlow()
+
+  /** Requests whose outcome is unknown. Repeating the same decision resends the same request. */
+  private val unconfirmedGoalRequests = ConcurrentHashMap<ChatComposerOwner, ChatGoalRequest>()
   private val _errorText = MutableStateFlow<NativeText?>(null)
   val errorText: StateFlow<String?> = _errorText.resolveOptionalNativeText()
 
@@ -2082,6 +2090,106 @@ class ChatController internal constructor(
       SessionCompactResult.Failed(err.message)
     } finally {
       compactingSessionsState.update { it - owner }
+    }
+  }
+
+  /** False when the change was not confirmed; [goalMutations] then says why. The row keeps its last confirmed Goal. */
+  internal suspend fun mutateGoal(
+    owner: ChatComposerOwner,
+    sessionId: String,
+    action: ChatGoalAction,
+  ): Boolean {
+    val snapshot = currentSessionActionSnapshot(owner.sessionKey)?.takeIf { isCurrentComposerOwner(owner) } ?: return false
+    val catalogRevision = currentGatewayCatalogRevision()
+    val saving = ChatGoalMutation(sessionId, action, saving = true)
+    if (goalMutationsState.getAndUpdate { if (it[owner]?.saving == true) it else it + (owner to saving) }[owner]?.saving == true) return false
+    val request =
+      unconfirmedGoalRequests.remove(owner)?.takeIf { it.sessionId == sessionId && it.action == action }
+        ?: ChatGoalRequest(sessionId, action, operationId = UUID.randomUUID().toString(), issuedAtMs = System.currentTimeMillis())
+    var failure: String? = null
+    try {
+      val lease = captureRequestLease(snapshot.gatewayScope) ?: throw GatewayRequestNotEnqueued("not connected")
+
+      // The sheet was drawn earlier; the chat, its Goal, the connection or the grant can change until the frame is queued.
+      fun canDispatch(): Boolean {
+        val row = currentSelectedSession() ?: return false
+        return request.supportedBy(lease) &&
+          catalogRevision == currentGatewayCatalogRevision() &&
+          isCurrentSessionAction(snapshot) &&
+          row.sessionId == sessionId &&
+          row.archived != true &&
+          operatorScopesAllowSessionWrite(reactionAccess.scopes, row.sharingRole) &&
+          action.appliesTo(row.goal) &&
+          (action !is ChatGoalAction.Start || canPerformMessageSessionAction(snapshot))
+      }
+      val response =
+        lease.request(request.method, request.params(snapshot.sessionKey, snapshot.ownerAgentId).toString(), GOAL_REQUEST_TIMEOUT_MS) { enqueue ->
+          synchronized(gatewayScopeApplyLock) {
+            if (!canDispatch()) throw GatewayRequestNotEnqueued("goal change no longer applies")
+            enqueue()
+          }
+        }
+      if (action is ChatGoalAction.Start) {
+        if (parseChatSendAck(json, response).isTerminalFailure) {
+          failure = nativeString("Couldn’t start this goal. Try again.")
+        } else if (isCurrentSessionAction(snapshot)) {
+          // The Goal's first turn is already running; its message and activity come from the Gateway.
+          refreshHistoryForRecovery()
+        }
+      } else {
+        applyGoalReceipt(lease, snapshot, request, json.parseToJsonElement(response).asObjectOrNull())
+      }
+    } catch (err: CancellationException) {
+      unconfirmedGoalRequests[owner] = request
+      goalMutationsState.update { it - owner }
+      throw err
+    } catch (_: GatewayRequestNotEnqueued) {
+      failure = nativeString("The goal was not changed. Check this chat and your connection, then try again.")
+    } catch (err: Exception) {
+      val rejection = (err as? GatewayRequestRejected)?.gatewayError
+      // An unavailable Goal store may already have committed. A refused start is final under its own key.
+      if ((rejection != null && (action is ChatGoalAction.Start || rejection.code != "UNAVAILABLE")) || err is GatewayRequestTooLarge) {
+        failure = rejection?.message?.takeIf(String::isNotBlank) ?: nativeString("Couldn’t save the goal. Try again.")
+      } else {
+        unconfirmedGoalRequests[owner] = request
+        failure = nativeString("Couldn’t confirm the change. Try again to check whether it went through.")
+      }
+    }
+    goalMutationsState.update { if (failure == null) it - owner else it + (owner to saving.copy(saving = false, error = failure)) }
+    refreshSessionsForCurrentWindow()
+    return failure == null
+  }
+
+  internal fun dismissGoalError(owner: ChatComposerOwner) {
+    goalMutationsState.update { if (it[owner]?.saving == false) it - owner else it }
+  }
+
+  private fun applyGoalReceipt(
+    lease: GatewaySession.RequestLease,
+    snapshot: SessionActionSnapshot,
+    request: ChatGoalRequest,
+    receipt: JsonObject?,
+  ) {
+    val goal = parseSessionGoal(receipt?.get("goal"))
+    val goalId = receipt.nonBlankString("goalId")
+    val cleared = request.action is ChatGoalAction.Clear
+    check(
+      receipt.nonBlankString("operationId") == request.operationId &&
+        receipt.nonBlankString("sessionId") == request.sessionId &&
+        request.action.targets(goalId) &&
+        if (cleared) receipt.nonBlankString("status") == "cleared" else goal != null && goal.id == goalId,
+    ) { "Invalid goal response" }
+    // A replayed receipt describes that decision, not the live Goal; the session refresh supplies it.
+    if (receipt?.get("replayed").asBooleanOrNull() == true) return
+    publishGatewayState(lease, { snapshot.gatewayScope == currentCacheScope() }) {
+      val rows = _sessions.value
+      val index =
+        rows.indexOfFirst {
+          it.key == snapshot.sessionKey && it.sessionId == request.sessionId && it.ownerAgentId.equals(snapshot.ownerAgentId, ignoreCase = true) && it.goal?.id == goalId
+        }
+      val row = rows.getOrNull(index) ?: return@publishGatewayState
+      if (goal != null && goal.updatedAt < checkNotNull(row.goal).updatedAt) return@publishGatewayState
+      publishSessions(rows.toMutableList().also { it[index] = row.copy(goal = goal.takeUnless { cleared }, hasGoalMetadata = true) }, invalidateBrowser = false)
     }
   }
 
@@ -9316,6 +9424,8 @@ class ChatController internal constructor(
       outputTokens = obj["outputTokens"].asLongOrNull(),
       hasSessionUsageMetadata = sessionSessionUsageFields.any(obj::containsKey),
       hasRunMetadata = sessionRunFields.any(obj::containsKey),
+      goal = parseSessionGoal(obj["goal"]),
+      hasGoalMetadata = "goal" in obj,
     )
   }
 
@@ -9522,10 +9632,10 @@ class ChatController internal constructor(
     preserveSessionSettings: Boolean = false,
   ): ChatSessionEntry? {
     val thinkingLevel = history.thinkingLevel?.trim()?.takeIf(String::isNotEmpty)
-    // Full sessionInfo is authoritative even when usage is absent after compaction.
+    // Full sessionInfo is authoritative even when usage is absent after compaction, and it omits a cleared Goal.
     // Thinking-only refreshes and partial events must retain their existing usage.
     val info =
-      history.sessionInfo.takeIf { includeSessionInfo }?.copy(hasSessionUsageMetadata = true)
+      history.sessionInfo.takeIf { includeSessionInfo }?.copy(hasSessionUsageMetadata = true, hasGoalMetadata = true)
         ?: thinkingLevel?.let { ChatSessionEntry(key = history.sessionKey, updatedAtMs = null, thinkingLevel = it) }
         ?: return null
     return upsertSessionEntry(
@@ -10805,6 +10915,14 @@ internal fun mergeChatSessionEntry(
     hasSessionUsageMetadata =
       if (replaceSessionUsage) next.hasSessionUsageMetadata else existing.hasSessionUsageMetadata,
     hasRunMetadata = existing.hasRunMetadata || next.hasRunMetadata,
+    // Events clear a Goal with an explicit null. A Goal never outlives the session it was set in.
+    goal =
+      when {
+        next.hasGoalMetadata -> next.goal
+        next.sessionId != null && existing.sessionId != null && next.sessionId != existing.sessionId -> null
+        else -> existing.goal
+      },
+    hasGoalMetadata = existing.hasGoalMetadata || next.hasGoalMetadata,
   )
 }
 

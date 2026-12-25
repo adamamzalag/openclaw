@@ -18,6 +18,7 @@ import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatController
 import ai.openclaw.app.chat.ChatDiffStat
 import ai.openclaw.app.chat.ChatFastMode
+import ai.openclaw.app.chat.ChatGoalAction
 import ai.openclaw.app.chat.ChatHistoryPaging
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatMessageContent
@@ -435,6 +436,8 @@ internal fun ChatScreen(
   val sessionDiffAvailable by viewModel.sessionDiffAvailable.collectAsState()
   val sessionCompactAvailable by viewModel.sessionCompactAvailable.collectAsState()
   val compactingSessions by viewModel.chatCompactingSessions.collectAsState()
+  val goalSupport by viewModel.chatGoalSupport.collectAsState()
+  val goalMutations by viewModel.chatGoalMutations.collectAsState()
   val sessionOwnerAgentId by viewModel.chatSessionOwnerAgentId.collectAsState()
   val mainSessionKey by viewModel.mainSessionKey.collectAsState()
   val gatewayDefaultAgentId by viewModel.gatewayDefaultAgentId.collectAsState()
@@ -1037,6 +1040,16 @@ internal fun ChatScreen(
       ChatSwarmProgress(groups = swarmGroups)
     }
   }
+  val goal = activeSession?.goal
+  val goalSheet = key(chatSelection) { rememberClawSheetController() }
+  var goalParent by remember(chatSelection) { mutableStateOf(ChatSheetParent.None) }
+
+  fun openGoal(parent: ChatSheetParent) {
+    openSheet {
+      goalParent = parent
+      goalSheet.open()
+    }
+  }
   val activityPills =
     buildList {
       if (composerOwnerReady) {
@@ -1064,6 +1077,7 @@ internal fun ChatScreen(
             },
           )
         }
+        goal?.let { add(ClawActivityPill("goal", chatGoalPillLabel(it.status), ChatIcons.Target) { openGoal(ChatSheetParent.None) }) }
       }
     }
   val composerStripVisible = activityPills.isNotEmpty() || chatComposerStripVisible(attachments, dictationState, shareStaging, sendInFlight, progressCard)
@@ -1078,6 +1092,38 @@ internal fun ChatScreen(
   val compactContextVisible = sessionCompactAvailable && operatorScopesAllowAdmin(operatorScopes)
   val compactContextEnabled = composerOwnerReady && healthOk && !gatewayOffline && !sendInFlight && sessionActionsEnabled
   val contextEnabled = composerOwnerReady && gatewayConnectionDisplay.isConnected && operatorScopesAllowRead(operatorScopes)
+  val goalSession = managedSession?.takeIf { it.archived != true }
+  val canStartGoal = goalSession != null && goalSupport.start
+  if (composerOwnerReady && goalSheet.isOpen) {
+    val renderedSelection = chatSelection
+    val mutation = goalMutations[renderedSelection.owner]?.takeIf { it.sessionId == activeSession?.sessionId }
+    CompositionLocalProvider(LocalClawSheetOnCancel provides { restore(goalParent) }) {
+      ChatGoalSheet(
+        controller = goalSheet,
+        info =
+          ChatGoalInfo(
+            goal = goal,
+            canEdit = goalSession != null && goalSupport.update,
+            canStart = canStartGoal,
+            canClear = goalSession != null && goalSupport.clear,
+            busy = !sessionActionsEnabled,
+            saving = mutation?.takeIf { it.saving }?.action,
+            error = mutation?.error,
+          ),
+        submit = { action ->
+          val sessionId = goalSession?.sessionId
+          if (sessionId == null || !viewModel.isCurrentChatSelection(renderedSelection.owner, renderedSelection.generation)) {
+            CompletableDeferred(false)
+          } else {
+            viewModel.mutateChatGoal(renderedSelection.owner, sessionId, action)
+          }
+        },
+        onDismissError = { viewModel.dismissChatGoalError(renderedSelection.owner) },
+        // A new goal starts a reply, so it returns to the chat rather than to the sheet it came from.
+        onDone = { action -> if (action !is ChatGoalAction.Start) restore(goalParent) },
+      )
+    }
+  }
   if (composerOwnerReady && chatInfo.isOpen) {
     // The sheet can outlive the frame that drew it; what it offers belongs to this selection alone.
     val renderedOwner = chatSelection.owner
@@ -1138,6 +1184,16 @@ internal fun ChatScreen(
               }
             },
           onManage = ::manage,
+          goal =
+            if (goal != null || goalSupport.any) {
+              ChatInfoGoal(
+                objective = goal?.objective,
+                canSet = canStartGoal,
+                onOpen = whileSelected { openGoal(ChatSheetParent.ChatInfo) },
+              )
+            } else {
+              null
+            },
         ),
     )
   }
