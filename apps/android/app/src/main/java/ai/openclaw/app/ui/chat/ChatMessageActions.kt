@@ -8,6 +8,7 @@ import ai.openclaw.app.ui.design.ClawActionSheet
 import ai.openclaw.app.ui.design.ClawIconButton
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawSheetAction
+import ai.openclaw.app.ui.design.ClawSheetController
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.rememberClawSheetController
 import android.app.Activity
@@ -97,8 +98,9 @@ internal fun ChatMessageActionHost(
   ) {
     content()
     if (actionsOpen) {
-      MessageActionSheet(
-        onClosed = { actionsOpen = false },
+      ClawActionSheet(
+        controller = rememberOpenChatSheet { actionsOpen = false },
+        title = nativeString("Message actions"),
         groups =
           listOf(
             buildList {
@@ -146,16 +148,13 @@ internal fun ChatMessageActionHost(
 
 /** Mounted only while wanted, so the messages in a transcript do not each watch the window. */
 @Composable
-private fun MessageActionSheet(
-  groups: List<List<ClawSheetAction>>,
-  onClosed: () -> Unit,
-) {
+internal fun rememberOpenChatSheet(onClosed: () -> Unit): ClawSheetController {
   val sheet = rememberClawSheetController()
   LaunchedEffect(sheet) {
     if (sheet.openWhenReady()) snapshotFlow { sheet.isOpen }.first { !it }
     onClosed()
   }
-  ClawActionSheet(controller = sheet, title = nativeString("Message actions"), groups = groups)
+  return sheet
 }
 
 @Composable

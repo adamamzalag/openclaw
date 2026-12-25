@@ -8,7 +8,7 @@ import ai.openclaw.app.providerDisplayName
 import ai.openclaw.app.providerQualifiedRef
 import java.util.Locale
 
-private val modelVersion = Regex("""(?<![0-9])([0-9]{1,2})[-_]([0-9]{1,2})(?![0-9])""")
+private val modelVersion = Regex("""(?<![0-9])([0-9]{1,2})[-_]([0-9]{1,2})(?![0-9A-Za-z])""")
 
 /** Presentation only. Keep provider-qualified references intact for search, selection and writes. */
 internal fun chatModelDisplayName(

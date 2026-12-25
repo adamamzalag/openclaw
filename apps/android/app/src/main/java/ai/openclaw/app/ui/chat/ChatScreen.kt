@@ -3864,7 +3864,7 @@ private fun ChatThinkingLevelPicker(
     modifier =
       Modifier.height(ClawTheme.spacing.touchTarget).widthIn(min = ClawTheme.spacing.touchTarget, max = maxWidth).semantics {
         contentDescription = description
-        stateDescription = chatThinkingChipStateDescription(fastMode, selectedId, options, languageTag)
+        stateDescription = chatThinkingChipStateDescription(fastMode, selectedId, options, languageTag, thinkingSupported)
       },
     shape = CircleShape,
     color = Color.Transparent,
@@ -3874,7 +3874,7 @@ private fun ChatThinkingLevelPicker(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
     ) {
-      if (showGauge) {
+      if (showGauge && thinkingSupported) {
         Box(modifier = Modifier.size(28.dp).testTag("chat-thinking-gauge")) {
           Canvas(modifier = Modifier.matchParentSize()) {
             val radius = size.width * 0.43f
@@ -3924,11 +3924,13 @@ private fun ChatThinkingLevelPicker(
             }
           }
         }
+      } else if (fastMode) {
+        ClawIcon(ChatIcons.Zap, contentDescription = null, modifier = Modifier.testTag("chat-fast-mode-badge"), size = 14.dp, tint = boltColor)
       }
       Text(
-        text = chatThinkingShortLabel(selectedId, options, languageTag),
+        text = if (thinkingSupported) chatThinkingShortLabel(selectedId, options, languageTag) else nativeString("Unavailable"),
         style = ClawTheme.type.caption,
-        color = dialColor,
+        color = if (thinkingSupported) dialColor else ClawTheme.colors.textSubtle,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.widthIn(max = 68.dp).testTag("chat-thinking-label"),
@@ -4722,12 +4724,13 @@ internal fun chatThinkingChipStateDescription(
   thinkingLevel: String,
   thinkingOptions: List<ChatThinkingLevelOption>,
   languageTag: String? = null,
+  thinkingSupported: Boolean = true,
 ): String {
   val normalizedLevel = thinkingLevel.trim().ifEmpty { "off" }
   val selectedOption =
     thinkingOptions.firstOrNull { it.id.trim().equals(normalizedLevel, ignoreCase = true) }
       ?: ChatThinkingLevelOption(id = normalizedLevel, label = normalizedLevel)
-  val selectedLabel = chatThinkingOptionLabel(selectedOption, languageTag)
+  val selectedLabel = if (thinkingSupported) chatThinkingOptionLabel(selectedOption, languageTag) else nativeString("Unavailable")
   val fastModeState =
     if (fastMode) {
       nativeString("On")

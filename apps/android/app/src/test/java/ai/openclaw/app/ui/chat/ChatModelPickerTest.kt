@@ -30,6 +30,14 @@ class ChatModelPickerTest {
   }
 
   @Test
+  fun modelLabelsDistinguishMinorVersionsFromParameterCounts() {
+    assertEquals("Gemma 3 27b It", chatModelDisplayName("gemma-3-27b-it", null))
+    assertEquals("Llama 3 70b Instruct", chatModelDisplayName("llama-3-70b-instruct", null))
+    assertEquals("Claude Opus 5.6", chatModelDisplayName("claude-opus-5-6", null))
+    assertEquals("GPT 6.3", chatModelDisplayName("gpt-6-3", null))
+  }
+
+  @Test
   fun searchRanksExactNamesThenLiteralTermsThenTyposDeterministically() {
     val catalog =
       listOf(

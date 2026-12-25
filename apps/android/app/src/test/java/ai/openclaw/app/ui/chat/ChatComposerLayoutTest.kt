@@ -4928,7 +4928,8 @@ class ChatComposerLayoutTest {
   @Test
   fun fastModeGaugeTracksEffortAndRetainsASeparateFastCue() {
     val direction = mutableStateOf(LayoutDirection.Ltr)
-    showChat(viewportWidth = 360.dp, viewportHeight = { 640.dp }, layoutDirection = { direction.value })
+    val width = mutableStateOf(360.dp)
+    showChat(currentViewportWidth = { width.value }, viewportHeight = { 640.dp }, layoutDirection = { direction.value })
     openComposer()
 
     fun publishEffort(
@@ -5043,6 +5044,41 @@ class ChatComposerLayoutTest {
         SemanticsProperties.StateDescription,
         chatThinkingChipStateDescription(false, "off", listOf(ChatThinkingLevelOption("off", "off"), ChatThinkingLevelOption("high", "high"))),
       ),
+    )
+
+    composeRule.runOnIdle {
+      direction.value = LayoutDirection.Ltr
+      width.value = 320.dp
+    }
+    publishEffort("high")
+    composeRule.onNodeWithTag("chat-thinking-gauge", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("chat-fast-mode-badge", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("chat-thinking-label", useUnmergedTree = true).assertIsDisplayed().assertTextEquals(nativeString("High"))
+    capture("compact-high")
+    publishEffort("high", fastMode = false)
+    composeRule.onNodeWithTag("chat-fast-mode-badge", useUnmergedTree = true).assertDoesNotExist()
+  }
+
+  @Test
+  fun unavailableThinkingDoesNotDisplayOrAnnounceStaleEffort() {
+    showChat()
+    openComposer()
+    composeRule.runOnIdle {
+      controller.handleGatewayEvent(
+        "sessions.changed",
+        """
+        {"reason":"patch","session":{
+          "key":"${AndroidScreenshotFixture.mainSessionKey}",
+          "thinkingLevel":"high","thinkingLevels":[{"id":"off","label":"off"}],
+          "fastMode":true,"effectiveFastMode":true
+        }}
+        """.trimIndent(),
+      )
+    }
+    composeRule.onNodeWithTag("chat-thinking-label", useUnmergedTree = true).assertIsDisplayed().assertTextEquals(nativeString("Unavailable"))
+    composeRule.onNodeWithTag("chat-fast-mode-badge", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithContentDescription(nativeString("Thinking")).assert(
+      SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unavailable, Fast mode: On"),
     )
   }
 

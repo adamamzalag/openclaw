@@ -1114,6 +1114,7 @@
     {"path":"apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatMessageMetadata.kt","kind":"ui-call","surface":"android","id":"native.android.9e79ce84b70600ab","source":"Cache read"},
     {"path":"apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatMessageMetadata.kt","kind":"ui-call","surface":"android","id":"native.android.05964db20c52fe21","source":"Cache write"},
     {"path":"apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatMessageMetadata.kt","kind":"ui-call","surface":"android","id":"native.android.9102441654ca6373","source":"Collapsed"},
+    {"path":"apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatMessageMetadata.kt","kind":"ui-call","surface":"android","id":"native.android.211dca6831b4ae3e","source":"Done"},
     {"path":"apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatMessageMetadata.kt","kind":"ui-call","surface":"android","id":"native.android.59cd93aac9ce42ef","source":"Est. cost"},
     {"path":"apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatMessageMetadata.kt","kind":"ui-call","surface":"android","id":"native.android.b06b2e4506a628ac","source":"Expanded"},
     {"path":"apps/android/app/src/main/java/ai/openclaw/app/ui/chat/ChatMessageMetadata.kt","kind":"ui-call","surface":"android","id":"native.android.260681004bccc031","source":"Input tokens"},
