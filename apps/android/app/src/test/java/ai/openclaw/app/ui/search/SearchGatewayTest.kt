@@ -43,13 +43,20 @@ class SearchGatewayTest {
           if (request.method == "sessions.search") """{"results":[{"sessionKey":"key","snippet":"hello"}]}""" else null
         }
         gateway.connect(methods = setOf("agents.list"))
-        assertTrue(model.searchSessions(id, runtime.gatewayCatalogRevision.value, "hello").isEmpty())
+        assertTrue(model.searchSessions(id, runtime.gatewayCatalogRevision.value, "hello").hits.isEmpty())
         gateway.connect(methods = setOf("agents.list", "sessions.search"))
         val revision = runtime.gatewayCatalogRevision.value
-        assertTrue(model.searchSessions("other", revision, "hello").isEmpty())
-        assertTrue(model.searchSessions(id, revision - 1, "hello").isEmpty())
-        assertTrue(model.searchSessions(id, revision, " h ").isEmpty())
-        assertEquals("hello", model.searchSessions(id, revision, "hello").single().snippet)
+        assertTrue(model.searchSessions("other", revision, "hello").hits.isEmpty())
+        assertTrue(model.searchSessions(id, revision - 1, "hello").hits.isEmpty())
+        assertTrue(model.searchSessions(id, revision, " h ").hits.isEmpty())
+        assertEquals(
+          "hello",
+          model
+            .searchSessions(id, revision, "hello")
+            .hits
+            .single()
+            .snippet,
+        )
         assertEquals(listOf(id), gateway.requests.filter { it.method == "sessions.search" }.map { it.gatewayId })
       } finally {
         store.clear()

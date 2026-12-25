@@ -30,18 +30,14 @@ class SessionSearchTest {
         val fields = Json.parseToJsonElement(params).jsonObject
         assertEquals("ab", fields.getValue("query").jsonPrimitive.content)
         assertEquals(
-          "all",
-          fields
-            .getValue("scope")
-            .jsonObject
-            .getValue("archived")
-            .jsonPrimitive.content,
+          Json.parseToJsonElement("""{"archived":"all","configuredAgentsOnly":true,"excludeSubagents":true,"excludeCron":true,"excludeSystem":true,"excludeDock":true}"""),
+          fields.getValue("scope"),
         )
         payload
       }
-      assertTrue(search(" a ", true).isEmpty())
-      assertTrue(search("abc", false).isEmpty())
-      val hit = search("  ab ", true).single()
+      assertTrue(search(" a ", true).hits.isEmpty())
+      assertTrue(search("abc", false).unavailable)
+      val hit = search("  ab ", true).hits.single()
       assertEquals(listOf("sessions.search"), calls)
       assertEquals("a match", hit.snippet)
       assertEquals("a", hit.session.ownerAgentId)
@@ -51,18 +47,19 @@ class SessionSearchTest {
     }
 
   @Test
-  fun expiredLeasesAndRpcFailuresReturnNoRemoteHits() =
+  fun expiredLeasesDropHitsAndFailuresDifferFromEmptyResults() =
     runBlocking {
+      assertEquals(SessionSearchResult(), searchGatewaySessions("ab", true, { true }) { _, _ -> """{"results":[]}""" })
       var current = true
       assertTrue(
         searchGatewaySessions("ab", true, { current }) { _, _ ->
           current = false
           payload
-        }.isEmpty(),
+        }.hits.isEmpty(),
       )
-      assertTrue(searchGatewaySessions("ab", true, { false }) { _, _ -> throw AssertionError() }.isEmpty())
-      assertTrue(searchGatewaySessions("ab", true, { true }) { _, _ -> error("unavailable") }.isEmpty())
-      assertTrue(searchGatewaySessions("ab", true, { true }) { _, _ -> "broken" }.isEmpty())
+      assertTrue(searchGatewaySessions("ab", true, { false }) { _, _ -> throw AssertionError() }.hits.isEmpty())
+      assertTrue(searchGatewaySessions("ab", true, { true }) { _, _ -> error("unavailable") }.unavailable)
+      assertTrue(searchGatewaySessions("ab", true, { true }) { _, _ -> "broken" }.unavailable)
     }
 
   @Test
@@ -82,6 +79,8 @@ class SessionSearchTest {
     for (family in AppearanceThemeFamily.entries) {
       for (dark in listOf(true, false)) {
         val colors = clawColorsForTheme(dark, family, null)
+        val terms = highlighted("Alpha beta ALPHA", "pha  ALP\tbEta", colors).spanStyles
+        assertEquals(listOf(0 to 5, 6 to 10, 11 to 16), terms.map { it.start to it.end })
         val spans = highlighted("Test a TEST", "test", colors).spanStyles
         assertEquals(listOf(0, 7), spans.map { it.start })
         for (span in spans) {

@@ -17,33 +17,49 @@ internal data class SessionSearchHit(
   val snippet: String?,
 )
 
+internal data class SessionSearchResult(
+  val hits: List<SessionSearchHit> = emptyList(),
+  val unavailable: Boolean = false,
+)
+
 internal suspend fun searchGatewaySessions(
   query: String,
   advertised: Boolean,
   current: () -> Boolean,
   request: suspend (String, String) -> String,
-): List<SessionSearchHit> {
+): SessionSearchResult {
   val term = query.trim()
-  if (!advertised || term.length !in 2..4096 || !current()) return emptyList()
+  if (term.length !in 2..4096 || !current()) return SessionSearchResult()
+  if (!advertised) return SessionSearchResult(unavailable = true)
   val params =
     buildJsonObject {
       put("query", term)
       put("limit", 25)
-      put("scope", buildJsonObject { put("archived", "all") })
+      put(
+        "scope",
+        buildJsonObject {
+          put("archived", "all")
+          put("configuredAgentsOnly", true)
+          put("excludeSubagents", true)
+          put("excludeCron", true)
+          put("excludeSystem", true)
+          put("excludeDock", true)
+        },
+      )
     }
   return try {
     val payload = request("sessions.search", params.toString())
     currentCoroutineContext().ensureActive()
-    if (!current()) emptyList() else parseSessionSearch(payload)
+    if (!current()) SessionSearchResult() else SessionSearchResult(parseSessionSearch(payload))
   } catch (_: Exception) {
     currentCoroutineContext().ensureActive()
-    emptyList()
+    SessionSearchResult(unavailable = true)
   }
 }
 
 // Projected searches return session metadata separately from transcript hits.
 internal fun parseSessionSearch(payload: String): List<SessionSearchHit> {
-  val root = Json.parseToJsonElement(payload) as? JsonObject ?: return emptyList()
+  val root = Json.parseToJsonElement(payload) as? JsonObject ?: error("Invalid session search response")
 
   fun JsonObject.field(vararg names: String): String? = names.firstNotNullOfOrNull { (get(it) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }
 
@@ -56,7 +72,7 @@ internal fun parseSessionSearch(payload: String): List<SessionSearchHit> {
   fun JsonObject.archived() = (get("archived") as? JsonPrimitive)?.booleanOrNull
   val sessions = (root["sessions"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
   val metadata = sessions.groupBy { it.key() }
-  val rows = listOf("results", "matches", "messages").firstNotNullOfOrNull { root[it] as? JsonArray } ?: sessions
+  val rows = listOf("results", "matches", "messages", "sessions").firstNotNullOfOrNull { root[it] as? JsonArray } ?: error("Missing session search results")
   return rows
     .asSequence()
     .filterIsInstance<JsonObject>()

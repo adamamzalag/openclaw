@@ -2616,8 +2616,10 @@ class NodeRuntime internal constructor(
     gatewayId: String,
     revision: Long,
     query: String,
-  ): List<ai.openclaw.app.ui.search.SessionSearchHit> {
-    val lease = operatorSession.captureRequestLease(gatewayId) ?: return emptyList()
+  ): ai.openclaw.app.ui.search.SessionSearchResult {
+    val lease =
+      operatorSession.captureRequestLease(gatewayId) ?: return ai.openclaw.app.ui.search
+        .SessionSearchResult(unavailable = true)
 
     fun current() = lease.isCurrent() && prefs.gatewayRegistry.activeStableId.value == gatewayId && gatewayMethodsEpoch.value == revision
     return withContext(Dispatchers.Default) {
@@ -2634,6 +2636,12 @@ class NodeRuntime internal constructor(
 
   val talkModeEnabled: StateFlow<Boolean>
     get() = talkMode.isEnabled
+
+  val talkStartedAtMs get() = talkMode.startedAtMs
+  val talkSpeakerEnabled get() = talkMode.speakerEnabled
+  val talkConnecting get() = talkMode.connecting
+
+  fun setTalkSpeakerEnabled(enabled: Boolean) = talkMode.setSpeakerEnabled(enabled)
 
   val talkMicrophoneMuted: StateFlow<Boolean>
     get() = talkMode.isMicrophoneMuted

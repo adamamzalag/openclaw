@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,8 +58,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -90,9 +93,11 @@ internal fun talkState(
   speaking: Boolean,
   thinking: Boolean,
   listening: Boolean,
+  connecting: Boolean = false,
 ) = when {
   muted -> TalkState.Muted
   speaking -> TalkState.Speaking
+  connecting -> TalkState.Connecting
   thinking -> TalkState.Thinking
   listening -> TalkState.Listening
   else -> TalkState.Connecting
@@ -184,18 +189,24 @@ internal fun TalkFullScreen(
       BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
         val compact = maxHeight < 212.dp
         Column(
-          Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+          Modifier.verticalScroll(rememberScrollState(), reverseScrolling = true).padding(horizontal = 16.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
           verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 16.dp),
         ) {
           Waveform(state, Modifier.widthIn(max = 236.dp).fillMaxWidth().height(if (compact) 36.dp else 112.dp))
           Text(state.label(), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = ClawTheme.type.display)
           if (!lastWords.isNullOrBlank()) {
-            Text(lastWords, style = ClawTheme.type.reading, color = colors.captionColorOn(colors.canvas), textAlign = TextAlign.Center, maxLines = if (compact) 2 else 4, overflow = TextOverflow.Ellipsis)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+              val style = ClawTheme.type.reading
+              val tail = lastWords.trimEnd().takeLast(400)
+              val layout = rememberTextMeasurer().measure(tail, style, constraints = Constraints(maxWidth = constraints.maxWidth))
+              val start = layout.getLineStart((layout.lineCount - if (compact) 2 else 4).coerceAtLeast(0))
+              Text(tail.substring(start), Modifier.fillMaxWidth(), style = style, color = colors.captionColorOn(colors.canvas), textAlign = TextAlign.Center)
+            }
           }
         }
       }
-      Row(Modifier.widthIn(max = 460.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Top) {
+      Row(Modifier.widthIn(max = 640.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Top) {
         Control(
           if (muted) ClawIcons.MicOff else ClawIcons.Mic,
           if (muted) nativeString("Unmute") else nativeString("Mute"),
@@ -224,7 +235,7 @@ internal fun TalkFullScreen(
 }
 
 @Composable
-private fun Control(
+private fun RowScope.Control(
   icon: ImageVector,
   label: String,
   selected: Boolean?,
@@ -239,14 +250,14 @@ private fun Control(
       Modifier.toggleable(selected, role = Role.Switch) { action() }
     }
   Column(
-    Modifier.widthIn(min = 60.dp, max = 72.dp).then(interaction).semantics { if (state != null) stateDescription = state },
+    Modifier.weight(1f).then(interaction).semantics { if (state != null) stateDescription = state },
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     Box(Modifier.size(60.dp).background(if (selected == true) colors.text else colors.fill, CircleShape), contentAlignment = Alignment.Center) {
       ClawIcon(icon, null, size = 24.dp, tint = if (selected == true) colors.canvas else colors.text)
     }
-    Text(label, style = ClawTheme.type.rowCaption, textAlign = TextAlign.Center)
+    Text(label, style = ClawTheme.type.rowCaption, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
   }
 }
 

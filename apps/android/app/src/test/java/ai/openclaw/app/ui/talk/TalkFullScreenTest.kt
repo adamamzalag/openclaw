@@ -5,6 +5,8 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -37,6 +39,33 @@ class TalkFullScreenTest {
     assertEquals(TalkState.Connecting, talkState(false, false, false, false))
     assertEquals("2:14", talkTime(134_100))
     assertEquals("0:00", talkTime(-3))
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w640dp-h360dp-mdpi")
+  fun doubleScaleLandscapeKeepsControlsOnOneLineAndLatestWordsVisible() {
+    val text = "Older words ".repeat(60) + "latest words"
+    ui.setContent {
+      DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) {
+        ClawDesignTheme {
+          TalkFullScreen("Call", SystemClock.elapsedRealtime(), TalkState.Muted, text, true, {}, {}, {}, {}, {})
+        }
+      }
+    }
+    for (label in listOf("Unmute", "Speaker", "Camera", "End", "latest words")) {
+      val layouts = mutableListOf<TextLayoutResult>()
+      ui.onNodeWithText(label, substring = label == "latest words", useUnmergedTree = true).assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+      val layout = layouts.single()
+      if (label == "latest words") {
+        val visible = layout.layoutInput.text.text
+        assertTrue(visible.endsWith(label))
+        assertTrue(layout.lineCount <= 2)
+        assertTrue(!layout.hasVisualOverflow)
+      } else {
+        assertEquals(1, layout.lineCount)
+        assertTrue(label, !layout.isLineEllipsized(0))
+      }
+    }
   }
 
   @Test

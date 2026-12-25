@@ -773,6 +773,12 @@ class MainViewModel internal constructor(
   ) = ensureRuntime().searchSessions(gatewayId, revision, query)
 
   val talkModeEnabled: StateFlow<Boolean> = runtimeState(initial = false) { it.talkModeEnabled }
+  val talkStartedAtMs: StateFlow<Long> = runtimeState(initial = 0L) { it.talkStartedAtMs }
+  val talkSpeakerEnabled: StateFlow<Boolean> = runtimeState(initial = true) { it.talkSpeakerEnabled }
+  val talkConnecting: StateFlow<Boolean> = runtimeState(initial = false) { it.talkConnecting }
+
+  fun setTalkSpeakerEnabled(enabled: Boolean) = ensureRuntime().setTalkSpeakerEnabled(enabled)
+
   val talkMicrophoneMuted: StateFlow<Boolean> = runtimeState(initial = false) { it.talkMicrophoneMuted }
   val talkModeListening: StateFlow<Boolean> = runtimeState(initial = false) { it.talkModeListening }
   val talkModeSpeaking: StateFlow<Boolean> = runtimeState(initial = false) { it.talkModeSpeaking }

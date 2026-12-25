@@ -3,19 +3,19 @@ package ai.openclaw.app.ui.talk
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.chat.SelectedTalkTarget
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.ui.chat.LiveCameraDialog
 import ai.openclaw.app.ui.chat.chatHeaderSessionTitle
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import android.widget.Toast
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -28,7 +28,64 @@ internal fun currentTalkState(viewModel: MainViewModel): TalkState {
   val speaking by viewModel.talkModeSpeaking.collectAsState()
   val thinking by viewModel.talkAwaitingAgent.collectAsState()
   val listening by viewModel.talkModeListening.collectAsState()
-  return talkState(muted, speaking, thinking, listening)
+  val connecting by viewModel.talkConnecting.collectAsState()
+  return talkState(muted, speaking, thinking, listening, connecting)
+}
+
+internal class TalkLauncher(
+  val starting: Boolean,
+  val cameraOpen: Boolean,
+  val toggle: () -> Unit,
+)
+
+@Composable
+internal fun rememberTalkLauncher(
+  viewModel: MainViewModel,
+  onToggleRelay: () -> Unit,
+): TalkLauncher {
+  val scope = rememberCoroutineScope()
+  val relay by rememberUpdatedState(onToggleRelay)
+  var starting by remember { mutableStateOf(false) }
+  var camera by remember { mutableStateOf<SelectedTalkTarget?>(null) }
+  camera?.let { target -> TalkCamera(viewModel, target) { camera = null } }
+  return TalkLauncher(starting, camera != null) {
+    if (!starting && camera == null) {
+      if (viewModel.talkModeEnabled.value) {
+        relay()
+      } else {
+        val target = viewModel.selectedTalkTarget()
+        starting = true
+        scope.launch {
+          try {
+            if (viewModel.shouldStartWebRtcTalk(target)) camera = target else relay()
+          } catch (error: CancellationException) {
+            throw error
+          } catch (_: Exception) {
+            viewModel.showTalkSetupMessage(nativeText("Could not load Talk configuration. Check the selected Gateway and try again."))
+          } finally {
+            starting = false
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun TalkCamera(
+  viewModel: MainViewModel,
+  target: SelectedTalkTarget,
+  dismiss: () -> Unit,
+) {
+  val connected by viewModel.isConnected.collectAsState()
+  val gateway by viewModel.activeGatewayStableId.collectAsState()
+  val selection by viewModel.chatSelectionGeneration.collectAsState()
+  val key by viewModel.chatSessionKey.collectAsState()
+  val owner by viewModel.chatSessionOwnerAgentId.collectAsState()
+  LaunchedEffect(connected, gateway, selection, key, owner, target) {
+    if (!connected || target != viewModel.selectedTalkTarget()) dismiss()
+  }
+  key(target) { LiveCameraDialog(viewModel, target, onDismiss = dismiss) }
 }
 
 @Composable
@@ -42,19 +99,12 @@ internal fun TalkHost(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   var camera by remember { mutableStateOf<SelectedTalkTarget?>(null) }
-  camera?.let { target ->
-    val connected by viewModel.isConnected.collectAsState()
-    val key by viewModel.chatSessionKey.collectAsState()
-    LaunchedEffect(connected, key) {
-      if (!connected || target != viewModel.selectedTalkTarget()) camera = null
-    }
-    LiveCameraDialog(viewModel, target) { camera = null }
-  }
+  camera?.let { target -> TalkCamera(viewModel, target) { camera = null } }
   if (!enabled) return
   val target = rememberSaveable { viewModel.selectedTalkTarget() }
   val entries by viewModel.talkConversation.collectAsState()
   val previous = rememberSaveable { entries.lastOrNull { it.text.isNotBlank() }?.id.orEmpty() }
-  val route = rememberSpeakerRoute()
+  val speaker by viewModel.talkSpeakerEnabled.collectAsState()
   if (!expanded) return
   val sessions by viewModel.chatSessions.collectAsState()
   val active = sessions.firstOrNull { it.key == target.selectedKey } ?: sessions.firstOrNull { it.key == target.callKey }
@@ -86,11 +136,11 @@ internal fun TalkHost(
         .lastOrNull { it.text.isNotBlank() }
         ?.takeUnless { it.id == previous }
         ?.text
-        ?.takeLast(400) ?: transcript?.takeLast(400),
-    speaker = route.enabled,
+        ?: transcript,
+    speaker = speaker,
     onShowChat = onShowChat,
     onMute = { viewModel.setTalkMicrophoneMuted(!muted) },
-    onSpeaker = route.toggle,
+    onSpeaker = { viewModel.setTalkSpeakerEnabled(!speaker) },
     onCamera = {
       scope.launch {
         try {
@@ -105,39 +155,4 @@ internal fun TalkHost(
     },
     onEnd = { viewModel.setTalkModeEnabled(false) },
   )
-}
-
-private data class SpeakerRoute(
-  val enabled: Boolean,
-  val toggle: () -> Unit,
-)
-
-// Playback enablement is independent of where Android routes a real-time call.
-@Composable
-private fun rememberSpeakerRoute(): SpeakerRoute {
-  val context = LocalContext.current
-  val manager = remember(context) { context.getSystemService(AudioManager::class.java) }
-  var speaker by remember(manager) { mutableStateOf(manager.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) }
-  var selectedId by remember(manager) { mutableStateOf<Int?>(null) }
-  DisposableEffect(manager) {
-    val listener =
-      AudioManager.OnCommunicationDeviceChangedListener { device ->
-        speaker = device?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-      }
-    manager.addOnCommunicationDeviceChangedListener(context.mainExecutor, listener)
-    onDispose {
-      manager.removeOnCommunicationDeviceChangedListener(listener)
-      if (selectedId != null && manager.communicationDevice?.id == selectedId) manager.clearCommunicationDevice()
-    }
-  }
-  return SpeakerRoute(speaker) {
-    val type = if (speaker) AudioDeviceInfo.TYPE_BUILTIN_EARPIECE else AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-    val device = manager.availableCommunicationDevices.firstOrNull { it.type == type }
-    if (device != null && runCatching { manager.setCommunicationDevice(device) }.getOrDefault(false)) {
-      selectedId = device.id
-      speaker = manager.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-    } else {
-      Toast.makeText(context, nativeString("Audio route unavailable"), Toast.LENGTH_SHORT).show()
-    }
-  }
 }

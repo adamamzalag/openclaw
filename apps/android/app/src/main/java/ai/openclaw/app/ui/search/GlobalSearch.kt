@@ -19,6 +19,7 @@ import ai.openclaw.app.ui.design.rowBackground
 import ai.openclaw.app.ui.isActiveMemorySessionKey
 import ai.openclaw.app.ui.sessionListSubtitle
 import ai.openclaw.app.ui.sessionPresentationTitle
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -108,18 +109,19 @@ internal fun GlobalSearch(
   connected: Boolean,
   desktopObserveAvailable: Boolean,
   providerSubtitle: String,
-  search: suspend (String, Long, String) -> List<SessionSearchHit>,
+  search: suspend (String, Long, String) -> SessionSearchResult,
   onDismiss: () -> Unit,
   onOpen: (CommandAction) -> Unit,
   onOpenSession: (String, String?) -> Unit,
 ) {
+  BackHandler(onBack = onDismiss)
   var query by rememberSaveable { mutableStateOf("") }
   var scope by rememberSaveable { mutableStateOf(Scope.All) }
   val term = query.trim()
   val includeMessages = scope == Scope.All || scope == Scope.Messages
   val remote = connected && gatewayId != null && includeMessages && term.length in 2..4096
   // Each generation owns a distinct state cell, including A -> B -> A and reconnects.
-  val hits = remember(gatewayId, revision, term, remote) { mutableStateOf<List<SessionSearchHit>?>(null) }
+  val hits = remember(gatewayId, revision, term, remote) { mutableStateOf<SessionSearchResult?>(null) }
   val latestSearch by rememberUpdatedState(search)
   LaunchedEffect(hits) {
     if (!remote) return@LaunchedEffect
@@ -128,12 +130,12 @@ internal fun GlobalSearch(
       try {
         latestSearch(gatewayId, revision, term)
       } catch (_: Exception) {
-        emptyList()
+        SessionSearchResult(unavailable = true)
       }
     currentCoroutineContext().ensureActive()
     hits.value = response
   }
-  val results = hits.value.orEmpty()
+  val results = hits.value?.hits.orEmpty()
 
   fun local(row: ChatSessionEntry) = sessions.singleOrNull { it.key == row.key && (row.ownerAgentId == null || row.ownerAgentId == it.ownerAgentId) }
 
@@ -205,6 +207,8 @@ internal fun GlobalSearch(
           }
           if (remote && hits.value == null) {
             item { Heading(nativeString("Searching messages")) }
+          } else if (remote && hits.value?.unavailable == true) {
+            item { Heading(nativeString("Message search unavailable")) }
           } else if (threads.isEmpty() && messages.isEmpty() && pages.isEmpty()) {
             item {
               Heading(
@@ -237,11 +241,24 @@ internal fun highlighted(
     append(value)
     if (term.isBlank()) return@buildAnnotatedString
     val match = SpanStyle(color = colors.text, background = colors.fill, fontWeight = FontWeight.SemiBold)
-    var index = value.indexOf(term, ignoreCase = true)
-    while (index >= 0) {
-      addStyle(match, index, index + term.length)
-      index = value.indexOf(term, index + term.length, ignoreCase = true)
+    val ranges = mutableListOf<IntRange>()
+    for (word in term.split(Regex("\\s+")).filter(String::isNotEmpty).distinct()) {
+      var index = value.indexOf(word, ignoreCase = true)
+      while (index >= 0) {
+        ranges += index until index + word.length
+        index = value.indexOf(word, index + 1, ignoreCase = true)
+      }
     }
+    var merged: IntRange? = null
+    for (range in ranges.sortedBy { it.first }) {
+      if (merged != null && range.first <= merged.last) {
+        merged = merged.first..maxOf(merged.last, range.last)
+      } else {
+        merged?.let { addStyle(match, it.first, it.last + 1) }
+        merged = range
+      }
+    }
+    merged?.let { addStyle(match, it.first, it.last + 1) }
   }
 
 @Composable

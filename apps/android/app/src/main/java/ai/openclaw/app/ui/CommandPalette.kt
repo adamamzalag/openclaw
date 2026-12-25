@@ -28,8 +28,8 @@ internal fun CommandPalette(
   val models by viewModel.providerModelCatalog.collectAsState()
   val providers by viewModel.modelAuthProviders.collectAsState()
   val desktopObserveAvailable by viewModel.desktopObserveAvailable.collectAsState()
-  val gatewayId by viewModel.activeGatewayStableId.collectAsState()
-  val revision by viewModel.gatewayCatalogRevision.collectAsState()
+  val gatewayId = viewModel.activeGatewayStableId.collectAsState().value
+  val revision = viewModel.gatewayCatalogRevision.collectAsState().value
   key(gatewayId) {
     GlobalSearch(
       sessions = sessions,

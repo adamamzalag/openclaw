@@ -28,6 +28,7 @@ internal class AndroidAudioInputSession private constructor(
   private val audioManager: AudioManager,
   private val audioRecord: AudioRecord,
   private val communicationAudio: RealtimeCommunicationAudio?,
+  private var speakerEnabled: Boolean?,
   private val isCurrent: () -> Boolean,
   private val preferredInputKey: String?,
   private val onAppliedPreferredDeviceChanged: (String?) -> Unit,
@@ -45,6 +46,7 @@ internal class AndroidAudioInputSession private constructor(
       onAppliedPreferredDeviceChanged: (String?) -> Unit = {},
       setPreferredDevice: ((AudioDeviceInfo?) -> Boolean)? = null,
       communication: Boolean = false,
+      speakerEnabled: Boolean? = null,
       isCurrent: () -> Boolean = { true },
       onFocusLost: () -> Unit = {},
     ): AndroidAudioInputSession {
@@ -82,6 +84,7 @@ internal class AndroidAudioInputSession private constructor(
         audioManager = audioManager,
         audioRecord = audioRecord,
         communicationAudio = communicationAudio,
+        speakerEnabled = speakerEnabled,
         isCurrent = isCurrent,
         preferredInputKey = preferredDeviceKey,
         onAppliedPreferredDeviceChanged = onAppliedPreferredDeviceChanged,
@@ -212,6 +215,14 @@ internal class AndroidAudioInputSession private constructor(
     }
   }
 
+  fun setSpeakerEnabled(enabled: Boolean) {
+    synchronized(lock) {
+      if (closed || communicationAudio == null || speakerEnabled == enabled) return
+      speakerEnabled = enabled
+      refreshRouteSafely()
+    }
+  }
+
   private fun refreshRoute() {
     synchronized(lock) {
       if (closed || !isCurrent()) return
@@ -239,18 +250,25 @@ internal class AndroidAudioInputSession private constructor(
       } else {
         selectCommunicationDevice(available, preferredInput)
       }
-    // Communication mode defaults to the earpiece. Keep a connected external output, otherwise
-    // request the built-in loudspeaker so hands-free Talk remains hands-free.
     val communicationDevice =
-      bluetoothDevice ?: if (communicationAudio != null) {
-        available.firstOrNull { it.type in externalCommunicationOutputs }
-          ?: available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-      } else {
-        null
+      when {
+        communicationAudio == null -> {
+          bluetoothDevice
+        }
+
+        speakerEnabled == true -> {
+          available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        }
+
+        else -> {
+          val fallback = if (speakerEnabled == false) AudioDeviceInfo.TYPE_BUILTIN_EARPIECE else AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+          bluetoothDevice ?: available.firstOrNull { it.type in externalCommunicationOutputs }
+            ?: available.firstOrNull { it.type == fallback }
+        }
       }
     val communicationSelected = bluetoothCommunicationRoute.update(audioManager, communicationRouteOwner, communicationDevice, isCurrent)
-    requestedCommunicationDevice = bluetoothDevice.takeIf { communicationSelected }
-    val input = preferredInput ?: selectBluetoothInput(inputs, requestedInput, requestedCommunicationDevice)
+    requestedCommunicationDevice = bluetoothDevice.takeIf { communicationSelected && communicationDevice == bluetoothDevice }
+    val input = preferredInput ?: if (speakerEnabled == true) null else selectBluetoothInput(inputs, requestedInput, requestedCommunicationDevice)
     if (sameDevice(requestedInput, input) && sameDevice(selectedInput, input)) return true
     requestedInput = input
     return if (setPreferredDevice(input)) {

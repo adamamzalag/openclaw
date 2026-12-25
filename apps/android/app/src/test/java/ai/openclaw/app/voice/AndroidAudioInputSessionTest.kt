@@ -106,6 +106,35 @@ class AndroidAudioInputSessionTest {
   }
 
   @Test
+  fun speakerPreferenceSurvivesAddingAndRemovingHeadsets() {
+    val speaker = audioDevice(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+    val ear = audioDevice(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
+    for (type in listOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)) {
+      val headset = audioDevice(type)
+      val mic = audioDevice(type)
+      shadowAudioManager.setAvailableCommunicationDevices(listOf(ear, speaker, headset))
+      AndroidAudioInputSession.open(context, 24_000, 4_800, communication = true, speakerEnabled = true).use { input ->
+        assertEquals(speaker, audioManager.communicationDevice)
+        input.setSpeakerEnabled(false)
+        assertEquals(headset, audioManager.communicationDevice)
+        shadowAudioManager.setInputDevices(listOf(mic))
+        shadowAudioManager.setAvailableCommunicationDevices(listOf(ear, speaker))
+        shadowAudioManager.removeInputDevice(mic, true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(ear, audioManager.communicationDevice)
+        shadowAudioManager.setAvailableCommunicationDevices(listOf(ear, speaker, headset))
+        shadowAudioManager.addInputDevice(mic, true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(headset, audioManager.communicationDevice)
+        input.setSpeakerEnabled(true)
+        shadowAudioManager.removeInputDevice(mic, true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(speaker, audioManager.communicationDevice)
+      }
+    }
+  }
+
+  @Test
   fun communicationCaptureKeepsLineAndHdmiOutputsInsteadOfForcingTheSpeaker() {
     val sinkTypes = listOf(AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE, AudioDeviceInfo.TYPE_HDMI)
     val selectedTypes =

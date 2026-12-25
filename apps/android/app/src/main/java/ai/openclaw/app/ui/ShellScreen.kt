@@ -42,7 +42,8 @@ import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.tabularNumerals
 import ai.openclaw.app.ui.sessions.SessionTreeEntry
 import ai.openclaw.app.ui.talk.TalkHost
-import android.os.SystemClock
+import ai.openclaw.app.ui.talk.TalkReturnPill
+import ai.openclaw.app.ui.talk.currentTalkState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -61,9 +62,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -139,8 +140,8 @@ fun ShellScreen(
     val talkActive by viewModel.talkModeEnabled.collectAsState()
     var startTalkRequested by remember { mutableStateOf(false) }
     var showTranscript by rememberSaveable(talkActive) { mutableStateOf(false) }
-    val talkStarted = rememberSaveable(talkActive) { SystemClock.elapsedRealtime() }
-    val talkExpanded = talkActive && (!showTranscript || nav.activeTab != Tab.Chat)
+    val talkStarted by viewModel.talkStartedAtMs.collectAsState()
+    val talkExpanded = talkActive && !showTranscript
     val focus = LocalFocusManager.current
     LaunchedEffect(talkExpanded) {
       if (talkExpanded) {
@@ -243,10 +244,6 @@ fun ShellScreen(
         nav.back()
       }
 
-      BackHandler(enabled = commandOpen) {
-        commandOpen = false
-      }
-
       val keyboardController = LocalSoftwareKeyboardController.current
 
       @OptIn(ExperimentalLayoutApi::class)
@@ -294,126 +291,133 @@ fun ShellScreen(
             sidebarBand = foldBounds.sidebarBand,
             gesturesEnabled = !talkExpanded && !sidebarRowDragging,
             drawerContent = {
-              GlobalSearchEntry("drawer-global-search", { commandOpen = true }) {
-                OpenClawSidebar(
-                  viewModel = viewModel,
-                  agents = gatewayAgents,
-                  selectedAgentId = selectedAgentId,
-                  sessions = chatSessions,
-                  activeSessionKey = chatSessionKey,
-                  activeDestination = activeSidebarDestination,
-                  connection = gatewayConnectionDisplay,
-                  visible =
-                    !commandOpen && pendingTrust == null &&
-                      (permanentSidebar || sidebarDrawerState.isOpen || sidebarDrawerState.targetValue == DrawerValue.Open),
-                  showCloseButton = !permanentSidebar,
-                  onClose = closeSidebar,
-                  onDragActiveChange = { sidebarRowDragging = it },
-                  onNewSession = {
-                    viewModel.startNewChat(worktree = false)
-                    openChat()
-                  },
-                  onSelectAgent = { agentId ->
-                    viewModel.selectChatAgent(agentId)
-                    openChat()
-                  },
-                  onSelectSession = { session ->
-                    viewModel.switchChatSession(session.key, session.ownerAgentId)
-                    openChat()
-                  },
-                  onSelectCatalogSession = { session ->
-                    viewModel.continueSessionCatalogEntry(session) { continued ->
-                      if (continued) openChat()
-                    }
-                  },
-                  onCreateCatalogSession = { catalogId ->
-                    openChat()
-                    viewModel.createSessionCatalogEntry(catalogId)
-                  },
-                  onSelectDestination = selectSidebarDestination,
-                  onOpenChat = openChat,
-                )
-              }
+              OpenClawSidebar(
+                onOpenCommand = { commandOpen = true },
+                viewModel = viewModel,
+                agents = gatewayAgents,
+                selectedAgentId = selectedAgentId,
+                sessions = chatSessions,
+                activeSessionKey = chatSessionKey,
+                activeDestination = activeSidebarDestination,
+                connection = gatewayConnectionDisplay,
+                visible =
+                  !commandOpen && pendingTrust == null &&
+                    (permanentSidebar || sidebarDrawerState.isOpen || sidebarDrawerState.targetValue == DrawerValue.Open),
+                showCloseButton = !permanentSidebar,
+                onClose = closeSidebar,
+                onDragActiveChange = { sidebarRowDragging = it },
+                onNewSession = {
+                  viewModel.startNewChat(worktree = false)
+                  openChat()
+                },
+                onSelectAgent = { agentId ->
+                  viewModel.selectChatAgent(agentId)
+                  openChat()
+                },
+                onSelectSession = { session ->
+                  viewModel.switchChatSession(session.key, session.ownerAgentId)
+                  openChat()
+                },
+                onSelectCatalogSession = { session ->
+                  viewModel.continueSessionCatalogEntry(session) { continued ->
+                    if (continued) openChat()
+                  }
+                },
+                onCreateCatalogSession = { catalogId ->
+                  openChat()
+                  viewModel.createSessionCatalogEntry(catalogId)
+                },
+                onSelectDestination = selectSidebarDestination,
+                onOpenChat = openChat,
+              )
             },
           ) {
-            when (nav.activeTab) {
-              Tab.Overview -> {
-                OverviewScreen(
-                  viewModel = viewModel,
-                  showSidebarButton = !permanentSidebar,
-                  onOpenSidebar = openSidebar,
-                  onSelectTab = nav::selectTab,
-                  onTalk = {
-                    nav.selectTab(Tab.Chat)
-                    showTranscript = false
-                    startTalkRequested = !talkActive
-                  },
-                  onOpenSettingsRoute = nav::openSettingsRoute,
-                  onOpenCommand = { commandOpen = true },
-                )
-              }
+            Column(Modifier.fillMaxSize()) {
+              Box(Modifier.weight(1f)) {
+                when (nav.activeTab) {
+                  Tab.Overview -> {
+                    OverviewScreen(
+                      viewModel = viewModel,
+                      showSidebarButton = !permanentSidebar,
+                      onOpenSidebar = openSidebar,
+                      onSelectTab = nav::selectTab,
+                      onTalk = {
+                        nav.selectTab(Tab.Chat)
+                        showTranscript = false
+                        startTalkRequested = !talkActive
+                      },
+                      onOpenSettingsRoute = nav::openSettingsRoute,
+                      onOpenCommand = { commandOpen = true },
+                    )
+                  }
 
-              Tab.Chat -> {
-                UnifiedChatShellScreen(
-                  viewModel = viewModel,
-                  tabletopPanes = foldBounds.tabletop,
-                  features = features,
-                  showSidebarButton = !permanentSidebar,
-                  onOpenSidebar = openSidebar,
-                  onOpenDashboard = nav::openSessionDashboard,
-                  onOpenGatewaySettings = { nav.openSettingsRoute(SettingsRoute.Gateway) },
-                  onOpenProvidersModels = { nav.openDetailTab(Tab.ProvidersModels) },
-                  allowDesktopHandoffPresentation = shellUnobstructed,
-                  startTalkRequested = startTalkRequested,
-                  consumeStartTalk = { startTalkRequested = false },
-                  minimizedTalkStart = talkStarted.takeIf { talkActive && showTranscript },
-                  onReturnToTalk = { showTranscript = false },
-                )
-              }
+                  Tab.Chat -> {
+                    UnifiedChatShellScreen(
+                      viewModel = viewModel,
+                      tabletopPanes = foldBounds.tabletop,
+                      features = features,
+                      showSidebarButton = !permanentSidebar,
+                      onOpenSidebar = openSidebar,
+                      onOpenDashboard = nav::openSessionDashboard,
+                      onOpenGatewaySettings = { nav.openSettingsRoute(SettingsRoute.Gateway) },
+                      onOpenProvidersModels = { nav.openDetailTab(Tab.ProvidersModels) },
+                      allowDesktopHandoffPresentation = shellUnobstructed,
+                      startTalkRequested = startTalkRequested,
+                      consumeStartTalk = { startTalkRequested = false },
+                      minimizedTalkStart = talkStarted.takeIf { talkActive && showTranscript },
+                      onReturnToTalk = { showTranscript = false },
+                    )
+                  }
 
-              Tab.ProvidersModels -> {
-                ProvidersModelsScreen(
-                  viewModel = viewModel,
-                  onBack = nav::back,
-                )
-              }
+                  Tab.ProvidersModels -> {
+                    ProvidersModelsScreen(
+                      viewModel = viewModel,
+                      onBack = nav::back,
+                    )
+                  }
 
-              Tab.Sessions -> {
-                GlobalSearchEntry("threads-global-search", { commandOpen = true }) {
-                  SessionsScreen(
-                    viewModel = viewModel,
-                    showSidebarButton = !permanentSidebar,
-                    onOpenSidebar = openSidebar,
-                    onOpenChat = { nav.selectTab(Tab.Chat) },
-                  )
+                  Tab.Sessions -> {
+                    SessionsScreen(
+                      onOpenCommand = { commandOpen = true },
+                      viewModel = viewModel,
+                      showSidebarButton = !permanentSidebar,
+                      onOpenSidebar = openSidebar,
+                      onOpenChat = { nav.selectTab(Tab.Chat) },
+                    )
+                  }
+
+                  Tab.Files -> {
+                    WorkspaceFilesScreen(
+                      viewModel = viewModel,
+                      onBack = nav::back,
+                    )
+                  }
+
+                  Tab.Dashboard -> {
+                    SessionDashboardScreen(
+                      viewModel = viewModel,
+                      sessionKey = nav.dashboardSessionKey,
+                      onBack = nav::back,
+                    )
+                  }
+
+                  Tab.Settings -> {
+                    SettingsShellScreen(
+                      viewModel = viewModel,
+                      route = nav.settingsRoute,
+                      showSidebarButton = !permanentSidebar,
+                      onOpenSidebar = openSidebar,
+                      onRouteChange = nav::openSettingsRouteFromHome,
+                      onBack = nav::back,
+                      onOpenCommand = { commandOpen = true },
+                    )
+                  }
                 }
               }
-
-              Tab.Files -> {
-                WorkspaceFilesScreen(
-                  viewModel = viewModel,
-                  onBack = nav::back,
-                )
-              }
-
-              Tab.Dashboard -> {
-                SessionDashboardScreen(
-                  viewModel = viewModel,
-                  sessionKey = nav.dashboardSessionKey,
-                  onBack = nav::back,
-                )
-              }
-
-              Tab.Settings -> {
-                SettingsShellScreen(
-                  viewModel = viewModel,
-                  route = nav.settingsRoute,
-                  showSidebarButton = !permanentSidebar,
-                  onOpenSidebar = openSidebar,
-                  onRouteChange = nav::openSettingsRouteFromHome,
-                  onBack = nav::back,
-                  onOpenCommand = { commandOpen = true },
-                )
+              if (talkActive && showTranscript && nav.activeTab != Tab.Chat) {
+                Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
+                  TalkReturnPill(currentTalkState(viewModel), talkStarted, { showTranscript = false }) { viewModel.setTalkModeEnabled(false) }
+                }
               }
             }
           }
@@ -478,33 +482,6 @@ fun ShellScreen(
         }
       }
     }
-  }
-}
-
-// Keep the drawer and Threads list filters local; this shortcut searches across the workspace.
-@Composable
-private fun GlobalSearchEntry(
-  tag: String,
-  onSearch: () -> Unit,
-  content: @Composable () -> Unit,
-) {
-  Column(Modifier.fillMaxSize().statusBarsPadding()) {
-    Row(
-      Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 8.dp)
-        .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
-        .clickable(role = Role.Button, onClick = onSearch)
-        .testTag(tag)
-        .heightIn(min = 48.dp)
-        .padding(horizontal = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      ClawIcon(ClawIcons.Search, null, tint = ClawTheme.colors.text)
-      Text(nativeString("Search OpenClaw"), style = ClawTheme.type.row, color = ClawTheme.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-    Box(Modifier.weight(1f)) { content() }
   }
 }
 

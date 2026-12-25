@@ -44,7 +44,7 @@ class GlobalSearchTest {
 
   private fun render(
     scale: Float = 1f,
-    search: suspend (String, Long, String) -> List<SessionSearchHit> = { _, _, _ -> emptyList() },
+    search: suspend (String, Long, String) -> SessionSearchResult = { _, _, _ -> SessionSearchResult() },
   ) {
     ui.setContent {
       DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(scale)) {
@@ -64,7 +64,7 @@ class GlobalSearchTest {
     val calls = mutableListOf<String>()
     render { _, _, query ->
       calls += query
-      listOf(SessionSearchHit(chat.copy(key = "result", archived = true, label = "Conversation"), "release message"))
+      SessionSearchResult(listOf(SessionSearchHit(chat.copy(key = "result", archived = true, label = "Conversation"), "release message")))
     }
     ui.onNodeWithText("Recent chats").assertIsDisplayed()
     ui.onNodeWithText("Release notes").performClick()
@@ -95,13 +95,25 @@ class GlobalSearchTest {
   }
 
   @Test
+  fun unsupportedSearchPreservesLocalTitlesAndDoesNotClaimEmptyResults() {
+    render { _, _, _ -> SessionSearchResult(unavailable = true) }
+    type("Release")
+    ui.mainClock.advanceTimeBy(400)
+    ui.onNodeWithText("Release notes").assertIsDisplayed()
+    ui.onNodeWithText("Message search unavailable").assertIsDisplayed()
+    chip("Messages").performClick()
+    ui.onNodeWithText("Message search unavailable").assertIsDisplayed()
+    ui.onNodeWithText("No results").assertDoesNotExist()
+  }
+
+  @Test
   fun staleNonCooperativeRepliesCannotSurviveQueryGatewayOrRevisionChanges() {
     val replies = mutableListOf<CompletableDeferred<Unit>>()
     render { id, epoch, term ->
       val wait = CompletableDeferred<Unit>()
       replies += wait
       withContext(NonCancellable) { wait.await() }
-      listOf(SessionSearchHit(chat, "$id-$epoch-$term"))
+      SessionSearchResult(listOf(SessionSearchHit(chat, "$id-$epoch-$term")))
     }
     type("first")
     ui.mainClock.advanceTimeBy(400)

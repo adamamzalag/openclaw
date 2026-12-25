@@ -129,6 +129,7 @@ internal suspend fun requestPhoneRealtimeSessionWithLanguageFallback(
 
 private enum class TalkStatusState {
   Off,
+  Connecting,
   Active,
   TalkFailure,
 }
@@ -232,6 +233,10 @@ class TalkModeManager internal constructor(
   }
 
   private val json = Json { ignoreUnknownKeys = true }
+  private val _startedAtMs = MutableStateFlow(0L)
+  val startedAtMs: StateFlow<Long> = _startedAtMs
+  private val _speakerEnabled = MutableStateFlow(true)
+  val speakerEnabled: StateFlow<Boolean> = _speakerEnabled
   private val _isEnabled = MutableStateFlow(false)
   val isEnabled: StateFlow<Boolean> = _isEnabled
 
@@ -254,6 +259,7 @@ class TalkModeManager internal constructor(
     LocaleResolvingStateFlow(status) {
       joinedNativeText(" — ", listOfNotNull(it.text, it.route?.description)).resolveNativeText()
     }
+  val connecting: StateFlow<Boolean> = LocaleResolvingStateFlow(status) { it.state == TalkStatusState.Connecting }
   val awaitingAgent: StateFlow<Boolean> = LocaleResolvingStateFlow(status) { it.awaitingAgent }
 
   /** The current unacknowledged failure; dismissal leaves the diagnostic status intact. */
@@ -278,7 +284,7 @@ class TalkModeManager internal constructor(
   private fun setStatus(next: TalkStatus) {
     status.update { current ->
       when {
-        next.state != TalkStatusState.Active -> next.copy(route = null)
+        next.state == TalkStatusState.Off || next.state == TalkStatusState.TalkFailure -> next.copy(route = null)
 
         // Resumed listening keeps a failed turn's notice until the next turn starts or it is dismissed.
         !next.awaitingAgent && next.turnFailure == null -> next.copy(turnFailure = current.turnFailure)
@@ -494,7 +500,11 @@ class TalkModeManager internal constructor(
       nativeCallKeyChecked = false
       selectedChatKey = selectedKey?.takeUnless { it.equals("global", true) || it.equals("main", true) || it == sessionKey }
       enabledSessionKey = sessionKey?.trim()?.takeIf { it.isNotEmpty() }
-      if (enabled) finishChimesLocked()
+      if (enabled) {
+        finishChimesLocked()
+        _startedAtMs.value = SystemClock.elapsedRealtime()
+        _speakerEnabled.value = true
+      }
       _isEnabled.value = enabled
     }
     if (enabled) {
@@ -504,6 +514,11 @@ class TalkModeManager internal constructor(
       Log.d(tag, "disabled")
       stop(TalkSessionCloseDisposition.Abort, userEndedTalk = true)
     }
+  }
+
+  fun setSpeakerEnabled(enabled: Boolean) {
+    _speakerEnabled.value = enabled
+    realtimeAudioInput?.setSpeakerEnabled(enabled)
   }
 
   /** Mutes input only: the call, submitted work, and assistant playback keep their owners. */
@@ -1325,7 +1340,7 @@ class TalkModeManager internal constructor(
 
     synchronized(realtimeCapturePauseLock) {
       if (generation != startGeneration.get() || !_isEnabled.value || stopRequested) throw CancellationException("realtime talk stopped while connecting")
-      setStatus(nativeText("Connecting…"), awaitingAgent = true, route = TalkModeRoute.RealtimeRelay)
+      setStatus(nativeText("Connecting…"), state = TalkStatusState.Connecting, awaitingAgent = true, route = TalkModeRoute.RealtimeRelay)
     }
     val language = realtimeTranscriptionLanguage(resolvedSpeechLocaleTag())
     val lease = change?.lease ?: session.captureRequestLease(gatewayStableId()) ?: error("Gateway not connected")
@@ -1467,7 +1482,7 @@ class TalkModeManager internal constructor(
           synchronized(realtimeCapturePauseLock) {
             assertVoiceChangeCurrent(change)
             stopRealtimeRelay(closeSession = false, preserveVoiceChange = true)
-            setStatus(nativeText("Connecting…"), awaitingAgent = true)
+            setStatus(nativeText("Connecting…"), state = TalkStatusState.Connecting, awaitingAgent = true)
           }
           // Closing the source first lets the Gateway seed the replacement from its final history.
           // The pending voice-change owner preserves accepted work; output cancellation would abort it.
@@ -1757,6 +1772,7 @@ class TalkModeManager internal constructor(
                 if (isCurrent()) onAppliedAudioInputChanged(key)
               },
               communication = true,
+              speakerEnabled = _speakerEnabled.value,
               isCurrent = isCurrent,
               onFocusLost = { failRealtimeRelay(sessionId, "audio focus lost", inputGeneration = inputGeneration) },
             )
@@ -1765,6 +1781,7 @@ class TalkModeManager internal constructor(
             if (!isCurrent()) return@launch
             realtimeAudioInput = openedAudioInput
           }
+          openedAudioInput.setSpeakerEnabled(_speakerEnabled.value)
           val buffer = ByteArray(frameBytes)
           audioInput.startRecording()
           ready.complete(Unit)

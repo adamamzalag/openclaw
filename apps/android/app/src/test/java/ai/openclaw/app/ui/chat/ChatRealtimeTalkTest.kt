@@ -107,18 +107,61 @@ class ChatRealtimeTalkTest {
     val model = MainViewModel(app, prefs, SavedStateHandle())
     model.setForeground(true)
     shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+    val release = CompletableDeferred<Unit>()
     gateway.respond = { request ->
-      if (request.method == "talk.session.create") """{"relaySessionId":"overview"}""" else null
+      if (request.method == "talk.config") {
+        """{"config":{"talk":{"realtime":{"transport":"gateway-relay","model":"gpt-realtime-2.1"}}}}"""
+      } else if (request.method == "talk.session.create") {
+        release.await()
+        """{"relaySessionId":"overview"}"""
+      } else {
+        null
+      }
     }
-    runBlocking { gateway.connect(methods = setOf("agents.list", "talk.session.create", "talk.session.appendAudio")) }
+    runBlocking { gateway.connect(methods = setOf("agents.list", "talk.config", "talk.session.create", "talk.session.appendAudio")) }
     composeRule.setContent { ShellScreen(model) }
     composeRule.onNodeWithText("Talk").performClick()
-    composeRule.waitUntil(timeoutMillis = 5_000) { model.talkModeEnabled.value }
+    try {
+      composeRule.waitUntil(timeoutMillis = 5_000) {
+        ShadowLooper.idleMainLooper()
+        gateway.requests.any { it.method == "talk.session.create" } && model.talkConnecting.value
+      }
+      assertTrue(model.talkAwaitingAgent.value)
+      composeRule.onNodeWithText("Connecting").assertIsDisplayed()
+      composeRule.onNodeWithText("Thinking").assertDoesNotExist()
+    } finally {
+      release.complete(Unit)
+    }
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      ShadowLooper.idleMainLooper()
+      !model.talkConnecting.value && model.talkModeListening.value
+    }
+    val started = model.talkStartedAtMs.value
     composeRule.onNodeWithTag("talk-full-screen").assertIsDisplayed()
     composeRule.onNodeWithText("Show chat").performClick()
-    composeRule.onNodeWithTag("chat-composer-surface").assertIsDisplayed()
+
+    fun bounds(tag: String) =
+      composeRule
+        .onNodeWithTag(tag)
+        .assertIsDisplayed()
+        .fetchSemanticsNode()
+        .boundsInRoot
+    val pill = bounds("return-to-talk")
+    assertTrue(bounds("chat-transcript").bottom <= pill.top)
+    assertTrue(pill.bottom <= bounds("chat-composer-surface").top)
+    composeRule.onNodeWithContentDescription("Show Sidebar").performClick()
+    composeRule.onNodeWithContentDescription("Settings").performClick()
+    composeRule.onNodeWithTag("sidebar-open-settings").assertIsDisplayed()
+    composeRule.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+    composeRule.onNodeWithTag("return-to-talk").assertIsDisplayed()
+    composeRule.onNodeWithTag("sidebar-open-settings").performClick()
+    composeRule.onNodeWithText("Threads").performClick()
+    composeRule.onNodeWithTag("sidebar-open-sessions").assertIsDisplayed()
+    composeRule.onNodeWithTag("talk-full-screen").assertDoesNotExist()
     assertTrue(model.talkModeEnabled.value)
-    composeRule.onNodeWithTag("return-to-talk").performClick()
+    assertEquals(started, model.talkStartedAtMs.value)
+    composeRule.onNodeWithTag("return-to-talk").assertIsDisplayed().performClick()
+    composeRule.onNodeWithTag("talk-full-screen").assertIsDisplayed()
     composeRule.onNodeWithText("End").performClick()
     composeRule.waitUntil(timeoutMillis = 5_000) { !model.talkModeEnabled.value }
     composeRule.onNodeWithTag("talk-full-screen").assertDoesNotExist()
@@ -227,7 +270,18 @@ class ChatRealtimeTalkTest {
     assertTrue(plain.getBoolean("voice.speakerEnabled", false))
   }
 
-  private fun showTalkChat() {
+  @Test
+  @Config(sdk = [31], qualifiers = "en-rUS-w360dp-h800dp-mdpi")
+  fun overviewStartsWebRtcInsteadOfRelayWhenConfigured() {
+    showTalkChat(overview = true)
+    composeRule.onNodeWithText("Talk").performClick()
+    composeRule.onNodeWithContentDescription("End conversation").assertIsDisplayed()
+    composeRule.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+    assertFalse(gateway.requests.any { it.method == "talk.session.create" })
+    composeRule.onNodeWithContentDescription("End conversation").performClick()
+  }
+
+  private fun showTalkChat(overview: Boolean = false) {
     val model = MainViewModel(app, prefs, SavedStateHandle())
     model.setForeground(true)
     shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
@@ -242,6 +296,10 @@ class ChatRealtimeTalkTest {
       gateway.connect(methods = setOf("agents.list", "talk.config", "talk.catalog", "talk.client.create", "question.list"))
       model.setVoiceScreenActive(true)
       withTimeout(5_000) { runtime.talkSetupReadiness.first { it.webRtcCallConfigured == true } }
+    }
+    if (overview) {
+      composeRule.setContent { ShellScreen(model) }
+      return
     }
     composeRule.setContent {
       ClawDesignTheme {

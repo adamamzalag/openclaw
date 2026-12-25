@@ -260,11 +260,11 @@ class OverviewLayoutTest {
   fun drawerAndThreadsOpenGlobalSearch() {
     composeRule.setContent { ShellScreen(model) }
     composeRule.onNodeWithTag("sidebar-open-overview").performClick()
-    composeRule.onNodeWithTag("drawer-global-search").assertIsDisplayed().performClick()
+    composeRule.onNodeWithTag("sidebar-search-toggle").assertIsDisplayed().performClick()
     composeRule.onNodeWithTag("search-results").assertIsDisplayed()
     composeRule.onNodeWithContentDescription("Close search").performClick()
     composeRule.onNodeWithText("All threads").performScrollTo().performClick()
-    composeRule.onNodeWithTag("threads-global-search").assertIsDisplayed().performClick()
+    composeRule.onNodeWithTag("threads-search-toggle").assertIsDisplayed().performClick()
     composeRule.onNodeWithTag("search-results").assertIsDisplayed()
   }
 
