@@ -4,6 +4,9 @@ import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.ui.chat.ChatScreen
 import ai.openclaw.app.ui.chat.rememberChatRealtimeTalkLauncher
 import ai.openclaw.app.ui.design.ClawScaffold
+import ai.openclaw.app.ui.talk.TalkReturnPill
+import ai.openclaw.app.ui.talk.currentTalkState
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
@@ -25,33 +28,48 @@ internal fun UnifiedChatShellScreen(
   allowDesktopHandoffPresentation: Boolean,
   tabletopPanes: TabletopPaneBounds? = null,
   features: List<DisplayFeature> = emptyList(),
+  startTalkRequested: Boolean = false,
+  consumeStartTalk: () -> Unit = {},
+  minimizedTalkStart: Long? = null,
+  onReturnToTalk: () -> Unit = {},
 ) {
   val talkModeEnabled by viewModel.talkModeEnabled.collectAsState()
   val startTalk = rememberChatRealtimeTalkLauncher(viewModel)
+  LaunchedEffect(startTalkRequested) {
+    if (startTalkRequested) {
+      consumeStartTalk()
+      if (!viewModel.talkModeEnabled.value) startTalk()
+    }
+  }
   LaunchedEffect(viewModel) { viewModel.refreshTalkSetupReadiness() }
 
   ClawScaffold(
     contentPadding = PaddingValues(start = 0.dp, top = 8.dp, end = 0.dp, bottom = 0.dp),
     contentWindowInsets = WindowInsets.safeDrawing,
   ) {
-    ChatScreen(
-      viewModel = viewModel,
-      talkActive = talkModeEnabled,
-      showSidebarButton = showSidebarButton,
-      onOpenSidebar = onOpenSidebar,
-      onToggleTalk = {
-        if (talkModeEnabled) {
-          viewModel.setTalkModeEnabled(false)
-        } else {
-          startTalk()
-        }
-      },
-      onOpenDashboard = onOpenDashboard,
-      onOpenGatewaySettings = onOpenGatewaySettings,
-      onOpenProvidersModels = onOpenProvidersModels,
-      allowDesktopHandoffPresentation = allowDesktopHandoffPresentation,
-      tabletopPanes = tabletopPanes,
-      features = features,
-    )
+    Column {
+      if (minimizedTalkStart != null && talkModeEnabled) {
+        TalkReturnPill(currentTalkState(viewModel), minimizedTalkStart, onReturnToTalk) { viewModel.setTalkModeEnabled(false) }
+      }
+      ChatScreen(
+        viewModel = viewModel,
+        talkActive = talkModeEnabled,
+        showSidebarButton = showSidebarButton,
+        onOpenSidebar = onOpenSidebar,
+        onToggleTalk = {
+          if (talkModeEnabled) {
+            viewModel.setTalkModeEnabled(false)
+          } else {
+            startTalk()
+          }
+        },
+        onOpenDashboard = onOpenDashboard,
+        onOpenGatewaySettings = onOpenGatewaySettings,
+        onOpenProvidersModels = onOpenProvidersModels,
+        allowDesktopHandoffPresentation = allowDesktopHandoffPresentation,
+        tabletopPanes = tabletopPanes,
+        features = features,
+      )
+    }
   }
 }

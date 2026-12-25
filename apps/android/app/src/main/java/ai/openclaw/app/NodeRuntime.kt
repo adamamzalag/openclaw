@@ -2610,6 +2610,28 @@ class NodeRuntime internal constructor(
     )
   }
 
+  internal val talkConversation get() = talkMode.conversation
+
+  internal suspend fun searchSessions(
+    gatewayId: String,
+    revision: Long,
+    query: String,
+  ): List<ai.openclaw.app.ui.search.SessionSearchHit> {
+    val lease = operatorSession.captureRequestLease(gatewayId) ?: return emptyList()
+
+    fun current() = lease.isCurrent() && prefs.gatewayRegistry.activeStableId.value == gatewayId && gatewayMethodsEpoch.value == revision
+    return withContext(Dispatchers.Default) {
+      ai.openclaw.app.ui.search.searchGatewaySessions(query, lease.supportsMethod("sessions.search"), ::current) { method, params ->
+        val context = currentCoroutineContext()
+        lease.request(method, params) { enqueue ->
+          context.ensureActive()
+          check(current())
+          enqueue()
+        }
+      }
+    }
+  }
+
   val talkModeEnabled: StateFlow<Boolean>
     get() = talkMode.isEnabled
 
@@ -4395,6 +4417,15 @@ class NodeRuntime internal constructor(
     check(lease.supportsMethod("talk.client.create")) { "Update the Gateway to use live camera." }
     lease.requireRealtimeOfferTransport()
     return lease
+  }
+
+  internal suspend fun handoffTalkToCamera(target: SelectedTalkTarget) {
+    requireLiveCameraTransport(target)
+    check(talkModeEnabled.value)
+    setTalkModeEnabled(false)
+    talkMode.audioRetirement.await()
+    currentCoroutineContext().ensureActive()
+    requireLiveCameraTransport(target)
   }
 
   internal fun prepareLiveCameraSession(

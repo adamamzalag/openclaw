@@ -36,9 +36,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -100,7 +98,7 @@ class CommandPaletteLogicTest {
 
       composeRule.onNodeWithContentDescription(nativeString("Search")).performClick()
       composeRule.onNode(hasSetTextAction()).performTextReplacement(page)
-      val searchResults = hasScrollAction() and hasAnyDescendant(hasSetTextAction())
+      val searchResults = hasTestTag("search-results")
       composeRule
         .onNode(hasText(page) and hasClickAction() and hasSetTextAction().not() and hasAnyAncestor(searchResults))
         .performScrollTo()
@@ -256,17 +254,14 @@ class CommandPaletteLogicTest {
     val evidence = File("build/outputs/search-action-readability", UUID.randomUUID().toString())
     assertTrue(evidence.mkdirs())
     withShell(HomeDestination.Settings, Modifier.width(320.dp), { fontScale.value }) { _, assertRuntimeUnchanged ->
-      val searchResults = hasScrollAction() and hasAnyDescendant(hasSetTextAction())
+      val searchResults = hasTestTag("search-results")
       val failures = mutableListOf<String>()
       for (scale in listOf(1f, 2f)) {
         composeRule.runOnIdle { fontScale.value = scale }
         composeRule.onNodeWithContentDescription(nativeString("Search settings")).performClick()
-        try {
-          composeRule.onNode(hasText("OC") and hasAnyAncestor(searchResults), useUnmergedTree = true).assertCompleteText("OC")
-        } catch (error: AssertionError) {
-          failures += "$scale: avatar OC: ${error.message}"
-        }
+        composeRule.onNode(hasSetTextAction()).assertIsFocused()
         for ((index, label) in labels.withIndex()) {
+          composeRule.onNode(searchResults).performScrollToNode(hasText(label))
           val node = composeRule.onNode(hasText(label) and hasAnyAncestor(searchResults), useUnmergedTree = true)
           node.performScrollTo().assertIsDisplayed()
           File(evidence, "$scale-$index.png").outputStream().use {
@@ -312,30 +307,31 @@ class CommandPaletteLogicTest {
   fun matchingThreadsReplaceEmptyActionsWithoutLosingQueryFocus() =
     verifyThreadActivity(queued = false, recallHelper = true) { model ->
       val query = composeRule.onNode(hasSetTextAction())
-      val searchResults = hasScrollAction() and hasAnyDescendant(hasSetTextAction())
-      val actions = composeRule.onNodeWithText(nativeString("Quick actions"), ignoreCase = true)
-      val emptyActions = composeRule.onNodeWithText(nativeString("No actions found"))
+      val searchResults = hasTestTag("search-results")
+      val actions = composeRule.onNode(hasText(nativeString("Pages")) and hasAnyAncestor(searchResults))
+      val emptyActions = composeRule.onNodeWithText(nativeString("No results"))
       query.assertIsFocused().assertTextEquals("Activity")
       emptyActions.assertDoesNotExist()
       actions.assertDoesNotExist()
 
       assertTrue(model.isConnected.value)
       query.performTextReplacement("no-matching-result")
+      composeRule.mainClock.advanceTimeBy(400)
       emptyActions.assertIsDisplayed()
-      actions.assertIsDisplayed()
-      composeRule.onNodeWithText(nativeString("No matching threads yet.")).assertIsDisplayed()
+      actions.assertDoesNotExist()
       query.assertIsFocused().assertTextEquals("no-matching-result")
 
       query.performTextReplacement(nativeString("Appearance"))
       emptyActions.assertDoesNotExist()
       actions.assertIsDisplayed()
       composeRule.onNode(hasText(nativeString("Appearance")) and hasClickAction() and hasSetTextAction().not() and hasAnyAncestor(searchResults)).assertIsDisplayed()
-      composeRule.onNodeWithText(nativeString("No matching threads yet.")).assertIsDisplayed()
+      composeRule.onNodeWithText(nativeString("No results")).assertDoesNotExist()
 
       val suggestions = listOf("Selected elsewhere", "Activity active", "Activity idle", "Activity finished", "Activity fifth")
       val suggestionTitles = suggestions.map { hasText(it) }.reduce { left, right -> left or right }
       for (blank in listOf("", " \t ")) {
         query.performTextReplacement(blank)
+        composeRule.onNodeWithText(nativeString("Recent chats")).assertIsDisplayed()
         actions.assertIsDisplayed()
         composeRule.onNodeWithText(nativeString("Open Chat")).assertIsDisplayed()
         composeRule.onNode(hasText("Activity recall") and hasAnyAncestor(searchResults)).assertDoesNotExist()
@@ -363,7 +359,7 @@ class CommandPaletteLogicTest {
     withShell(HomeDestination.Settings) { _, assertRuntimeUnchanged ->
       composeRule.onNodeWithContentDescription(nativeString("Search settings")).performClick()
       composeRule.onNode(hasSetTextAction()).performTextReplacement("no-matching-result")
-      composeRule.onNodeWithText(nativeString("No actions found")).assertIsDisplayed()
+      composeRule.onNode(hasText(nativeString("Pages")) and hasAnyAncestor(hasTestTag("search-results"))).assertDoesNotExist()
       composeRule.onNodeWithText(nativeString("Connect the Gateway to search threads.")).assertIsDisplayed()
       composeRule.onNode(hasSetTextAction()).assertIsFocused()
       assertRuntimeUnchanged()
@@ -484,20 +480,23 @@ class CommandPaletteLogicTest {
         }
         if (sidebar) {
           composeRule.onNodeWithTag("sidebar-open-settings").performClick()
-          for ((title, state) in listOf("Activity active" to "Queued", "Activity queued" to "Queued", "Activity idle" to null, "Activity finished" to null)) {
+          for ((title, waiting) in listOf("Activity active" to true, "Activity queued" to true, "Activity idle" to false, "Activity finished" to false)) {
             val row =
               composeRule
                 .onNode(hasText(title) and hasClickAction() and hasAnyAncestor(hasTestTag("sidebar-drawer")))
                 .performScrollTo()
                 .assertIsDisplayed()
-            assertEquals("$title must describe current activity", state?.let { nativeString(it) }, row.fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
+            val semantics = row.fetchSemanticsNode().config
+            val detail = nativeString("Waiting for a concurrency slot")
+            assertEquals("$title must describe current activity", waiting, semantics[SemanticsProperties.Text].any { it.text == detail })
+            assertEquals("$title must not announce the visible detail twice", null, semantics.getOrNull(SemanticsProperties.StateDescription))
           }
           composeRule.onNodeWithTag("sidebar-close").performClick()
           return@withShell
         }
         composeRule.onNodeWithContentDescription(nativeString("Search settings")).performClick()
         composeRule.onNode(hasSetTextAction()).performTextReplacement("Activity")
-        val searchResults = hasScrollAction() and hasAnyDescendant(hasSetTextAction())
+        val searchResults = hasTestTag("search-results")
 
         fun assertResultActivity() {
           val labels =
@@ -568,9 +567,9 @@ class CommandPaletteLogicTest {
       }
       assertOrigin()
       searchAppearance()
-      composeRule.onNodeWithText(nativeString("No actions found")).assertDoesNotExist()
+      composeRule.onNodeWithText(nativeString("No results")).assertDoesNotExist()
       // Settings Home remains below the palette; scope the result to its query container.
-      val searchResults = hasScrollAction() and hasAnyDescendant(hasSetTextAction())
+      val searchResults = hasTestTag("search-results")
       composeRule
         .onNode(hasText(appearance) and hasClickAction() and hasSetTextAction().not() and hasAnyAncestor(searchResults))
         .performScrollTo()

@@ -764,6 +764,14 @@ class MainViewModel internal constructor(
 
   val micCooldown: StateFlow<Boolean> = runtimeState(initial = false) { it.micCooldown }
   val micIsListening: StateFlow<Boolean> = runtimeState(initial = false) { it.micIsListening }
+  internal val talkConversation = runtimeState(initial = emptyList<ai.openclaw.app.voice.VoiceConversationEntry>()) { it.talkConversation }
+
+  internal suspend fun searchSessions(
+    gatewayId: String,
+    revision: Long,
+    query: String,
+  ) = ensureRuntime().searchSessions(gatewayId, revision, query)
+
   val talkModeEnabled: StateFlow<Boolean> = runtimeState(initial = false) { it.talkModeEnabled }
   val talkMicrophoneMuted: StateFlow<Boolean> = runtimeState(initial = false) { it.talkMicrophoneMuted }
   val talkModeListening: StateFlow<Boolean> = runtimeState(initial = false) { it.talkModeListening }
@@ -1522,6 +1530,8 @@ class MainViewModel internal constructor(
   internal fun requireLiveCameraTransport(target: SelectedTalkTarget) {
     ensureRuntime().requireLiveCameraTransport(target)
   }
+
+  internal suspend fun handoffTalkToCamera(target: SelectedTalkTarget) = ensureRuntime().handoffTalkToCamera(target)
 
   internal fun prepareLiveCameraSession(target: SelectedTalkTarget): ai.openclaw.app.voice.LiveCameraSession = ensureRuntime().prepareLiveCameraSession(target, ::reportLiveCameraCleanupFailure)
 

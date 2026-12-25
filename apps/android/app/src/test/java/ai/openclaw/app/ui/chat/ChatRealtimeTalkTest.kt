@@ -9,6 +9,7 @@ import ai.openclaw.app.PermissionRequester
 import ai.openclaw.app.SecurePrefs
 import ai.openclaw.app.VoiceCaptureMode
 import ai.openclaw.app.bindNodeRuntimeTestFixture
+import ai.openclaw.app.ui.ShellScreen
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.voice.TalkChime
 import android.Manifest
@@ -30,6 +31,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
@@ -96,6 +99,29 @@ class ChatRealtimeTalkTest {
     val dialog = checkNotNull(ShadowDialog.getLatestDialog())
     val title = checkNotNull(dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle))
     assertEquals("Enable permission in Settings", title.text.toString())
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w360dp-h800dp-mdpi")
+  fun overviewTalkLaunchesCallAndReturnsToTheSameLiveTranscript() {
+    val model = MainViewModel(app, prefs, SavedStateHandle())
+    model.setForeground(true)
+    shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+    gateway.respond = { request ->
+      if (request.method == "talk.session.create") """{"relaySessionId":"overview"}""" else null
+    }
+    runBlocking { gateway.connect(methods = setOf("agents.list", "talk.session.create", "talk.session.appendAudio")) }
+    composeRule.setContent { ShellScreen(model) }
+    composeRule.onNodeWithText("Talk").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) { model.talkModeEnabled.value }
+    composeRule.onNodeWithTag("talk-full-screen").assertIsDisplayed()
+    composeRule.onNodeWithText("Show chat").performClick()
+    composeRule.onNodeWithTag("chat-composer-surface").assertIsDisplayed()
+    assertTrue(model.talkModeEnabled.value)
+    composeRule.onNodeWithTag("return-to-talk").performClick()
+    composeRule.onNodeWithText("End").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) { !model.talkModeEnabled.value }
+    composeRule.onNodeWithTag("talk-full-screen").assertDoesNotExist()
   }
 
   @Test
