@@ -171,7 +171,7 @@ internal fun TalkFullScreen(
   val endColors = clawColorsForTheme(dark = colors.isDark, accentArgb = null)
   val endLabel = nativeString("End Talk")
   Surface(Modifier.fillMaxSize().testTag("talk-full-screen"), color = colors.canvas, contentColor = colors.text) {
-    Column(Modifier.safeDrawingPadding().padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.safeDrawingPadding().padding(horizontal = 16.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
       Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {
           Text(title, style = ClawTheme.type.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -284,7 +284,7 @@ private fun Waveform(
     } else {
       null
     }
-  val color = ClawTheme.colors.text
+  val color = if (state == TalkState.Listening || state == TalkState.Speaking) ClawTheme.colors.accent else ClawTheme.colors.text
   Canvas(modifier.testTag(if (animated) "talk-wave" else "talk-wave-static")) {
     val step = size.width / 24
     val width = step * 0.6f

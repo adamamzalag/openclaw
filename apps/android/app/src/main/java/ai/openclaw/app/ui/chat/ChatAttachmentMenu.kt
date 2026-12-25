@@ -7,7 +7,12 @@ import ai.openclaw.app.node.LocationCaptureManager
 import ai.openclaw.app.node.LocationDisclosure
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
+import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.accentInkOn
+import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.isDark
+import ai.openclaw.app.ui.design.selectionRaised
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -27,10 +32,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -75,13 +82,19 @@ internal fun ChatAttachmentMenu(
   ChatComposerSheet(
     geometry = opening.geometry,
     title = nativeString("Add attachment"),
+    showTitle = true,
+    backButton =
+      if (page == AttachmentPage.Menu) {
+        null
+      } else {
+        {
+          ClawPlainIconButton(ClawIcons.ArrowLeft, nativeString("Back"), onClick = { if (admit()) page = AttachmentPage.Menu })
+        }
+      },
     admit = admit,
     onDismiss = onDismiss,
   ) { admitAction ->
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(8.dp)) {
-      if (page != AttachmentPage.Menu) {
-        TextButton(onClick = { if (admitAction()) page = AttachmentPage.Menu }) { Text(nativeString("Back")) }
-      }
       when (page) {
         AttachmentPage.Location -> {
           LocationAttachment(admit = admitAction, onLocation = onLocation)
@@ -126,6 +139,9 @@ private fun AttachmentMenuAction(
   enabled: Boolean = true,
   icon: @Composable () -> Unit,
 ) {
+  val colors = ClawTheme.colors
+  val background = if (description == null) colors.selectionRaised else colors.fill
+  val selectedBg = background.compositeOver(if (colors.isDark) colors.surfaceRaised else colors.canvas)
   Surface(
     onClick = onClick,
     enabled = enabled,
@@ -145,12 +161,15 @@ private fun AttachmentMenuAction(
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Box(
-        Modifier.size(40.dp).background(ClawTheme.colors.text.copy(alpha = 0.06f), CircleShape),
+        Modifier.size(40.dp).background(background, CircleShape),
         contentAlignment = Alignment.Center,
-      ) { icon() }
+      ) {
+        val tint = if (description == null) colors.accentInkOn(selectedBg) else LocalContentColor.current
+        CompositionLocalProvider(LocalContentColor provides tint) { icon() }
+      }
       Column(Modifier.weight(1f)) {
-        Text(label, style = ClawTheme.type.body)
-        if (description != null) Text(description, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
+        Text(label, style = ClawTheme.type.row)
+        if (description != null) Text(description, style = ClawTheme.type.rowCaption, color = ClawTheme.colors.textMuted)
       }
       if (description != null) ClawIcon(ClawIcons.ChevronRight, contentDescription = null, size = 20.dp)
     }

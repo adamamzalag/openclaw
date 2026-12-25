@@ -102,6 +102,7 @@ import ai.openclaw.app.ui.design.ClawSheetController
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.LocalClawSheetOnCancel
 import ai.openclaw.app.ui.design.ProviderBrandIcon
+import ai.openclaw.app.ui.design.accentInkOn
 import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.captionColor
 import ai.openclaw.app.ui.design.captionColorOn
@@ -111,6 +112,8 @@ import ai.openclaw.app.ui.design.hairline
 import ai.openclaw.app.ui.design.isDark
 import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawSheetController
+import ai.openclaw.app.ui.design.selectionMarker
+import ai.openclaw.app.ui.design.selectionRaised
 import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.design.statusColorOn
 import ai.openclaw.app.ui.foldAwareSheet
@@ -226,6 +229,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
@@ -1680,6 +1684,15 @@ internal fun ChatScreen(
       ChatComposerSheet(
         geometry = opening.geometry,
         title = if (permissions) nativeString("Permissions") else nativeString("Model"),
+        showTitle = permissions,
+        backButton =
+          if (permissions && opening.parent == ChatSheetParent.Attachments) {
+            {
+              ClawPlainIconButton(ClawIcons.ArrowLeft, nativeString("Back"), onClick = { modelPicker.dismiss(opening, ::restore) })
+            }
+          } else {
+            null
+          },
         admit = { modelPicker.admit(opening) },
         onDismiss = { modelPicker.dismiss(opening, ::restore) },
       ) { admitAction ->
@@ -1699,7 +1712,6 @@ internal fun ChatScreen(
               enabled =
                 permissionSettingsAvailable && !activeSession?.sessionId.isNullOrBlank() &&
                   gatewayConnectionDisplay.isConnected && canWriteSessionSettings && !permissionModePending && !sessionSettingsPending,
-              onBack = { modelPicker.dismiss(opening, ::restore) },
               onSelect = { mode ->
                 if (admitAction() && admitPermissions() && canSelectChatPermissionMode(mode, operatorScopesAllowAdmin(viewModel.operatorScopes.value))) {
                   viewModel.setChatSessionPermissionMode(opening.sessionKey, mode)
@@ -1863,7 +1875,7 @@ private fun ChatHeader(
       else -> ClawTheme.colors.danger
     }
 
-  Box(modifier = Modifier.fillMaxWidth().heightIn(min = ClawTheme.spacing.touchTarget)) {
+  Box(modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp)) {
     Box(
       modifier = Modifier.align(Alignment.CenterStart).size(ClawTheme.spacing.touchTarget),
       contentAlignment = Alignment.Center,
@@ -1933,6 +1945,16 @@ private fun ChatHeader(
             )
           }
         }
+        if (!sessionCreating) {
+          Box(
+            Modifier
+              .align(Alignment.BottomEnd)
+              .background(ClawTheme.colors.canvas, CircleShape)
+              .padding(1.dp)
+              .size(6.dp)
+              .background(statusColor, CircleShape),
+          )
+        }
       }
       Column(modifier = Modifier.weight(1f)) {
         projectLabel?.let { project ->
@@ -1957,9 +1979,7 @@ private fun ChatHeader(
             modifier = Modifier.weight(1f, fill = false),
           )
           if (sessionCreating) {
-            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp, color = ClawTheme.colors.textMuted)
-          } else {
-            Box(modifier = Modifier.size(6.dp).background(statusColor, CircleShape))
+            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp, color = ClawTheme.colors.selectionMarker)
           }
           if (onTitleClick != null) ClawIcon(ClawIcons.ChevronDown, contentDescription = null, size = ClawTheme.spacing.iconChevron, tint = ClawTheme.colors.captionColor)
         }
@@ -2212,11 +2232,22 @@ private fun ChatMessageList(
   }
 
   val density = LocalDensity.current
+  val latestReplyIndex =
+    remember(timeline.items, historyPaging.hasNewer) {
+      if (historyPaging.hasNewer) {
+        -1
+      } else {
+        timeline.items.indexOfFirst { item ->
+          val role = (item as? ChatTimelineItem.Message)?.message?.role
+          role?.trim().equals("assistant", ignoreCase = true)
+        }
+      }
+    }
   val headerTextHeight = minimumChatLineHeight(chatProjectStyle()) + minimumChatLineHeight(chatTitleStyle())
   val readerLineHeight = minimumChatLineHeight(ClawTheme.type.reading)
   val minimumHeaderHeight =
     with(density) {
-      maxOf(ClawTheme.spacing.touchTarget.roundToPx(), headerTextHeight).toDp()
+      maxOf(56.dp.roundToPx(), headerTextHeight).toDp()
     }
   val minimumReaderHeight =
     with(density) {
@@ -2247,7 +2278,7 @@ private fun ChatMessageList(
             key(fullMessageOwner, selectionGeneration, sessionKey) {
               rememberChatCodeReaderForRow(messages, streamingAssistant, fullMessageOwner, activeRunCount, visibleContent)
             }
-          ChatBrowserLayout(browser = browser, modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+          ChatBrowserLayout(browser = browser, modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
             val imeVisible = WindowInsets.ime.getBottom(density) > 0
             val jumpVisible = readerScroll.showJumpToLatest
             LazyColumn(
@@ -2296,6 +2327,7 @@ private fun ChatMessageList(
                         val messageBubble: @Composable () -> Unit = {
                           ChatBubble(
                             agentName = agentName,
+                            showInlineActions = index == latestReplyIndex,
                             codeReaders = codeReaderFor(item),
                             messageId = item.message.id,
                             entryId = item.message.entryId,
@@ -2589,6 +2621,7 @@ private fun EmptyChatHint(
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+      ClawIcon(ClawIcons.OpenClaw, contentDescription = null, size = 40.dp, tint = ClawTheme.colors.accent)
       Text(
         text = title,
         style = ClawTheme.type.title.copy(lineHeight = 23.sp),
@@ -2704,6 +2737,7 @@ internal fun ChatBubble(
   sourcePreviewConfig: GatewaySourcePreviewConfig? = null,
   loadSourceFavicon: suspend (GatewaySourcePreviewConfig, String) -> GatewayLoadedImage? = { _, _ -> null },
   agentName: String? = null,
+  showInlineActions: Boolean = true,
   senderLabel: String? = null,
   metadata: List<Pair<String, String>> = emptyList(),
   reactions: List<ChatReactionSummary> = emptyList(),
@@ -2924,6 +2958,7 @@ internal fun ChatBubble(
       if (!live && normalizedRole == "assistant") {
         ChatAssistantFooter(
           agentName = agentName ?: speaker,
+          showInlineActions = showInlineActions,
           timestampMs = timestampMs,
           metadata = metadata,
           text = actionText,
@@ -3442,13 +3477,13 @@ private fun ChatNotice(
 }
 
 @Composable
-private fun chatDraftStyle(): TextStyle = ClawTheme.type.body.copy(fontSize = 16.sp, lineHeight = 22.sp)
+private fun chatDraftStyle(): TextStyle = ClawTheme.type.body.copy(fontSize = 15.sp, lineHeight = 21.sp)
 
 @Composable
 private fun chatProjectStyle(): TextStyle = ClawTheme.type.caption.copy(fontSize = ClawTheme.type.captionSmall.fontSize, lineHeight = 13.sp, fontWeight = FontWeight.Normal)
 
 @Composable
-private fun chatTitleStyle(): TextStyle = ClawTheme.type.title.copy(fontSize = 15.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
+private fun chatTitleStyle(): TextStyle = ClawTheme.type.title.copy(fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
 
 @Composable
 private fun minimumChatLineHeight(style: TextStyle): Int {
@@ -3775,7 +3810,7 @@ private fun ChatComposer(
                   }
                 },
                 textStyle = draftStyle.copy(color = ClawTheme.colors.text),
-                cursorBrush = SolidColor(ClawTheme.colors.text),
+                cursorBrush = SolidColor(ClawTheme.colors.primary),
                 minLines = 1,
                 maxLines = Int.MAX_VALUE,
                 onTextLayout = { textLayout = it },
@@ -3817,7 +3852,7 @@ private fun ChatComposer(
     }
   }
 
-  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
     val aboveInput = ClawTheme.spacing.touchTarget * (if (stripVisible) 2 else 1)
     val inputHeightLimit = if (compactHeight) maxHeight else maxOf(minimumChatInputHeight(), maxHeight - aboveInput)
     Column(
@@ -3896,7 +3931,7 @@ private fun ComposerWarning(
 ) {
   Row(
     modifier = Modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
+    verticalAlignment = Alignment.Top,
     horizontalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     Text(
@@ -4709,39 +4744,29 @@ private fun ChatPermissionPicker(
   selectedMode: ChatPermissionMode?,
   canSelectFull: Boolean,
   enabled: Boolean = true,
-  onBack: () -> Unit,
   onSelect: (ChatPermissionMode?) -> Unit,
 ) {
   val options = chatPermissionOptions()
+  val colors = ClawTheme.colors
+  val sheetBg = if (colors.isDark) colors.surfaceRaised else colors.canvas
+  val selectedBg = colors.selectionRaised.compositeOver(sheetBg)
   LazyColumn(
     modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
-    contentPadding = PaddingValues(bottom = 24.dp),
+    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
   ) {
-    item {
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        ClawPlainIconButton(icon = ClawIcons.ArrowLeft, contentDescription = nativeString("Back"), onClick = onBack)
-        Text(
-          text = nativeString("Permissions"),
-          style = ClawTheme.type.title,
-          modifier = Modifier.padding(start = 4.dp),
-        )
-      }
-      HorizontalDivider(color = ClawTheme.colors.border)
-    }
     itemsIndexed(options, key = { _, option -> option.mode?.wireValue ?: "policy-default" }) { _, option ->
       val selected = option.mode == selectedMode
       val selectable = canSelectChatPermissionMode(option.mode, canSelectFull)
       Surface(
         onClick = { onSelect(option.mode) },
         enabled = enabled && selectable,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp).semantics { this.selected = selected },
-        color = Color.Transparent,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { this.selected = selected },
+        shape = RoundedCornerShape(ClawTheme.radii.rowHighlight),
+        color = if (selected) selectedBg else Color.Transparent,
+        contentColor = if (option.mode == ChatPermissionMode.Full) colors.statusColorOn(colors.warning, if (selected) selectedBg else sheetBg) else colors.text,
       ) {
         Row(
-          modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -4749,25 +4774,23 @@ private fun ChatPermissionPicker(
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
               text = option.label,
-              style = ClawTheme.type.body.copy(fontWeight = FontWeight.Medium),
+              style = ClawTheme.type.row,
             )
             Text(
               text = option.description,
-              style = ClawTheme.type.caption.copy(fontWeight = FontWeight.Normal),
-              color = ClawTheme.colors.textMuted,
+              style = ClawTheme.type.rowCaption,
+              color = if (selected) colors.captionColorOn(selectedBg) else colors.textMuted,
             )
             if (!selectable) {
               Text(
                 text = nativeString("You don’t have permission to turn on Full access."),
-                style = ClawTheme.type.caption,
-                color = ClawTheme.colors.warning,
+                style = ClawTheme.type.rowCaption,
+                color = LocalContentColor.current,
               )
             }
           }
-          when {
-            !selectable -> ClawIcon(ChatIcons.Lock, contentDescription = nativeString("Requires operator.admin"))
-            selected -> ClawIcon(ClawIcons.Check, contentDescription = nativeString("Selected"))
-          }
+          if (!selectable) ClawIcon(ChatIcons.Lock, contentDescription = nativeString("Requires operator.admin"))
+          if (selected) ClawIcon(ClawIcons.Check, contentDescription = nativeString("Selected"), tint = colors.accentInkOn(selectedBg))
         }
       }
     }
@@ -4922,12 +4945,11 @@ private fun LiveTalkButton(
     onClick = onClick,
     enabled = enabled,
     modifier = Modifier.semantics { contentDescription = buttonDescription },
-    contentColor = ClawTheme.colors.text,
-    // Primary fill belongs to Send; idle Talk stays available without competing with it.
-    background = if (active) Color.Transparent else ClawTheme.colors.fill,
+    contentColor = if (active) ClawTheme.colors.text else ClawTheme.colors.primaryText,
+    background = if (active) Color.Transparent else ClawTheme.colors.primary,
     circle = COMPOSER_ACTION_CIRCLE,
   ) {
-    if (starting) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = ClawTheme.colors.text) else LiveTalkWaveform(active = active, modifier = Modifier.size(20.dp))
+    if (starting) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current) else LiveTalkWaveform(active = active, modifier = Modifier.size(20.dp))
   }
 }
 

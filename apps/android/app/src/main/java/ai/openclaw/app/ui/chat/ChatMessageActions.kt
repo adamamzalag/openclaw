@@ -52,6 +52,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -76,6 +79,7 @@ internal fun quoteChatMessage(text: String): String {
 @Composable
 internal fun ChatAssistantFooter(
   agentName: String,
+  showInlineActions: Boolean = true,
   timestampMs: Long?,
   metadata: List<Pair<String, String>>,
   text: String,
@@ -109,8 +113,9 @@ internal fun ChatAssistantFooter(
     )
     if (timestampMs != null) {
       Box(Modifier.padding(horizontal = 5.dp).size(2.dp).background(tint, CircleShape))
-      ChatMessageTimestamp(timestampMs, metadata, relative = true)
+      ChatMessageTimestamp(timestampMs, metadata, relative = true, compact = !showInlineActions)
     }
+    if (!showInlineActions) return@Row
     if (text.isNotBlank()) {
       action(nativeString("Reply"), ClawIcons.Reply) { onReply(quoteChatMessage(text)) }
       action(nativeString("Copy"), ClawIcons.Copy) { copyChatText(context, text) }
@@ -151,14 +156,41 @@ internal fun ChatMessageActionHost(
   val launchSheet = rememberChatSheetLauncher()
   var actionsOpen by remember { mutableStateOf(false) }
   var selectText by remember { mutableStateOf(false) }
+  val messageActions =
+    buildList {
+      onAddReaction?.let { add(ClawSheetAction(nativeString("Add reaction"), ClawIcons.Smile, onAction = it)) }
+      if (text.isBlank()) return@buildList
+      onToggleListen?.let {
+        add(
+          if (listenActive) {
+            ClawSheetAction(nativeString("Stop"), ClawIcons.Stop, onAction = it)
+          } else {
+            ClawSheetAction(nativeString("Listen"), ClawIcons.Volume, onAction = it)
+          },
+        )
+      }
+      add(ClawSheetAction(nativeString("Copy"), ClawIcons.Copy) { copyChatText(context, text) })
+      add(ClawSheetAction(nativeString("Select text"), ClawIcons.SelectText) { selectText = true })
+      add(ClawSheetAction(nativeString("Share"), ClawIcons.Share) { shareChatMessage(context, text) })
+      add(ClawSheetAction(nativeString("Reply"), ClawIcons.Reply) { onReply(quoteChatMessage(text)) })
+    }
 
   Box(
     modifier =
-      modifier.combinedClickable(
-        onClick = {},
-        onLongClick = { launchSheet { actionsOpen = true } },
-        onLongClickLabel = nativeString("Message actions"),
-      ),
+      modifier
+        .semantics {
+          customActions =
+            messageActions.map { action ->
+              CustomAccessibilityAction(action.label) {
+                action.onAction()
+                true
+              }
+            }
+        }.combinedClickable(
+          onClick = {},
+          onLongClick = { launchSheet { actionsOpen = true } },
+          onLongClickLabel = nativeString("Message actions"),
+        ),
   ) {
     content()
     if (actionsOpen) {
@@ -173,23 +205,7 @@ internal fun ChatMessageActionHost(
               onRewind?.let { add(ClawSheetAction(nativeString("Edit & resend"), ClawIcons.Pencil, onAction = it)) }
               onRetry?.let { add(ClawSheetAction(nativeString("Retry"), ClawIcons.Refresh, onAction = it)) }
             },
-            buildList {
-              onAddReaction?.let { add(ClawSheetAction(nativeString("Add reaction"), ClawIcons.Smile, onAction = it)) }
-              if (text.isBlank()) return@buildList
-              onToggleListen?.let {
-                add(
-                  if (listenActive) {
-                    ClawSheetAction(nativeString("Stop"), ClawIcons.Stop, onAction = it)
-                  } else {
-                    ClawSheetAction(nativeString("Listen"), ClawIcons.Volume, onAction = it)
-                  },
-                )
-              }
-              add(ClawSheetAction(nativeString("Copy"), ClawIcons.Copy) { copyChatText(context, text) })
-              add(ClawSheetAction(nativeString("Select text"), ClawIcons.SelectText) { selectText = true })
-              add(ClawSheetAction(nativeString("Share"), ClawIcons.Share) { shareChatMessage(context, text) })
-              add(ClawSheetAction(nativeString("Reply"), ClawIcons.Reply) { onReply(quoteChatMessage(text)) })
-            },
+            messageActions,
             buildList {
               if (!showSessionActions) return@buildList
               onRewind?.let { add(ClawSheetAction(nativeString("Rewind to here"), ClawIcons.History, onAction = it)) }

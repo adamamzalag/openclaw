@@ -49,6 +49,7 @@ internal fun ChatPaneLayout(
     val width = constraints.maxWidth
     val height = constraints.maxHeight
     val padding = 10.dp.roundToPx()
+    val topPadding = 4.dp.roundToPx()
     val gap = 8.dp.roundToPx()
     val inputFloor = minimumInputHeight.roundToPx()
     val headerFloor = minimumHeaderHeight.roundToPx()
@@ -65,7 +66,7 @@ internal fun ChatPaneLayout(
       val tabletop =
         upper != null && lower != null &&
           upper.width >= widthFloor && lower.width >= widthFloor &&
-          upper.height >= headerFloor + readerFloor + statusFloor + padding * 2 + gap * 2 &&
+          upper.height >= headerFloor + readerFloor + statusFloor + topPadding + padding + gap * 2 &&
           lower.height >= inputFloor + padding * 2
       val fallback = if (tabletop) host else foldSafeRegion(host, features, layoutDirection)
       val upperBounds = (if (tabletop) checkNotNull(upper) else fallback).translate(-origin)
@@ -74,8 +75,9 @@ internal fun ChatPaneLayout(
       // Notices, slash commands and the plan share what the header, pill strip and input leave.
       // Without a usable row for them, compact mode moves them and the strip into Details.
       val headerExcess = if (tabletop) 0 else (headerFloor - statusFloor).coerceAtLeast(0)
-      val compact = lowerHeight < inputFloor + statusFloor * 2 + headerExcess + stripFloor + padding * 2 + gap * 2
+      val compact = lowerHeight < inputFloor + statusFloor * 2 + headerExcess + stripFloor + topPadding + padding + gap * 2
       val inset = if (tabletop || !compact) padding else 0
+      val topInset = if (tabletop || !compact) topPadding else 0
       val spacing = if (tabletop || !compact) gap else 0
       subcompose(Unit) {
         Layout(
@@ -99,9 +101,9 @@ internal fun ChatPaneLayout(
             Box { composer(compact, tabletop) }
           },
         ) { measurables, _ ->
-          val upperHeight = (upperBounds.height - inset * 2).coerceAtLeast(0)
+          val upperHeight = (upperBounds.height - topInset - inset).coerceAtLeast(0)
           val bottomInset = if (compact && !tabletop) (lowerBounds.height - headerFloor - inputFloor).coerceIn(0, padding) else inset
-          val lowerAvailable = (lowerBounds.height - inset - bottomInset).coerceAtLeast(0)
+          val lowerAvailable = (lowerBounds.height - (if (tabletop) inset else topInset) - bottomInset).coerceAtLeast(0)
           val headerLimit = if (tabletop) headerFloor else (lowerAvailable - inputFloor).coerceAtLeast(0)
           val headerPlaceable =
             measurables[0].measure(Constraints(minWidth = upperBounds.width, maxWidth = upperBounds.width, maxHeight = headerLimit))
@@ -123,8 +125,8 @@ internal fun ChatPaneLayout(
             ).coerceAtLeast(0)
           val readerPlaceable = measurables[1].measure(Constraints.fixed(upperBounds.width, readerHeight))
           layout(width, height) {
-            headerPlaceable.place(upperBounds.left, upperBounds.top + inset)
-            readerPlaceable.place(upperBounds.left, upperBounds.top + inset + headerPlaceable.height + headerGap)
+            headerPlaceable.place(upperBounds.left, upperBounds.top + topInset)
+            readerPlaceable.place(upperBounds.left, upperBounds.top + topInset + headerPlaceable.height + headerGap)
             statusPlaceable.place(upperBounds.left, upperBounds.bottom - inset - statusPlaceable.height)
             composerPlaceable.place(lowerBounds.left, lowerBounds.bottom - bottomInset - composerPlaceable.height)
           }

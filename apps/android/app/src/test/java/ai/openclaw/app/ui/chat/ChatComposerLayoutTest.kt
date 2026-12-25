@@ -1029,12 +1029,18 @@ class ChatComposerLayoutTest {
       val measurer = TextMeasurer(textInput.fontFamilyResolver, density, textInput.layoutDirection)
       // Use the real font metrics, including nonlinear scaling and the font's minimum line box.
       val projectLine = measurer.measure("Project", style = textInput.style.copy(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Normal)).size.height
-      val titleLine = measurer.measure("Chat", style = textInput.style.copy(fontSize = 15.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)).size.height
-      val readerLine = measurer.measure("Reader", style = textInput.style.copy(fontSize = 16.sp, lineHeight = 25.sp, fontWeight = FontWeight.Normal)).size.height
-      val readerFloor = maxOf(touch, readerLine)
-      val upperFloor = maxOf(touch, projectLine + titleLine) + readerFloor + touch + pad * 2 + gap * 2
+      val titleLine = measurer.measure("Chat", style = textInput.style.copy(fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)).size.height
+      val readerLine = measurer.measure("Reader", style = textInput.style.copy(fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal)).size.height
+      val headerFloor =
+        with(density) {
+          maxOf(56.dp.roundToPx(), maxOf(projectLine, ceil(13.sp.toPx()).toInt()) + maxOf(titleLine, ceil(19.sp.toPx()).toInt()))
+        }
+      val readerFloor = maxOf(touch, readerLine, with(density) { ceil(20.sp.toPx()).toInt() })
+      val upperFloor = headerFloor + readerFloor + touch + with(density) { 4.dp.roundToPx() } + pad + gap * 2
+      val wrapped = measurer.measure("Line one\nLine two", style = textInput.style)
+      val wrappedHeight = ceil(wrapped.getLineBottom(0) - wrapped.getLineTop(0)).toInt()
       val lowerFloor =
-        with(density) { maxOf(28.dp.roundToPx(), maxOf(fullLineHeight, ceil(22.sp.toPx()).toInt()) + 2.dp.roundToPx() * 2) } +
+        with(density) { maxOf(28.dp.roundToPx(), maxOf(fullLineHeight, wrappedHeight, ceil(21.sp.toPx()).toInt()) + 2.dp.roundToPx() * 2) } +
           touch + with(density) { 12.dp.roundToPx() + 8.dp.roundToPx() + 1.dp.roundToPx() } + pad * 2
       val widthFloor = with(density) { 320.dp.roundToPx() }
       for ((upper, lower, paneWidth) in listOf(
@@ -1044,11 +1050,11 @@ class ChatComposerLayoutTest {
         Triple(upperFloor, lowerFloor, widthFloor - 1),
         Triple(upperFloor, lowerFloor, widthFloor),
       )) {
-        val top = offset.value.y + with(density) { 8.dp.roundToPx() }
+        val top = offset.value.y
         val hinge = Rect(offset.value.x, top + upper, offset.value.x + paneWidth, top + upper + 20)
         composeRule.runOnIdle {
           width.value = with(density) { paneWidth.toDp() }
-          height.value = with(density) { (8.dp.roundToPx() + upper + 20 + lower).toDp() }
+          height.value = with(density) { (upper + 20 + lower).toDp() }
           folds.value = listOf(testFold(hinge))
         }
         editor.assertIsFocused().assertTextEquals("Pixel floor draft")
@@ -4702,8 +4708,7 @@ class ChatComposerLayoutTest {
     val sheetList = composeRule.onNode(hasAnyAncestor(isDialog()) and SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
     sheetList.performScrollToNode(hasText(nativeString("Full access")) and hasClickAction())
     composeRule.onNode(hasText(nativeString("Full access")) and hasClickAction()).assertIsDisplayed()
-    sheetList.performScrollToNode(hasContentDescription(nativeString("Back")) and hasClickAction())
-    composeRule.onNodeWithContentDescription(nativeString("Back")).performClick()
+    composeRule.onNodeWithContentDescription(nativeString("Back")).assertIsDisplayed().performClick()
     assertAttachmentsThenDismiss()
     composeRule.onNodeWithContentDescription(nativeString("Model")).performClick()
     val modelSheet = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).getUnclippedBoundsInRoot()
@@ -5988,6 +5993,7 @@ class ChatComposerLayoutTest {
     editor.performSemanticsAction(SemanticsActions.SetSelection) { assertTrue(it(4, 4, false)) }
     composeRule.onNodeWithContentDescription(nativeString("Add attachment")).performClick()
     composeRule.onNode(isDialog()).assertIsDisplayed()
+    composeRule.onNodeWithText(nativeString("Add attachment")).assertIsDisplayed()
     val rows =
       listOf("Camera", "Gallery", "Files", "Location", "Permissions").map { label ->
         composeRule
@@ -6015,7 +6021,7 @@ class ChatComposerLayoutTest {
     composeRule.onNodeWithText(nativeString("Gallery")).assertDoesNotExist()
     editor.assertTextEquals("retained menu draft")
     assertEquals(TextRange(4), editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
-    composeRule.onNodeWithText(nativeString("Back")).performClick()
+    composeRule.onNodeWithContentDescription(nativeString("Back")).assertIsDisplayed().performClick()
     composeRule.onNode(hasText(nativeString("Gallery")) and hasClickAction()).assertIsDisplayed()
     composeRule.onNodeWithText(nativeString("Use current location")).assertDoesNotExist()
     restoration.emulateSavedInstanceStateRestore()
@@ -6787,7 +6793,7 @@ class ChatComposerLayoutTest {
     openPermissionPicker()
     composeRule.onNodeWithText(nativeString("Update the Gateway to change session permissions.")).assertIsDisplayed()
     composeRule.onNode(hasText(nativeString("Guarded")) and hasClickAction()).performScrollTo().assertIsNotEnabled()
-    composeRule.onNodeWithContentDescription(nativeString("Back")).performScrollTo().performClick()
+    composeRule.onNodeWithContentDescription(nativeString("Back")).assertIsDisplayed().performClick()
     composeRule.onNodeWithContentDescription(nativeString("Model")).assertIsEnabled().performClick()
     composeRule.onNode(hasText(nativeString("Default model")) and hasClickAction()).performScrollTo().assertIsEnabled()
   }
@@ -7898,8 +7904,9 @@ class ChatComposerLayoutTest {
         } else {
           openPermissionPicker()
         }
-        composeRule.onNodeWithContentDescription(nativeString("Back")).assertIsDisplayed()
-        if (button) composeRule.onNodeWithContentDescription(nativeString("Back")).performClick() else backFromSheet()
+        val back = composeRule.onNodeWithContentDescription(nativeString("Back"))
+        if (direct) back.assertDoesNotExist() else back.assertIsDisplayed()
+        if (button && !direct) back.performClick() else backFromSheet()
         if (direct) composeRule.onNode(isDialog()).assertDoesNotExist() else assertAttachmentsThenDismiss()
       }
     }

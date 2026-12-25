@@ -14,6 +14,7 @@ import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.hairlineOn
 import ai.openclaw.app.ui.design.hairlineStrongOn
+import ai.openclaw.app.ui.design.selectionMarker
 import ai.openclaw.app.ui.design.tabularNumerals
 import ai.openclaw.app.ui.relativeSessionTime
 import androidx.compose.foundation.Image
@@ -164,7 +165,7 @@ internal fun ChatComposerActivityRow(
     if (listening) {
       ClawIcon(ClawIcons.Mic, contentDescription = null, tint = ClawTheme.colors.text, size = 14.dp)
     } else {
-      CircularProgressIndicator(modifier = Modifier.size(14.dp), color = quiet, strokeWidth = 1.67.dp)
+      CircularProgressIndicator(modifier = Modifier.size(14.dp), color = ClawTheme.colors.selectionMarker, strokeWidth = 1.67.dp)
     }
     Text(text = label, style = ClawTheme.type.sectionQuiet, color = quiet, maxLines = 1)
   }

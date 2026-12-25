@@ -69,7 +69,7 @@ internal fun ClawCapsuleComposerChrome(
           field()
         }
         Row(
-          modifier = Modifier.fillMaxWidth().padding(start = 3.dp, end = 3.dp, bottom = 1.dp),
+          modifier = Modifier.fillMaxWidth().padding(bottom = 1.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           leading()
@@ -161,7 +161,7 @@ internal fun ActivityPill(pill: ClawActivityPill) {
     if (pill.working) {
       CircularProgressIndicator(
         modifier = Modifier.size(14.dp).clearAndSetSemantics { },
-        color = colors.captionColor,
+        color = colors.selectionMarker,
         strokeWidth = 1.67.dp,
         trackColor = Color.Transparent,
       )
