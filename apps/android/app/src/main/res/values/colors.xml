@@ -1,7 +1,7 @@
 <resources>
     <color name="ic_launcher_background">#FFFFFF</color>
     <color name="claw_canvas_dark">#0C0E13</color>
-    <color name="claw_canvas_light">#F1F2F5</color>
+    <color name="claw_canvas_light">#F6F4F3</color>
     <color name="claw_canvas">@color/claw_canvas_light</color>
     <bool name="claw_light_system_bars">true</bool>
 </resources>

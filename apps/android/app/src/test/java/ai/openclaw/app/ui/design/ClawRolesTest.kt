@@ -42,7 +42,7 @@ class ClawRolesTest {
         assertReadable("$palette caption on $name", palette.colors.captionColor, surface)
       }
     }
-    assertEquals(6.91f, contrastRatio(palette(AppearanceThemeFamily.Claw, dark = false).colors.captionColor, Color(0xFFF1F2F5)), 0.01f)
+    assertEquals(7.05f, contrastRatio(palette(AppearanceThemeFamily.Claw, dark = false).colors.captionColor, Color(0xFFF6F4F3)), 0.02f)
   }
 
   @Test
@@ -51,10 +51,11 @@ class ClawRolesTest {
     for (palette in palettes) {
       val colors = palette.colors
       for ((name, surface) in palette.surfaces) {
-        for ((state, background) in mapOf("resting" to surface, "selected" to colors.fill.compositeOver(surface))) {
+        for ((state, background) in mapOf("resting" to surface, "selected" to colors.rowBackground(surface, selected = true))) {
           val label = "$palette $state on $name"
           assertReadable("$label title", colors.text, background)
           assertReadable("$label caption", colors.captionColorOn(background), background)
+          assertReadable("$label accentInk", colors.accentInkOn(background), background)
           assertReadable("$label warning", colors.statusColorOn(colors.warning, background), background)
           assertReadable("$label danger", colors.statusColorOn(colors.danger, background), background)
         }
@@ -73,13 +74,30 @@ class ClawRolesTest {
   @Test
   fun clawLayersSeparateAndOnlyLightCardsCastAShadow() {
     val light = palette(AppearanceThemeFamily.Claw, dark = false).colors
-    assertEquals(Color(0xFFF1F2F5), light.canvas)
+    assertEquals(Color(0xFFF6F4F3), light.canvas)
     assertEquals(Color.White, light.surface)
     assertEquals(Color.White, light.surfaceRaised)
     val dark = palette(AppearanceThemeFamily.Claw, dark = true).colors
     val layers = listOf(dark.canvas, dark.surface, dark.surfaceRaised, dark.surfacePressed).map { it.luminance() }
     assertEquals("Each dark layer is lighter than the one beneath it", layers.sorted().distinct(), layers)
     for (palette in palettes) assertEquals("$palette", if (palette.dark) 0.dp else 1.5.dp, palette.colors.surfaceElevation)
+  }
+
+  @Test
+  fun accentSelectionAndUserBubbleRolesStayReadableAcrossFamiliesAndCustomAccents() {
+    for (palette in palettes) {
+      val colors = palette.colors
+      assertReadable("$palette text on userBubble", colors.text, colors.userBubble)
+      assertReadable("$palette accentInk on selected canvas", colors.accentInk, colors.selection.compositeOver(colors.canvas))
+      assertReadable("$palette accentInkOn raised selection", colors.accentInkOn(colors.selectionRaised.compositeOver(colors.surface)), colors.selectionRaised.compositeOver(colors.surface))
+    }
+    for (dark in listOf(true, false)) {
+      for (custom in listOf(0xFFE53935L, 0xFFFACC15L, 0xFF2563EBL)) {
+        val colors = clawColorsForTheme(dark = dark, family = AppearanceThemeFamily.Claw, accentArgb = custom)
+        assertReadable("custom $custom dark=$dark text on userBubble", colors.text, colors.userBubble)
+        assertReadable("custom $custom dark=$dark accentInk", colors.accentInk, colors.selection.compositeOver(colors.canvas))
+      }
+    }
   }
 
   @Test

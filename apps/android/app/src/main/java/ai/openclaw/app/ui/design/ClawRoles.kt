@@ -2,6 +2,7 @@ package ai.openclaw.app.ui.design
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -13,6 +14,24 @@ internal val ClawColors.isDark: Boolean
 
 internal val ClawColors.fill: Color
   get() = text.copy(alpha = if (isDark) 0.07f else 0.06f)
+
+internal val ClawColors.selection: Color
+  get() = accent.copy(alpha = if (isDark) 0.14f else 0.10f)
+
+internal val ClawColors.selectionRaised: Color
+  get() = accent.copy(alpha = if (isDark) 0.12f else 0.10f)
+
+internal val ClawColors.selectionMarker: Color
+  get() = accent
+
+internal val ClawColors.selectionBorder: Color
+  get() = accent.copy(alpha = 0.70f)
+
+internal val ClawColors.userBubble: Color
+  get() = accent.copy(alpha = if (isDark) 0.16f else 0.14f).compositeOver(if (isDark) canvas else surfaceRaised)
+
+internal val ClawColors.accentInk: Color
+  get() = accentInkOn(selection.compositeOver(canvas))
 
 internal val ClawColors.hairline: Color
   get() = hairlineOn(surface)
@@ -40,7 +59,17 @@ internal fun ClawColors.hairlineStrongOn(background: Color): Color = strongerOn(
 internal fun ClawColors.rowBackground(
   surface: Color,
   selected: Boolean,
-): Color = if (selected) fill.compositeOver(surface) else surface
+): Color = if (selected) selection.compositeOver(surface) else surface
+
+internal fun ClawColors.accentInkOn(background: Color): Color =
+  firstReadableOn(
+    background,
+    if (isDark) {
+      listOf(accent, lerp(accent, Color.White, 0.22f))
+    } else {
+      listOf(accentBorder, lerp(accent, Color.Black, 0.22f), accent)
+    },
+  )
 
 internal fun ClawColors.captionColorOn(background: Color): Color = firstReadableOn(background, listOf(captionColor, textMuted))
 

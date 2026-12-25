@@ -151,16 +151,16 @@ private val ClawDarkColors =
 // red accent family, so both themes read as one product rather than two designs.
 private val ClawLightColors =
   ClawColors(
-    canvas = Color(0xFFF1F2F5),
+    canvas = Color(0xFFF6F4F3),
     surface = Color(0xFFFFFFFF),
     surfaceRaised = Color(0xFFFFFFFF),
-    surfacePressed = Color(0xFFE6E8EE),
+    surfacePressed = Color(0xFFECE7E5),
     accent = Color(0xFFC23434),
     accentSoft = Color(0x1AC23434),
     accentBorder = Color(0xFFA32C2C),
-    userMessageSurface = Color(0x26C23434).compositeOver(Color(0xFFF1F2F5)),
-    border = Color(0xFFE0E2E8),
-    borderStrong = Color(0xFFC8CBD4),
+    userMessageSurface = Color(0x26C23434).compositeOver(Color(0xFFF6F4F3)),
+    border = Color(0xFFE6E1DF),
+    borderStrong = Color(0xFFD2CBC8),
     text = Color(0xFF101014),
     textMuted = Color(0xFF52525B),
     textSubtle = Color(0xFF787885),
@@ -175,7 +175,7 @@ private val ClawLightColors =
     danger = Color(0xFFB91C1C),
     dangerSoft = Color(0x22B91C1C),
     // One step below the canvas, so a code block still shows on it and on a white card.
-    codeBg = Color(0xFFE8EAEF),
+    codeBg = Color(0xFFEFEBE9),
   )
 
 private data class WebThemePalette(
@@ -350,10 +350,10 @@ private fun clawTypography(fontFamily: FontFamily): ClawTypography {
     caption = base.copy(fontSize = 12.sp, lineHeight = 16.sp),
     captionSmall = base.copy(fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.4.sp),
     mono = base.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp),
-    row = base.copy(fontSize = 16.sp, lineHeight = 22.sp),
-    rowCaption = base.copy(fontSize = 13.sp, lineHeight = 18.sp),
-    reading = base.copy(fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 25.sp),
-    sectionQuiet = base.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 18.sp),
+    row = base.copy(fontSize = 15.sp, lineHeight = 20.sp),
+    rowCaption = base.copy(fontSize = 12.sp, lineHeight = 16.sp),
+    reading = base.copy(fontWeight = FontWeight.Normal, fontSize = 14.5.sp, lineHeight = 20.sp),
+    sectionQuiet = base.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp, lineHeight = 16.sp),
   )
 }
 
