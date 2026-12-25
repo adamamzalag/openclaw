@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -228,6 +229,7 @@ internal fun ClawSheetContainer(
 ) {
   key(geometry) {
     val colors = ClawTheme.colors
+    val hostHaptics = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
     val sheet =
@@ -245,32 +247,34 @@ internal fun ClawSheetContainer(
         scrimColor = colors.sheetScrim,
         dragHandle = { ClawSheetHandle() },
       ) {
-        if (scrollable) {
-          Column(
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = ClawTheme.spacing.sm),
-          ) {
+        CompositionLocalProvider(LocalHapticFeedback provides hostHaptics) {
+          if (scrollable) {
+            Column(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .weight(1f, fill = false)
+                  .verticalScroll(rememberScrollState())
+                  .padding(bottom = ClawTheme.spacing.sm),
+            ) {
+              if (title != null || reset != null || doneLabel != null) {
+                SheetHeader(title = title, subtitle = subtitle, reset = reset, doneLabel = doneLabel, sheet = sheet)
+              }
+              content(sheet)
+            }
+          } else {
             if (title != null || reset != null || doneLabel != null) {
               SheetHeader(title = title, subtitle = subtitle, reset = reset, doneLabel = doneLabel, sheet = sheet)
             }
-            content(sheet)
-          }
-        } else {
-          if (title != null || reset != null || doneLabel != null) {
-            SheetHeader(title = title, subtitle = subtitle, reset = reset, doneLabel = doneLabel, sheet = sheet)
-          }
-          Column(
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-                .padding(bottom = ClawTheme.spacing.sm),
-          ) {
-            content(sheet)
+            Column(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .weight(1f, fill = false)
+                  .padding(bottom = ClawTheme.spacing.sm),
+            ) {
+              content(sheet)
+            }
           }
         }
       }
