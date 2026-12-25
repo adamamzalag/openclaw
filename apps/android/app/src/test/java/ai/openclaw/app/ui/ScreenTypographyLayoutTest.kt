@@ -367,8 +367,8 @@ class ScreenTypographyLayoutTest {
     assertTextStyle("Providers & Models", type.display)
     assertTextStyle("Review provider readiness\nand configured models.", type.caption)
     assertPhoneGutter()
-    assertTextStyle("1 configured model", type.caption, scroll = true)
-    assertTextStyle("gpt-5.2", type.caption, scroll = true)
+    assertTextStyle("1 configured model", type.rowCaption, scroll = true)
+    assertTextStyle("gpt-5.2\nreasoning / image / audio / video / document / 200k context", type.rowCaption, scroll = true)
   }
 
   @Test
