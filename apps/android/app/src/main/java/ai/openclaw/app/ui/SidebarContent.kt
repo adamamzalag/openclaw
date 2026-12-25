@@ -1185,9 +1185,10 @@ internal fun OpenClawSidebar(
                   }
 
                   token.startsWith("category:") -> {
-                    val group = groupsByName[token.removePrefix("category:")] ?: return@key
-                    FolderSection(token, group.name, group.entries, trailingContent = { SessionFolderMenu(group.name, folders) }) {
-                      ClawIcon(ClawIcons.Folder, contentDescription = null, tint = palette.muted)
+                    groupsByName[token.removePrefix("category:")]?.let { group ->
+                      FolderSection(token, group.name, group.entries, trailingContent = { SessionFolderMenu(group.name, folders) }) {
+                        ClawIcon(ClawIcons.Folder, contentDescription = null, tint = palette.muted)
+                      }
                     }
                   }
 
