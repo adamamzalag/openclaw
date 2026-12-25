@@ -183,7 +183,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
@@ -2807,23 +2806,15 @@ internal fun SettingsDetailFrame(
   ) {
     LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs), contentPadding = PaddingValues(bottom = ClawTheme.spacing.xxxs)) {
       item {
-        val titleStyle = if (route == SettingsRoute.Notifications) ClawTheme.type.title else ClawTheme.type.display
-        val back: @Composable () -> Unit = {
-          ClawCircleIconButton(icon = ClawIcons.ArrowLeft, contentDescription = nativeString("Back"), onClick = onBack)
-        }
-        if (LocalDensity.current.fontScale > 1.3f || trailingAction != null) {
-          Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
-          ) {
-            back()
-            Text(text = title, style = titleStyle, color = ClawTheme.colors.text, modifier = Modifier.weight(1f).semantics { heading() })
-            if (trailingAction == null) Spacer(Modifier.size(ClawTheme.spacing.touchTarget)) else trailingAction()
-          }
-        } else {
-          ClawTopBar(title = title, titleStyle = titleStyle, navigation = back)
-        }
+        ClawTopBar(
+          title = title,
+          titleStyle = if (route == SettingsRoute.Notifications) ClawTheme.type.title else ClawTheme.type.display,
+          wrapTitle = true,
+          navigation = {
+            ClawCircleIconButton(icon = ClawIcons.ArrowLeft, contentDescription = nativeString("Back"), onClick = onBack)
+          },
+          actions = { trailingAction?.invoke() },
+        )
       }
       if (subtitle.isNotBlank()) {
         item {

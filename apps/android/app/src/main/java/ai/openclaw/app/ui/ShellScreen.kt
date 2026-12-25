@@ -65,9 +65,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -590,6 +587,7 @@ private fun OverviewScreen(
                 title = row.title,
                 icon = row.icon,
                 value = row.value,
+                needsAttention = row.settingsRoute == SettingsRoute.Approvals && isConnected && pendingApprovalsCount > 0,
                 onClick = {
                   val route = row.settingsRoute
                   if (route != null) onOpenSettingsRoute(route) else onSelectTab(Tab.Files)
@@ -991,7 +989,7 @@ private fun SettingsShellScreen(
   val isConnected = gatewayConnectionDisplay.isConnected
   val models by viewModel.providerModelCatalog.collectAsState()
   val providers by viewModel.modelAuthProviders.collectAsState()
-  val notificationForwardingEnabled by viewModel.notificationForwardingEnabled.collectAsState()
+  val chatNotificationSettings by viewModel.chatNotificationSettings.collectAsState()
   val speakerEnabled by viewModel.speakerEnabled.collectAsState()
   val approvalInbox by viewModel.execApprovalInbox.collectAsState()
   val pendingToolCalls by viewModel.chatPendingToolCalls.collectAsState()
@@ -1022,7 +1020,10 @@ private fun SettingsShellScreen(
         ),
       ),
       SettingsRow(SettingsRoute.Voice, if (speakerEnabled) nativeText("Speaker on") else nativeText("Speaker muted")),
-      SettingsRow(SettingsRoute.Notifications, if (notificationForwardingEnabled) nativeText("Smart delivery") else nativeText("Off")),
+      SettingsRow(
+        SettingsRoute.Notifications,
+        chatNotificationSettings?.preferences?.enabled?.let { if (it) nativeText("On") else nativeText("Off") },
+      ),
       SettingsRow(SettingsRoute.PhoneCapabilities, nativeText("Permissions and shared capabilities")),
       SettingsRow(SettingsRoute.Gateway, verbatimText(gatewaySummary(gatewayConnectionDisplay)), needsAttention = !isConnected),
       SettingsRow(
@@ -1063,6 +1064,7 @@ private fun SettingsShellScreen(
       item {
         ClawTopBar(
           title = nativeString("Settings"),
+          wrapTitle = true,
           titleStyle = ClawTheme.type.display,
           navigation = {
             if (showSidebarButton) {
@@ -1117,7 +1119,7 @@ private fun SettingsShellScreen(
           SettingsListRow(
             title = nativeText("Sign Out"),
             value = nativeText("Return to setup"),
-            icon = Icons.AutoMirrored.Filled.ExitToApp,
+            icon = ClawIcons.LogOut,
             opensRoute = false,
             onClick = viewModel::returnToGatewaySetup,
           )
@@ -1127,7 +1129,7 @@ private fun SettingsShellScreen(
         ClawGroupedCard(header = nativeString("Licenses"), modifier = Modifier.padding(horizontal = 16.dp)) {
           SettingsListRow(
             title = SettingsRoute.Licenses.title,
-            value = verbatimText(""),
+            value = null,
             icon = SettingsRoute.Licenses.icon,
             onClick = { onRouteChange(SettingsRoute.Licenses) },
           )
@@ -1191,7 +1193,7 @@ internal fun channelsSummaryText(summary: GatewayChannelsSummary): String {
 
 internal data class SettingsRow(
   val route: SettingsRoute,
-  val value: NativeText,
+  val value: NativeText?,
   val needsAttention: Boolean = false,
 )
 
@@ -1209,7 +1211,7 @@ internal fun settingsSections(rows: List<SettingsRow>): List<SettingsSection> =
 @Composable
 private fun SettingsListRow(
   title: NativeText,
-  value: NativeText,
+  value: NativeText?,
   icon: ImageVector,
   needsAttention: Boolean = false,
   opensRoute: Boolean = true,
@@ -1217,13 +1219,14 @@ private fun SettingsListRow(
 ) {
   val localizedTitle = title.resolveNativeTextResource()
   val description = settingsRowDisclosureDescription(localizedTitle, opensRoute)
-  val status = value.resolveNativeTextResource().takeIf { it.isNotBlank() }
+  val status = value?.resolveNativeTextResource()
   ClawGroupedRow(
     title = localizedTitle,
     icon = icon,
     modifier = Modifier.semantics { contentDescription = description },
     value = status.takeUnless { needsAttention },
     subtitle = status.takeIf { needsAttention },
+    needsAttention = needsAttention,
     onClick = onClick,
   )
 }
