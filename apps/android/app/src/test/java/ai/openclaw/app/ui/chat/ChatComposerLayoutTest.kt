@@ -1583,6 +1583,106 @@ class ChatComposerLayoutTest {
   }
 
   @Test
+  @Config(qualifiers = "w800dp-h800dp-mdpi")
+  fun shortPanesWithAnAttachmentKeepSlashCommandsReachable() =
+    assertAuxiliaryReachableInShortPanes(
+      prepare = { composerEditor().performTextReplacement("/") },
+      auxiliary = { composeRule.onNodeWithTag("chat-slash-commands") },
+    )
+
+  @Test
+  @Config(qualifiers = "w800dp-h800dp-mdpi")
+  fun shortPanesWithAnAttachmentKeepWarningsReachable() =
+    assertAuxiliaryReachableInShortPanes(
+      prepare = { model ->
+        composeRule.runOnIdle {
+          model.chatComposerState.reportAttachmentNotice(model.captureChatShareOwner(), ChatComposerAttachmentNotice(unidentified = true))
+        }
+      },
+      auxiliary = { composeRule.onNodeWithContentDescription(nativeString("Dismiss attachment warning")) },
+    )
+
+  @Test
+  @Config(qualifiers = "w800dp-h800dp-mdpi")
+  fun shortPanesWithAnAttachmentKeepTheOpenPlanReachable() =
+    assertAuxiliaryReachableInShortPanes(
+      prepare = { model ->
+        showProgressCard(model, List(6) { "Short pane step ${it + 1}" })
+        composeRule.onNodeWithContentDescription(nativeString("Expand progress card")).performScrollTo().performClick()
+      },
+      auxiliary = { composeRule.onNodeWithTag("chat-progress-card") },
+    )
+
+  /** Sweeps the pane through the compact boundary: content is either usable in place or behind Details, never gone. */
+  private fun assertAuxiliaryReachableInShortPanes(
+    prepare: (MainViewModel) -> Unit,
+    auxiliary: () -> SemanticsNodeInteraction,
+  ) {
+    val height = mutableStateOf(720.dp)
+    val fontScale = mutableStateOf(1f)
+    val model = showChat(viewportWidth = 320.dp, viewportHeight = { height.value }, fontScale = { fontScale.value })
+    val owner = model.captureChatShareOwner()
+    composeRule.runOnIdle {
+      model.chatComposerState.addAttachments(owner, listOf(PendingAttachment(id = "note", fileName = "note.txt", mimeType = "text/plain", base64 = "SGVsbG8=")))
+    }
+    prepare(model)
+    val details = nativeString("Details")
+    for (scale in listOf(1f, 2f)) {
+      val modes = mutableSetOf<Boolean>()
+      for (paneHeight in listOf(232.dp) + (240..400 step 8).map { it.dp }) {
+        composeRule.runOnIdle {
+          fontScale.value = scale
+          height.value = paneHeight
+        }
+        composeRule.waitForIdle()
+        val pane = "320x${paneHeight.value.toInt()}dp at ${scale}x"
+        assertComposerControlsVisible(primaryAction = "Send")
+        val compact = composeRule.onAllNodesWithContentDescription(details).fetchSemanticsNodes().isNotEmpty()
+        modes += compact
+        if (paneHeight == 232.dp) assertTrue("$pane must offer Details", compact)
+        if (compact) {
+          composeRule.onNodeWithContentDescription(details).performClick()
+          auxiliary().performScrollTo().assertIsDisplayed()
+          // performScrollTo would move only the strip's own row; the Details page scrolls it into view.
+          composeRule
+            .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasContentDescription(nativeString("Remove attachment"))))
+            .performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, 10_000f)) }
+          composeRule.onNodeWithContentDescription(nativeString("Remove attachment")).assertIsDisplayed()
+          composeRule.onNodeWithContentDescription(nativeString("Close")).performClick()
+        } else {
+          val visible = auxiliary().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+          assertTrue("$pane leaves only $visible for auxiliary content", visible.height >= 32f)
+          composeRule.onNodeWithContentDescription(nativeString("Remove attachment")).assertIsDisplayed()
+        }
+      }
+      assertEquals("The sweep at ${scale}x must cross the compact boundary", setOf(true, false), modes)
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "w800dp-h800dp-mdpi")
+  fun narrowLargeTextModelChipShowsItsIconInsteadOfAnUnreadableFragment() {
+    val height = mutableStateOf(640.dp)
+    val fontScale = mutableStateOf(1f)
+    showChat(viewportWidth = 320.dp, viewportHeight = { height.value }, fontScale = { fontScale.value })
+    composerEditor().performTextReplacement("Draft")
+    composeRule.onNodeWithTag("chat-model-icon", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithText("GPT-5.2", useUnmergedTree = true).assertIsDisplayed()
+
+    composeRule.runOnIdle { fontScale.value = 2f }
+    for (paneHeight in listOf(640.dp, 200.dp)) {
+      composeRule.runOnIdle { height.value = paneHeight }
+      composeRule.waitForIdle()
+      composeRule.onNodeWithTag("chat-model-icon", useUnmergedTree = true).assertIsDisplayed()
+      composeRule
+        .onNodeWithContentDescription(nativeString("Model"))
+        .assertHasClickAction()
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "GPT-5.2"))
+      assertComposerControlsVisible(primaryAction = "Send")
+    }
+  }
+
+  @Test
   fun longSlashListScrollsInsideItsBoundedPanelToTheLastCommand() {
     showChat()
     composeRule.runOnIdle {

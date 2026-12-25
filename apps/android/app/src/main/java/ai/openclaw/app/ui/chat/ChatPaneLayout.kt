@@ -30,6 +30,7 @@ internal fun ChatPaneLayout(
   minimumInputHeight: Dp,
   minimumHeaderHeight: Dp,
   minimumReaderHeight: Dp,
+  composerStripHeight: Dp,
   touchTarget: Dp,
   modifier: Modifier = Modifier,
   header: @Composable (compact: Boolean, tabletop: Boolean) -> Unit,
@@ -46,6 +47,7 @@ internal fun ChatPaneLayout(
     val headerFloor = minimumHeaderHeight.roundToPx()
     val readerFloor = minimumReaderHeight.roundToPx()
     val statusFloor = touchTarget.roundToPx()
+    val stripFloor = if (composerStripHeight > 0.dp) composerStripHeight.roundToPx() + gap else 0
     val widthFloor = 320.dp.roundToPx()
     layout(width, height) {
       // This host is already inside scaffold/IME padding. Translate window facts only here.
@@ -62,7 +64,10 @@ internal fun ChatPaneLayout(
       val upperBounds = (if (tabletop) checkNotNull(upper) else fallback).translate(-origin)
       val lowerBounds = (if (tabletop) checkNotNull(lower) else fallback).translate(-origin)
       val lowerHeight = lowerBounds.height - if (tabletop) padding * 2 else 0
-      val compact = lowerHeight < inputFloor + statusFloor * 2 + padding * 2 + gap * 2
+      // Notices, slash commands and the plan share what the header, pill strip and input leave.
+      // Without a usable row for them, compact mode moves them and the strip into Details.
+      val headerExcess = if (tabletop) 0 else (headerFloor - statusFloor).coerceAtLeast(0)
+      val compact = lowerHeight < inputFloor + statusFloor * 2 + headerExcess + stripFloor + padding * 2 + gap * 2
       val inset = if (tabletop || !compact) padding else 0
       val spacing = if (tabletop || !compact) gap else 0
       subcompose(Unit) {

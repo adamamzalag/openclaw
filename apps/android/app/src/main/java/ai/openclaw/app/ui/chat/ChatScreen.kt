@@ -92,7 +92,6 @@ import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawJumpToLatestPill
 import ai.openclaw.app.ui.design.ClawLoadingState
 import ai.openclaw.app.ui.design.ClawPanel
-import ai.openclaw.app.ui.design.ClawPrimaryButton
 import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ProviderBrandIcon
@@ -156,6 +155,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -237,6 +237,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -811,6 +813,7 @@ internal fun ChatScreen(
   val dictationState by dictationController.state.collectAsState()
   val dictationPartialTranscript by dictationController.partialTranscript.collectAsState()
   val dictationActive = dictationState.isActive
+  val composerStripVisible = chatComposerStripVisible(attachments, dictationState, shareStaging, sendInFlight, progressCard)
 
   fun importPickedMedia(
     lease: ChatComposerMediaLease,
@@ -1269,6 +1272,7 @@ internal fun ChatScreen(
     modifier = Modifier.fillMaxSize().imePadding(),
     tabletopPanes = tabletopPanes,
     features = features,
+    composerStripVisible = composerStripVisible,
     conversationStatus = conversationStatus,
     browser = { availableHeight ->
       if (composerOwnerReady && dismissedBrowserPresentations[composerOwner] != browserPresentation?.identity) {
@@ -1296,6 +1300,7 @@ internal fun ChatScreen(
       agentName = viewModel.chatComposerAgentName(composerOwner),
       ownerReady = composerOwnerReady,
       compactHeight = compactHeight,
+      stripVisible = composerStripVisible,
       detailsExpanded = detailsExpanded,
       onDetailsExpandedChange = { detailsExpanded = it },
       conversationHeader = headerContent,
@@ -1324,6 +1329,7 @@ internal fun ChatScreen(
       fastMode = fastMode,
       fastModeEnabled = fastModeEnabled,
       selectedModelLabel = selectedModelLabel,
+      selectedModelProvider = selectedCatalogModel?.provider?.takeUnless { modelSelectionLocked },
       modelPickerEnabled = gatewayConnectionDisplay.isConnected && canWriteSessionSettings,
       healthOk = healthOk,
       gatewayOffline = gatewayOffline,
@@ -2054,6 +2060,7 @@ private fun ChatMessageList(
   modifier: Modifier = Modifier,
   tabletopPanes: TabletopPaneBounds?,
   features: List<DisplayFeature>,
+  composerStripVisible: Boolean,
   conversationStatus: @Composable () -> Unit,
   browser: @Composable (Dp) -> Unit,
   header: @Composable (Boolean, Boolean) -> Unit,
@@ -2127,6 +2134,7 @@ private fun ChatMessageList(
     minimumInputHeight = minimumChatInputHeight(),
     minimumHeaderHeight = minimumHeaderHeight,
     minimumReaderHeight = minimumReaderHeight,
+    composerStripHeight = if (composerStripVisible) ClawTheme.spacing.touchTarget else 0.dp,
     touchTarget = ClawTheme.spacing.touchTarget,
     modifier = modifier,
     header = header,
@@ -3386,6 +3394,7 @@ private fun ChatComposer(
   agentName: String?,
   ownerReady: Boolean,
   compactHeight: Boolean,
+  stripVisible: Boolean,
   detailsExpanded: Boolean,
   onDetailsExpandedChange: (Boolean) -> Unit,
   conversationHeader: @Composable (() -> Unit) -> Unit,
@@ -3401,6 +3410,7 @@ private fun ChatComposer(
   fastMode: Boolean,
   fastModeEnabled: Boolean,
   selectedModelLabel: String,
+  selectedModelProvider: String?,
   modelPickerEnabled: Boolean,
   healthOk: Boolean,
   gatewayOffline: Boolean,
@@ -3461,7 +3471,6 @@ private fun ChatComposer(
   LaunchedEffect(progressComplete) {
     if (progressComplete) progressExpanded = false
   }
-  val stripVisible = chatComposerStripVisible(attachments, dictationState, shareStaging, sendInFlight, progressCard)
   val activity = ChatComposerActivityState(dictationState, dictationPartialTranscript, preparingAttachments = shareStaging, queuingMessage = sendInFlight)
   val pillStrip: @Composable () -> Unit = {
     ChatComposerPillStrip(
@@ -3552,6 +3561,7 @@ private fun ChatComposer(
         Row(verticalAlignment = Alignment.CenterVertically) {
           ChatComposerModelPicker(
             label = selectedModelLabel,
+            provider = selectedModelProvider,
             enabled = ownerReady && modelPickerEnabled,
             onClick = onOpenModelPicker,
             modifier = Modifier.weight(1f, fill = false).widthIn(max = 160.dp),
@@ -4542,7 +4552,7 @@ private fun ChatOfflineNotice(
         overflow = TextOverflow.Ellipsis,
       )
       Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ClawPrimaryButton(text = nativeString("Fix connection"), icon = ChatIcons.Cloud, onClick = onFixConnection, modifier = Modifier.fillMaxWidth())
+        ClawSecondaryButton(text = nativeString("Fix connection"), icon = ChatIcons.Cloud, onClick = onFixConnection, modifier = Modifier.fillMaxWidth())
         ClawSecondaryButton(text = nativeString("Copy diagnostics"), icon = ClawIcons.Copy, onClick = onCopyDiagnostics, modifier = Modifier.fillMaxWidth())
       }
     }
@@ -4753,6 +4763,7 @@ internal fun chatThinkingChipStateDescription(
 @Composable
 private fun ChatComposerModelPicker(
   label: String,
+  provider: String?,
   enabled: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -4762,8 +4773,10 @@ private fun ChatComposerModelPicker(
     onClick = onClick,
     enabled = enabled,
     modifier =
-      modifier.heightIn(min = ClawTheme.spacing.touchTarget).semantics {
+      modifier.sizeIn(minWidth = ClawTheme.spacing.touchTarget, minHeight = ClawTheme.spacing.touchTarget).semantics {
         contentDescription = description
+        // The description hides the visible label from TalkBack; always announce the whole name.
+        if (label != description) stateDescription = label
         role = Role.Button
       },
     shape = RoundedCornerShape(ClawTheme.radii.pill),
@@ -4772,20 +4785,34 @@ private fun ChatComposerModelPicker(
   ) {
     BoxWithConstraints(contentAlignment = Alignment.Center) {
       val showChevron = maxWidth >= 72.dp
+      val labelStyle = ClawTheme.type.caption.copy(fontSize = ClawTheme.type.body.fontSize)
+      val labelSpace = maxWidth - 8.dp - if (showChevron) 14.dp else 0.dp
+      val labelWidth = rememberTextMeasurer().measure(label, style = labelStyle, maxLines = 1, softWrap = false).size.width
+      val showLabel = with(LocalDensity.current) { labelWidth <= labelSpace.roundToPx() || labelSpace.toPx() >= labelStyle.fontSize.toPx() * MODEL_LABEL_MIN_EMS }
       Row(modifier = Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-          text = label,
-          style = ClawTheme.type.caption.copy(fontSize = ClawTheme.type.body.fontSize),
-          // Android supports middle ellipsis only on one line; keep both ends of the model name visible.
-          maxLines = 1,
-          overflow = TextOverflow.MiddleEllipsis,
-          modifier = Modifier.weight(1f, fill = false),
-        )
+        if (showLabel) {
+          Text(
+            text = label,
+            style = labelStyle,
+            // Android supports middle ellipsis only on one line; keep both ends of the model name visible.
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+        } else {
+          // A name cut down to "…2" identifies nothing; the provider mark does, and semantics keep the name.
+          Box(Modifier.testTag("chat-model-icon").clearAndSetSemantics { text = AnnotatedString(label) }) {
+            if (provider != null) ProviderBrandIcon(provider, size = 22.dp) else ClawIcon(ChatIcons.Cpu, contentDescription = null, size = 22.dp)
+          }
+        }
         if (showChevron) ClawIcon(ClawIcons.ChevronDown, contentDescription = null, tint = ClawTheme.colors.textSubtle, size = 12.dp)
       }
     }
   }
 }
+
+/** Below about six characters including the ellipsis, a shortened model name is no longer recognizable. */
+private const val MODEL_LABEL_MIN_EMS = 3.5f
 
 private val COMPOSER_ACTION_CIRCLE = 38.dp
 

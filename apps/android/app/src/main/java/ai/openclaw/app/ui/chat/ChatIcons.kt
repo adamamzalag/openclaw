@@ -87,7 +87,7 @@ internal object ChatIcons {
 
   val Edit: ImageVector by outline("Edit", "M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z")
 
-  val ExternalLink: ImageVector by outline("ExternalLink", "M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3")
+  val ExternalLink: ImageVector by outline("ExternalLink", "M18 13v6a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2V8a2 2 0 0 1 2 -2h6M15 3h6v6M10 14L21 3")
 
   val FileCode: ImageVector by outline(
     "FileCode",

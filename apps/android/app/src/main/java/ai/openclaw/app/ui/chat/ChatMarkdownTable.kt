@@ -4,6 +4,7 @@ import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.hairlineOn
 import ai.openclaw.app.ui.design.hairlineStrongOn
+import ai.openclaw.app.ui.design.tabularNumerals
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -92,7 +93,7 @@ private fun TableCells(
 ) {
   val surface = LocalChatMarkdownSurface.current ?: ClawTheme.colors.canvas
   // Denser than prose: 13/18 headers over 15/20 cells, keeping the caller's weight and family.
-  val cellStyle = bodyStyle.copy(fontSize = 15.sp, lineHeight = 20.sp)
+  val cellStyle = bodyStyle.copy(fontSize = 15.sp, lineHeight = 20.sp).tabularNumerals()
   for (row in rows) {
     for (column in 0 until columnCount) {
       val cell = row.cells.getOrNull(column)

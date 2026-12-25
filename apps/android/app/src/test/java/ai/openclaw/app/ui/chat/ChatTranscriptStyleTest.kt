@@ -6,16 +6,22 @@ import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.chat.ChatToolActivity
 import ai.openclaw.app.ui.design.ClawColors
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.contrastRatio
 import ai.openclaw.app.ui.design.statusColorOn
 import android.app.Application
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -26,11 +32,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -46,6 +55,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -74,18 +84,146 @@ class ChatTranscriptStyleTest {
 
   private fun timeline(expanded: Boolean) = prepareChatHistory(turn, "main", "main").buildTimeline(0, emptyList(), null, expandedWorkKeys = if (expanded) setOf("final") else emptySet())
 
-  @Test
-  fun userBubbleIsNeutralAndReadableInEveryFamily() {
+  /** Renders [content] in all 11 families, dark and light, and checks each one. */
+  private fun inEveryPalette(
+    content: @Composable () -> Unit = {},
+    check: (palette: String, colors: ClawColors) -> Unit,
+  ) {
     val palettes = AppearanceThemeFamily.entries.flatMap { listOf(it to true, it to false) }
     assertEquals(22, palettes.size)
     val selected = mutableStateOf(palettes.first())
     lateinit var colors: ClawColors
     composeRule.setContent {
-      ClawDesignTheme(family = selected.value.first, dark = selected.value.second) { colors = ClawTheme.colors }
+      ClawDesignTheme(family = selected.value.first, dark = selected.value.second) {
+        colors = ClawTheme.colors
+        content()
+      }
     }
     for (palette in palettes) {
       composeRule.runOnIdle { selected.value = palette }
       composeRule.waitForIdle()
+      check("${palette.first} ${if (palette.second) "dark" else "light"}", colors)
+    }
+  }
+
+  private fun layoutOf(node: SemanticsNodeInteraction): TextLayoutResult {
+    val layouts = mutableListOf<TextLayoutResult>()
+    node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+    return layouts.single()
+  }
+
+  private fun assertReadable(
+    label: String,
+    ink: Color,
+    background: Color,
+  ) {
+    val ratio = contrastRatio(ink, background)
+    assertTrue("$label is $ratio:1", ratio >= 4.5f)
+  }
+
+  @Test
+  fun everyCodeTokenIsReadableOnItsPaintedBlockInEveryPalette() {
+    val code = "// note\nval name = \"claw\" + 42"
+    inEveryPalette(
+      content = {
+        Column {
+          for ((tag, surface) in listOf("canvas" to null, "bubble" to ClawTheme.colors.chatUserBubble, "panel" to ClawTheme.colors.surface)) {
+            CompositionLocalProvider(LocalChatMarkdownSurface provides surface) {
+              Box(Modifier.background(surface ?: ClawTheme.colors.canvas).testTag(tag)) { ChatCodeBlock(code, "kotlin") }
+            }
+          }
+        }
+      },
+    ) { palette, colors ->
+      for ((tag, behind) in listOf("canvas" to colors.canvas, "bubble" to colors.chatUserBubble, "panel" to colors.surface)) {
+        val surface = colors.codeSurfaceOn(behind)
+        val block = composeRule.onNodeWithTag(tag)
+        val pixels = block.captureToImage().toPixelMap()
+        assertEquals("$palette $tag block paints the color its tokens are resolved on", surface.toArgb(), pixels[pixels.width / 2, pixels.height - 5].toArgb())
+
+        val input = layoutOf(composeRule.onNode(hasText(code) and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)).layoutInput
+        assertReadable("$palette $tag plain code", input.style.color, surface)
+        val tokens = input.text.spanStyles.associate { input.text.substring(it.start, it.end) to it.item.color }
+        assertEquals("$palette $tag tokens", setOf("// note", "val", "\"claw\"", "42"), tokens.keys)
+        tokens.forEach { (token, ink) -> assertReadable("$palette $tag token $token", ink, surface) }
+      }
+    }
+  }
+
+  @Test
+  fun timestampsAreReadableOnTheCanvasWithTabularDigitsInEveryPalette() {
+    inEveryPalette(
+      content = {
+        Column(Modifier.background(ClawTheme.colors.canvas)) {
+          ChatMessageTimestamp(1_000L, emptyList(), Modifier.testTag("plain"))
+          ChatMessageTimestamp(1_000L, listOf("Model" to "gpt"), Modifier.testTag("details"))
+        }
+      },
+    ) { palette, colors ->
+      for (tag in listOf("plain", "details")) {
+        val node = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult) and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
+        val style = layoutOf(node).layoutInput.style
+        assertReadable("$palette $tag timestamp", style.color, colors.canvas)
+        assertEquals("tnum", style.fontFeatureSettings)
+      }
+    }
+  }
+
+  @Test
+  fun workedChevronTurnsSmoothlyAndSnapsWithoutAnimations() {
+    val resolver = RuntimeEnvironment.getApplication().contentResolver
+    val previousScale = Settings.Global.getString(resolver, Settings.Global.ANIMATOR_DURATION_SCALE)
+    val animated = mutableStateOf(true)
+    val expanded = mutableStateOf(false)
+    try {
+      Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+      composeRule.setContent {
+        ClawDesignTheme(dark = true) {
+          key(animated.value) {
+            Box(Modifier.width(360.dp).background(ClawTheme.colors.canvas).testTag("row")) {
+              ChatWorkedSummary(ChatTimelineItem.WorkedSummary("final", 4000, expanded = expanded.value, outcomes = emptyMap())) {}
+            }
+          }
+        }
+      }
+
+      fun pixels(): List<Int> {
+        val bitmap = composeRule.onNodeWithTag("row").captureToImage().asAndroidBitmap()
+        return IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }.toList()
+      }
+
+      fun advance(frames: Int) =
+        repeat(frames) {
+          composeRule.mainClock.advanceTimeByFrame()
+          composeRule.waitForIdle()
+        }
+      val collapsed = pixels()
+      composeRule.mainClock.autoAdvance = false
+      composeRule.runOnIdle { expanded.value = true }
+      advance(5)
+      val turning = pixels()
+      advance(ClawMotion.ExpandDurationMs / 16 + 4)
+      val open = pixels()
+      assertEquals("The chevron passes through its turn", 3, setOf(collapsed, turning, open).size)
+
+      Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+      composeRule.runOnIdle {
+        animated.value = false
+        expanded.value = false
+      }
+      advance(4)
+      assertEquals(collapsed, pixels())
+      composeRule.runOnIdle { expanded.value = true }
+      advance(4)
+      assertEquals("Without animations the chevron is already settled", open, pixels())
+    } finally {
+      Settings.Global.putString(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, previousScale)
+    }
+  }
+
+  @Test
+  fun userBubbleIsNeutralAndReadableInEveryFamily() {
+    inEveryPalette { palette, colors ->
       val bubble = colors.chatUserBubble
       assertEquals("$palette bubble must be opaque so tables can fade into it", 1f, bubble.alpha, 0f)
       for ((name, ink) in listOf(

@@ -737,6 +737,9 @@ private fun ChatImagePreview(
   }
 }
 
+/** The opaque color a code block paints over [behind]. */
+internal fun ClawColors.codeSurfaceOn(behind: Color): Color = codeBg.compositeOver(behind)
+
 /** Shared code block renderer used by chat Markdown. */
 @Composable
 fun ChatCodeBlock(
@@ -746,14 +749,8 @@ fun ChatCodeBlock(
   readerState: @Composable () -> LazyListState = { rememberLazyListState() },
 ) {
   val display = code.trimEnd()
-  // A custom accent may be too light for keywords on the code surface.
-  val tokenColors =
-    CodeTokenColors(
-      keyword = ClawTheme.colors.codeText,
-      string = ClawTheme.colors.success,
-      comment = ClawTheme.colors.textMuted,
-      number = ClawTheme.colors.danger,
-    )
+  val codeSurface = ClawTheme.colors.codeSurfaceOn(LocalChatMarkdownSurface.current ?: ClawTheme.colors.canvas)
+  val tokenColors = ClawTheme.colors.codeTokenColorsOn(codeSurface)
   // Keyed on content: streaming re-renders of unchanged blocks reuse the tokenized result,
   // and still-open fences stay plain until the closing fence arrives.
   val highlighted =
@@ -761,7 +758,6 @@ fun ChatCodeBlock(
       if (isComplete) buildHighlightedCode(display, language, tokenColors) else AnnotatedString(display)
     }
   val ranges = remember(display) { chatTextLayoutRanges(display, maxLines = 256) }
-  val codeSurface = ClawTheme.colors.codeBg.compositeOver(LocalChatMarkdownSurface.current ?: ClawTheme.colors.canvas)
   Surface(
     shape = RoundedCornerShape(ClawTheme.radii.panel),
     color = codeSurface,

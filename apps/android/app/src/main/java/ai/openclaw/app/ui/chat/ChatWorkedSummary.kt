@@ -5,11 +5,14 @@ import ai.openclaw.app.chat.ChatToolActivity
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
+import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.hairlineStrongOn
+import ai.openclaw.app.ui.design.rememberClawMotionSpec
 import ai.openclaw.app.ui.design.statusColorOn
 import ai.openclaw.app.ui.design.tabularNumerals
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,11 +24,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -379,6 +385,9 @@ internal fun ChatWorkedSummary(
   val colors = ClawTheme.colors
   val quiet = colors.captionColorOn(colors.canvas)
   val failed = colors.statusColorOn(colors.danger, colors.canvas)
+  // One down chevron: collapsed it points toward the reading direction, expanded it points at the steps.
+  val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+  val chevronTurn by animateFloatAsState(if (item.expanded) 0f else -90f, rememberClawMotionSpec(ClawMotion.ExpandDurationMs))
   Column(
     modifier =
       Modifier
@@ -392,8 +401,9 @@ internal fun ChatWorkedSummary(
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
       Text(workedSummaryLabel(item.durationMs), style = ClawTheme.type.body.tabularNumerals(), color = quiet)
       ClawIcon(
-        if (item.expanded) ClawIcons.ChevronDown else ClawIcons.ChevronRight,
+        ClawIcons.ChevronDown,
         contentDescription = null,
+        modifier = Modifier.graphicsLayer { rotationZ = if (rtl) -chevronTurn else chevronTurn },
         tint = quiet,
         size = ClawTheme.spacing.iconChevron,
       )

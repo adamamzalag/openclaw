@@ -4,6 +4,8 @@ import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.isTranscriptOnlyOpenClawAssistant
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.captionColorOn
+import ai.openclaw.app.ui.design.tabularNumerals
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,8 +73,12 @@ internal fun ChatMessageTimestamp(
   Box(modifier) {
     Text(
       text = label,
-      style = ClawTheme.type.caption.copy(lineHeight = 14.sp, fontWeight = FontWeight.Normal),
-      color = ClawTheme.colors.textSubtle,
+      style =
+        ClawTheme.type.caption
+          .copy(lineHeight = 14.sp, fontWeight = FontWeight.Normal)
+          .tabularNumerals(),
+      // Timestamps sit outside the bubble, directly on the canvas.
+      color = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas),
       modifier =
         if (metadata.isEmpty()) {
           Modifier.semantics { contentDescription = absolute }

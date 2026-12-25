@@ -1,5 +1,7 @@
 package ai.openclaw.app.ui.chat
 
+import ai.openclaw.app.ui.design.ClawColors
+import ai.openclaw.app.ui.design.statusColorOn
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -27,6 +29,15 @@ internal data class CodeTokenColors(
   val comment: Color,
   val number: Color,
 )
+
+/** Every token stays readable on the opaque block it is painted on; an illegible tone falls back to text. */
+internal fun ClawColors.codeTokenColorsOn(codeSurface: Color): CodeTokenColors =
+  CodeTokenColors(
+    keyword = statusColorOn(codeText, codeSurface),
+    string = statusColorOn(success, codeSurface),
+    comment = statusColorOn(textMuted, codeSurface),
+    number = statusColorOn(danger, codeSurface),
+  )
 
 private data class CodeLanguageSpec(
   val keywords: Set<String>,
