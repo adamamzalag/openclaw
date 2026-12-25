@@ -247,12 +247,15 @@ class ClawSessionRowTest {
           val colors = clawColorsForTheme(dark = dark, family = family, accentArgb = accent)
           for (surface in listOf(colors.canvas, colors.surface, colors.surfaceRaised)) {
             val selectedBg = colors.rowBackground(surface, selected = true)
-            val marker = colors.selectionMarkerOn(surface, selectedBg)
-            for (bg in listOf(surface, selectedBg)) {
+            val chipBg = colors.fill.compositeOver(surface)
+            val selectedChipBg = colors.fill.compositeOver(selectedBg)
+            val backgrounds = listOf(surface, selectedBg, chipBg, selectedChipBg)
+            val marker = colors.selectionMarkerOn(backgrounds)
+            for (bg in backgrounds) {
               val ratio = contrastRatio(marker, bg)
               assertTrue("${family.rawValue} dark=$dark accent=$accent marker is $ratio:1", ratio >= 3f)
             }
-            if (contrastRatio(colors.selectionMarker, surface) >= 3f && contrastRatio(colors.selectionMarker, selectedBg) >= 3f) {
+            if (backgrounds.all { contrastRatio(colors.selectionMarker, it) >= 3f }) {
               assertEquals(colors.selectionMarker, marker)
             }
           }

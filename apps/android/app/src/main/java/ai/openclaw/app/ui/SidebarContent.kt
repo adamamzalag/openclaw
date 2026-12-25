@@ -110,6 +110,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -383,6 +384,8 @@ internal data class SidebarPalette(
 internal fun sidebarPalette(colors: ClawColors): SidebarPalette {
   val surface = if (colors.isDark) colors.surface else colors.canvas
   val selected = colors.rowBackground(surface, selected = true)
+  val chip = colors.fill.compositeOver(surface)
+  val selectedChip = colors.fill.compositeOver(selected)
   return SidebarPalette(
     background = surface,
     elevated = colors.surfaceRaised,
@@ -390,7 +393,7 @@ internal fun sidebarPalette(colors: ClawColors): SidebarPalette {
     text = colors.text,
     muted = colors.captionColorOn(surface),
     selectedMuted = colors.captionColorOn(selected),
-    selectionMarker = colors.selectionMarkerOn(surface, selected),
+    selectionMarker = colors.selectionMarkerOn(listOf(surface, selected, chip, selectedChip)),
     selectedInk = colors.accentInkOn(selected),
     hairline = colors.hairlineOn(surface),
   )

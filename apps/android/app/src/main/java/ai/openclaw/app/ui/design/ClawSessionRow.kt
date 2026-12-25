@@ -213,16 +213,13 @@ internal fun ClawSessionRow(
   }
 }
 
-/** Keeps accent markers (selection bar, working spinner, unread dot) at >= 3:1 against the supplied row background(s). */
-internal fun ClawColors.selectionMarkerOn(
-  background: Color,
-  secondaryBackground: Color? = null,
-): Color {
+/** Keeps accent markers (selection bar, working spinner, unread dot) at >= 3:1 against every supplied background. */
+internal fun ClawColors.selectionMarkerOn(backgrounds: List<Color>): Color {
   val tones = sequenceOf(selectionMarker, accentBorder) + (1..9).asSequence().map { step -> lerp(selectionMarker, text, step / 10f) }
-  return tones.firstOrNull { tone ->
-    contrastRatio(tone, background) >= 3f && (secondaryBackground == null || contrastRatio(tone, secondaryBackground) >= 3f)
-  } ?: text
+  return tones.firstOrNull { tone -> backgrounds.all { contrastRatio(tone, it) >= 3f } } ?: text
 }
+
+internal fun ClawColors.selectionMarkerOn(background: Color): Color = selectionMarkerOn(listOf(background))
 
 @Composable
 private fun SessionSlot(
