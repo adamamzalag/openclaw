@@ -387,13 +387,15 @@ class ScreenTypographyLayoutTest {
     show { SessionsScreen(model, showSidebarButton = false, onOpenSidebar = {}, onOpenChat = {}) }
     capture("threads-dark")
     assertTextStyle("Threads", type.display)
-    assertPhoneGutter()
     composeRule.onNodeWithText(AndroidScreenshotFixture.primarySessionTitle).performScrollTo().assertIsDisplayed()
-    assertTextStyle(composeRule.onAllNodesWithText("Discord", useUnmergedTree = true)[0], type.caption)
+    val title = composeRule.onNodeWithText(AndroidScreenshotFixture.primarySessionTitle, useUnmergedTree = true)
+    assertTextStyle(title, type.row)
+    assertEquals("Row text starts at the 20dp gutter, with no icon or blank column before it", 20f, title.getUnclippedBoundsInRoot().left.value, 1f)
+    assertTextStyle(composeRule.onAllNodesWithText("Discord", useUnmergedTree = true)[0], type.rowCaption)
     composeRule.onNodeWithText("OpenClaw thread").assertDoesNotExist()
     composeRule.onNodeWithText("Workspace").assertDoesNotExist()
     composeRule.onNodeWithText("OpenClaw").assertDoesNotExist()
-    composeRule.onNodeWithTag("threads-search").assertExists()
+    composeRule.onNodeWithTag("threads-search").assertDoesNotExist()
     // One entry point for status, sort and grouping.
     composeRule.onNodeWithContentDescription("Filter and sort").assertExists()
     composeRule.onNodeWithContentDescription("View options").assertDoesNotExist()
@@ -461,7 +463,9 @@ class ScreenTypographyLayoutTest {
 
     for (compact in listOf(false, true)) {
       if (compact) {
-        composeRule.onNodeWithContentDescription("Toggle thread layout").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Filter and sort").performClick()
+        composeRule.onNodeWithText("Compact").performScrollTo().performClick()
+        composeRule.onNodeWithText("Done").performClick()
         composeRule.waitForIdle()
       }
       unreadRow.performScrollTo()

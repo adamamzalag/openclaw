@@ -17,17 +17,20 @@ import android.os.Looper
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -311,7 +314,7 @@ class SessionBrowserRefreshTest {
           }
         }
       }
-      compose.onNodeWithText("Archived").performClick()
+      chooseView("Archived")
       shows("Thread 1")
       block(runtime, model)
     } finally {
@@ -323,6 +326,14 @@ class SessionBrowserRefreshTest {
         closeNodeRuntimeTestFixture(runtime)
       }
     }
+  }
+
+  /** Picks one chip in the filter sheet, the only way to change what Threads lists. */
+  private fun chooseView(label: String) {
+    compose.onNode(hasContentDescription("Filter and sort", substring = true)).performClick()
+    compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton) and hasText(label)).performScrollTo().performClick()
+    compose.onNodeWithText("Done").performScrollTo().performClick()
+    compose.waitForIdle()
   }
 
   private fun scrollTo(text: String) {
@@ -520,9 +531,7 @@ class SessionBrowserRefreshTest {
   fun oldestFirstSortsOnlyTheLoadedArchivedThreads() {
     withArchivedThreads(ArchiveGateway(201)) { _, _ ->
       assertEquals("Thread 1", firstListedThread())
-      tap("Sort: Newest first")
-      compose.onNodeWithText("Oldest first").performScrollTo().performClick()
-      compose.waitForIdle()
+      chooseView("Oldest first")
       shows("Sorting loaded threads only")
       assertEquals("Thread 200", firstListedThread())
       tap("Load more sessions")
@@ -537,7 +546,7 @@ class SessionBrowserRefreshTest {
     val gateway = ArchiveGateway(201)
     withArchivedThreads(gateway) { _, _ ->
       assertNotListed("Thread 201")
-      scrollTo("Search threads")
+      compose.onNodeWithContentDescription("Search threads").performClick()
       compose.onNode(hasSetTextAction()).performTextInput("archived-201")
       compose.waitForIdle()
       shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
@@ -585,13 +594,13 @@ class SessionBrowserRefreshTest {
       scrollTo("Thread 201")
 
       gateway.reads.clear()
-      tap("Active")
-      tap("Archived")
+      chooseView("Active")
+      chooseView("Archived")
       compose.waitUntil(5_000) { runCatching { scrollTo("Load more sessions") }.isSuccess }
       assertEquals(listOf(null to 200), gateway.windows)
 
       gateway.reads.clear()
-      scrollTo("Search threads")
+      compose.onNodeWithContentDescription("Search threads").performClick()
       compose.onNode(hasSetTextAction()).performTextInput("Thread")
       compose.waitForIdle()
       shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))

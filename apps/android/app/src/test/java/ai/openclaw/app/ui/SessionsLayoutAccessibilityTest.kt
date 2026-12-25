@@ -15,6 +15,8 @@ import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.sessions.SessionViewOptions
 import android.content.Context
 import android.provider.Settings
+import android.view.inspector.WindowInspector
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -23,22 +25,32 @@ import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,37 +68,166 @@ class SessionsLayoutAccessibilityTest {
   val composeRule = createComposeRule()
 
   @Test
-  fun layoutAndSortAnnounceTheirChoicesAndStayIndependentAcrossRestoration() =
+  fun layoutAndSortLiveInTheFilterSheetAndStayIndependentAcrossRestoration() =
     withThreads { restoration, model, _ ->
-      fun assertLayout(label: String) {
-        composeRule
-          .onNodeWithContentDescription("Toggle thread layout")
-          .performScrollTo()
-          .assertHasClickAction()
-          .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label))
-      }
-
       fun restore() {
         restoration.emulateSavedInstanceStateRestore()
         composeRule.waitForIdle()
       }
 
-      assertLayout("Layout: Detailed")
-      composeRule.onNodeWithContentDescription("Toggle thread layout").performClick()
+      composeRule.onNodeWithContentDescription("Filter and sort").performClick()
+      composeRule.onNodeWithText("Detailed").assertIsSelected()
+      composeRule.onNodeWithText("Compact").performClick().assertIsSelected()
+      // Layout is a preference, not a filter: it neither marks the button nor offers a reset.
+      composeRule.onNodeWithText("Reset").assertIsNotEnabled()
       restore()
-      assertLayout("Layout: Compact")
+      composeRule.onNodeWithText("Done").assertDoesNotExist()
 
-      // Sorting must not change the layout choice.
-      composeRule.onNodeWithText("Sort: Newest first").performClick()
+      composeRule.onNodeWithContentDescription("Filter and sort").performClick()
+      composeRule.onNodeWithText("Compact").assertIsSelected()
       composeRule.onNodeWithText("Last updated (newest)").assertIsSelected()
-      composeRule.onNodeWithText("Oldest first").assertIsNotSelected().performClick()
-      composeRule.waitForIdle()
-      composeRule.onNodeWithText("Last updated (newest)").assertDoesNotExist()
+      composeRule
+        .onNodeWithText("Oldest first")
+        .assertIsNotSelected()
+        .performClick()
+        .assertIsSelected()
+      composeRule.onNodeWithText("Done").performClick()
       restore()
-      assertLayout("Layout: Compact")
-      composeRule.onNodeWithText("Sort: Oldest first").assertIsDisplayed()
-      composeRule.onNodeWithContentDescription("Filter and sort, filters applied").assertIsDisplayed()
+
+      composeRule.onNodeWithContentDescription("Filter and sort, filters applied").assertIsDisplayed().performClick()
+      composeRule.onNodeWithText("Oldest first").assertIsSelected()
+      composeRule.onNodeWithText("Compact").assertIsSelected()
       composeRule.runOnIdle { assertEquals(SessionViewOptions(newest = false), model.sessionViewOptions.value) }
+    }
+
+  @Test
+  @Config(sdk = [34], qualifiers = "w360dp-h1000dp-mdpi")
+  fun threadsOpenOnTheirSectionsWithoutAToolbar() =
+    withThreads(showSidebarButton = true) { _, model, runtime ->
+      rosterPublisher(model, runtime)(
+        """{"key":"agent:main:node-screenshot","agentId":"main","label":"Calm chat","updatedAt":2},
+          {"key":"agent:main:filed","agentId":"main","label":"Filed chat","updatedAt":3,"category":"Work"},
+          {"key":"agent:main:pinned","agentId":"main","label":"Pinned chat","updatedAt":4,"pinned":true},
+          {"key":"agent:main:busy","agentId":"main","label":"Busy chat","updatedAt":5,"status":"running","hasActiveRun":true},
+          {"key":"agent:main:broken","agentId":"main","label":"Broken chat","updatedAt":6,"status":"failed","unread":true}""",
+      )
+      val order = listOf("Threads", "Needs you", "Broken chat", "Working", "Busy chat", "Pinned", "Pinned chat", "Work", "Filed chat", "Recent", "Calm chat")
+      // "Working" also names the busy row's second line; the heading comes first.
+      val tops = order.map { composeRule.onAllNodesWithText(it, useUnmergedTree = true).fetchSemanticsNodes().minOf { node -> node.boundsInRoot.top } }
+      assertEquals(tops.sorted(), tops)
+
+      for (gone in listOf("Search threads", "Sort: Newest first", "Layout: Detailed", "Active", "Archived")) composeRule.onNodeWithText(gone).assertDoesNotExist()
+      composeRule.onNodeWithTag("threads-search").assertDoesNotExist()
+      composeRule.onNodeWithTag("threads-status-filter").assertDoesNotExist()
+      for (control in listOf("Show Sidebar", "Search threads", "New folder", "Filter and sort")) {
+        val size =
+          composeRule
+            .onNodeWithContentDescription(control)
+            .assertHasClickAction()
+            .fetchSemanticsNode()
+            .size
+        assertTrue("$control target is $size", size.width >= 48 && size.height >= 48)
+      }
+      // No icon box or blank column before a title.
+      for (title in listOf("Broken chat", "Busy chat", "Pinned chat", "Filed chat", "Calm chat")) {
+        assertEquals(title, 20f, left(title), 0.5f)
+      }
+      composeRule.onNodeWithContentDescription("Folder actions: Work").assertHasClickAction()
+    }
+
+  @Test
+  fun searchOpensFocusedAndClosingItClearsTheQuery() =
+    withThreads { _, model, runtime ->
+      rosterPublisher(model, runtime)("""{"key":"agent:main:node-screenshot","agentId":"main","label":"Calm chat","updatedAt":2}""")
+      val closings =
+        listOf<() -> Unit>(
+          { composeRule.onNodeWithContentDescription("Close search").performClick() },
+          {
+            composeRule.runOnIdle {
+              checkNotNull(WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull { it.findViewTreeOnBackPressedDispatcherOwner() }).onBackPressedDispatcher.onBackPressed()
+            }
+          },
+        )
+      for (close in closings) {
+        composeRule.onNodeWithContentDescription("Search threads").performClick()
+        composeRule.onNodeWithTag("threads-search").assertIsFocused().performTextInput("zebra")
+        composeRule.onNodeWithTag("threads-search").assertTextEquals("zebra")
+        composeRule.onNodeWithText("Calm chat").assertDoesNotExist()
+        close()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("threads-search").assertDoesNotExist()
+        composeRule.onNodeWithText("Calm chat").assertIsDisplayed()
+      }
+      composeRule.onNodeWithContentDescription("Search threads").performClick()
+      composeRule.onNodeWithText("zebra").assertDoesNotExist()
+    }
+
+  @Test
+  fun aStatusFilterNamesItselfAndOneTapReturnsToActive() =
+    withThreads { _, model, _ ->
+      composeRule.runOnIdle { model.setSessionViewOptions(SessionViewOptions(status = SessionFilter.Snoozed, newest = false)) }
+      composeRule.onNodeWithTag("threads-status-filter").assert(hasText("Snoozed")).performClick()
+      composeRule.onNodeWithTag("threads-status-filter").assertDoesNotExist()
+      composeRule.runOnIdle { assertEquals(SessionViewOptions(newest = false), model.sessionViewOptions.value) }
+    }
+
+  @Test
+  @Config(sdk = [34], qualifiers = "w360dp-h640dp-mdpi")
+  fun newChatFloatsClearOfTheLastThreadAndOpensAChat() {
+    var opened = 0
+    withThreads(onOpenChat = { opened++ }) { _, model, runtime ->
+      val rows = (1..30).joinToString { """{"key":"agent:main:row-$it","agentId":"main","label":"Row $it","updatedAt":${1_000 - it}}""" }
+      rosterPublisher(model, runtime)("""{"key":"agent:main:node-screenshot","agentId":"main","label":"Newest chat","updatedAt":2000},$rows""")
+      val list = composeRule.onNode(hasScrollToNodeAction())
+      val newChat = composeRule.onNodeWithTag("threads-new-chat").assertIsDisplayed().assert(hasText("New chat"))
+      val button = newChat.fetchSemanticsNode().boundsInRoot
+      assertTrue("New chat target is $button", button.width >= 48f && button.height >= 48f)
+
+      list.performScrollToNode(hasText("Row 30"))
+      list.performTouchInput { repeat(3) { swipeUp() } }
+      composeRule.waitForIdle()
+      val last = composeRule.onNode(hasText("Row 30") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+      assertTrue("The last row ends at ${last.bottom}, New chat starts at ${button.top}", last.bottom <= button.top)
+      assertEquals("New chat stays put while the list scrolls", button, newChat.fetchSemanticsNode().boundsInRoot)
+
+      newChat.performClick()
+      composeRule.runOnIdle { assertEquals(1, opened) }
+    }
+  }
+
+  @Test
+  @Config(sdk = [34], qualifiers = "w360dp-h640dp-mdpi")
+  fun aThreadThatStartsNeedingYouAppearsWithoutScrollingUp() =
+    withThreads { _, model, runtime ->
+      val rows = (1..30).joinToString { """{"key":"agent:main:row-$it","agentId":"main","label":"Row $it","updatedAt":${1_000 - it}}""" }
+      val open = """{"key":"agent:main:node-screenshot","agentId":"main","label":"Newest chat","updatedAt":2000}"""
+      val publish = rosterPublisher(model, runtime)
+      publish("$open,$rows")
+      publish("""$open,$rows,{"key":"agent:main:broken","agentId":"main","label":"Broken chat","updatedAt":1,"status":"failed","unread":true}""")
+      composeRule.onNodeWithText("Needs you").assertIsDisplayed()
+      composeRule.onNodeWithText("Broken chat").assertIsDisplayed()
+    }
+
+  @Test
+  fun onlyParentsCarryAChevronAndItFoldsTheirChildren() =
+    withThreads { _, model, runtime ->
+      rosterPublisher(model, runtime)(
+        """{"key":"agent:main:node-screenshot","agentId":"main","label":"Parent chat","updatedAt":9},
+          {"key":"agent:main:child","agentId":"main","label":"Child helper","updatedAt":8,"parentSessionKey":"agent:main:node-screenshot","unread":true},
+          {"key":"agent:main:plain","agentId":"main","label":"Plain chat","updatedAt":1}""",
+      )
+      assertEquals("Only the chevron indents a title", 24f, left("Parent chat") - left("Plain chat"), 0.5f)
+      assertEquals("Children line up under their parent's title", left("Parent chat"), left("Child helper"), 0.5f)
+      val chevron = composeRule.onNodeWithContentDescription("Collapse child sessions").assertHasClickAction()
+      assertTrue(chevron.fetchSemanticsNode().size.let { it.width >= 48 && it.height >= 48 })
+      val parent = composeRule.onNode(hasText("Parent chat") and hasClickAction())
+      parent.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+      chevron.performClick()
+      composeRule.onNodeWithText("Child helper").assertDoesNotExist()
+      // The folded parent speaks for the child it hides.
+      parent.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unread"))
+      composeRule.onNodeWithContentDescription("Expand child sessions").performClick()
+      composeRule.onNodeWithText("Child helper").assertIsDisplayed()
     }
 
   @Test
@@ -211,6 +352,8 @@ class SessionsLayoutAccessibilityTest {
         """{"key":"agent:main:node-screenshot","agentId":"main","label":"Calm chat","updatedAt":2},
           {"key":"search","agentId":"main","label":"Oddly keyed chat","updatedAt":1}""",
       )
+      composeRule.onNodeWithText("Oddly keyed chat").assertIsDisplayed()
+      composeRule.onNodeWithContentDescription("Search threads").performClick()
       composeRule.onNodeWithTag("threads-search").assertIsDisplayed()
       composeRule.onNodeWithText("Oddly keyed chat").assertIsDisplayed()
     }
@@ -239,7 +382,17 @@ class SessionsLayoutAccessibilityTest {
     }
   }
 
-  private fun withThreads(verify: (StateRestorationTester, MainViewModel, NodeRuntime) -> Unit) {
+  private fun left(title: String): Float =
+    composeRule
+      .onNodeWithText(title, useUnmergedTree = true)
+      .fetchSemanticsNode()
+      .boundsInRoot.left
+
+  private fun withThreads(
+    showSidebarButton: Boolean = false,
+    onOpenChat: () -> Unit = {},
+    verify: (StateRestorationTester, MainViewModel, NodeRuntime) -> Unit,
+  ) {
     val app = RuntimeEnvironment.getApplication() as NodeApp
     val previousRuntime = app.peekRuntime()
     val previousScale = Settings.Global.getString(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
@@ -260,7 +413,7 @@ class SessionsLayoutAccessibilityTest {
       restoration.setContent {
         if (mounted.value) {
           ClawDesignTheme {
-            SessionsScreen(model, showSidebarButton = false, onOpenSidebar = {}, onOpenChat = {})
+            SessionsScreen(model, showSidebarButton = showSidebarButton, onOpenSidebar = {}, onOpenChat = onOpenChat)
           }
         }
       }

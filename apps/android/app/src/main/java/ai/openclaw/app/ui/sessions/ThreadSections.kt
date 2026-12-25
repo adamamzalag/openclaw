@@ -52,7 +52,7 @@ internal data class ThreadTriage(
 
 private val failedRunStatuses = setOf("failed", "timeout", "timed_out")
 
-private fun ChatSessionEntry.runFailed(): Boolean = status?.trim()?.lowercase() in failedRunStatuses
+internal fun ChatSessionEntry.runFailed(): Boolean = status?.trim()?.lowercase() in failedRunStatuses
 
 private fun ChatSessionEntry.isWorking(): Boolean = isSessionRunActive(hasActiveRun, status) || hasActiveSubagentRun == true
 
