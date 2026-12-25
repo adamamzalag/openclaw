@@ -48,6 +48,7 @@ import ai.openclaw.app.chat.SessionBranch
 import ai.openclaw.app.chat.VoiceNoteRecorderState
 import ai.openclaw.app.chat.chatOutboxQueueFailureText
 import ai.openclaw.app.chat.desktopHandoffQuestion
+import ai.openclaw.app.chat.isSessionRunActive
 import ai.openclaw.app.chat.isTranscriptOnlyOpenClawAssistant
 import ai.openclaw.app.chat.questionsForSession
 import ai.openclaw.app.chat.queuedRenameTitle
@@ -77,14 +78,14 @@ import ai.openclaw.app.selectedChatModelSendBlockingReason
 import ai.openclaw.app.ui.AppModalBottomSheet
 import ai.openclaw.app.ui.ChatExecApprovalCard
 import ai.openclaw.app.ui.ExecApprovalCard
-import ai.openclaw.app.ui.FoldAwareDropdownMenu
-import ai.openclaw.app.ui.FoldAwareMenuItem
 import ai.openclaw.app.ui.ProviderSignInDialog
 import ai.openclaw.app.ui.SessionManagementAction
 import ai.openclaw.app.ui.SessionManagementDialogs
 import ai.openclaw.app.ui.TabletopPaneBounds
 import ai.openclaw.app.ui.alertsMuted
 import ai.openclaw.app.ui.copyGatewayDiagnosticsReport
+import ai.openclaw.app.ui.design.ClawActionSheet
+import ai.openclaw.app.ui.design.ClawActivityPill
 import ai.openclaw.app.ui.design.ClawAgentAvatar
 import ai.openclaw.app.ui.design.ClawCapsuleComposerChrome
 import ai.openclaw.app.ui.design.ClawIcon
@@ -93,12 +94,15 @@ import ai.openclaw.app.ui.design.ClawJumpToLatestPill
 import ai.openclaw.app.ui.design.ClawLoadingState
 import ai.openclaw.app.ui.design.ClawPanel
 import ai.openclaw.app.ui.design.ClawSecondaryButton
+import ai.openclaw.app.ui.design.ClawSheetAction
+import ai.openclaw.app.ui.design.ClawSheetContainer
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ProviderBrandIcon
 import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.captionColor
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.rememberClawSheetController
 import ai.openclaw.app.ui.design.rememberClawSheetRequests
 import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.design.statusColorOn
@@ -220,7 +224,6 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -239,16 +242,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -715,7 +715,6 @@ internal fun ChatScreen(
       viewModel.gatewayConnectionDisplay.value.isConnected && operatorScopesAllowRead(viewModel.operatorScopes.value)
     }
   var modelPickerPage by remember { mutableStateOf(ChatComposerPickerPage.Models) }
-  var composerAnchor by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
   fun openComposerPicker(page: ChatComposerPickerPage) {
     val previous = modelPicker.visible
@@ -784,8 +783,7 @@ internal fun ChatScreen(
       if (activeSession.agentRuntimeId == "codex") nativeString("Native Codex model") else nativeString("Locked session model")
     } else {
       selectedModelRef?.let { selected ->
-        selectedCatalogModel?.name?.takeIf { it.isNotBlank() }
-          ?: selected.substringAfterLast('/')
+        chatModelDisplayName(selected, selectedCatalogModel?.name)
       } ?: nativeString("Model")
     }
   val modelUnavailableReason =
@@ -813,7 +811,6 @@ internal fun ChatScreen(
   val dictationState by dictationController.state.collectAsState()
   val dictationPartialTranscript by dictationController.partialTranscript.collectAsState()
   val dictationActive = dictationState.isActive
-  val composerStripVisible = chatComposerStripVisible(attachments, dictationState, shareStaging, sendInFlight, progressCard)
 
   fun importPickedMedia(
     lease: ChatComposerMediaLease,
@@ -993,6 +990,43 @@ internal fun ChatScreen(
   SessionManagementDialogs(sessionManagement)
   val chatInfo = rememberClawSheetRequests<ChatSelection>()
 
+  val swarmSheet = key(chatSelection) { rememberClawSheetController() }
+  if (swarmSheet.isOpen && swarmGroups.isNotEmpty()) {
+    ClawSheetContainer(controller = swarmSheet, title = nativeString("Swarm"), scrollable = false) {
+      ChatSwarmProgress(groups = swarmGroups)
+    }
+  }
+  val activityPills =
+    buildList {
+      if (composerOwnerReady) {
+        if (activeSession?.parentSessionKey != null || activeSession?.spawnedBy != null || activeSession?.peerKind != null) {
+          add(
+            ClawActivityPill("reply", activeSessionTitle, ClawIcons.Reply) {
+              if (viewModel.isCurrentChatSelection(chatSelection.owner, chatSelection.generation)) chatInfo.show(chatSelection)
+            },
+          )
+        }
+        swarmGroups.forEach { group ->
+          add(ClawActivityPill("swarm:${group.groupId}", group.label, ClawIcons.Agents, working = group.running > 0) { swarmSheet.open() })
+        }
+        sessions.forEach { child ->
+          val parent = child.parentSessionKey ?: child.spawnedBy ?: return@forEach
+          if (parent != (activeSession?.key ?: sessionKey) || child.key == parent || child.archived == true) return@forEach
+          if (swarmGroups.any { it.groupId == child.swarmGroupId }) return@forEach
+          if (!isSessionRunActive(child.hasActiveRun, child.status) && child.subagentRunState != "active") return@forEach
+          val title = chatHeaderSessionTitle(child) { nativeString("Working") }
+          add(
+            ClawActivityPill("child:${child.key}", title, working = true) {
+              if (viewModel.isCurrentChatSelection(chatSelection.owner, chatSelection.generation) && child in viewModel.chatSessions.value) {
+                viewModel.switchChatSession(child.key, child.ownerAgentId)
+              }
+            },
+          )
+        }
+      }
+    }
+  val composerStripVisible = activityPills.isNotEmpty() || chatComposerStripVisible(attachments, dictationState, shareStaging, sendInFlight, progressCard)
+
   val sessionActionsEnabled =
     pendingRunCount == 0 &&
       !sessionBranchSwitching &&
@@ -1047,6 +1081,7 @@ internal fun ChatScreen(
           alertsMuted = alertsMuted.takeIf { managedSession?.archived != true },
           onMuteAlerts = { mute -> manage(if (mute) SessionManagementAction.MuteAlerts else SessionManagementAction.UnmuteAlerts) },
           manage = managedSession?.let { sessionManagementItems(it, sessionManagement.pinAccess(), System.currentTimeMillis()) }.orEmpty(),
+          onOpenManage = managedSession?.let { session -> whileSelected { sessionManagement.openManage(session) } },
           onManage = ::manage,
         ),
     )
@@ -1180,7 +1215,6 @@ internal fun ChatScreen(
         )
       }
     }
-    ChatSwarmProgress(groups = swarmGroups)
   }
   val fastModeEnabled =
     chatFastModeControlEnabled(
@@ -1296,11 +1330,11 @@ internal fun ChatScreen(
     },
   ) { compactHeight, tabletop ->
     ChatComposer(
-      onInputPositioned = { composerAnchor = it },
       agentName = viewModel.chatComposerAgentName(composerOwner),
       ownerReady = composerOwnerReady,
       compactHeight = compactHeight,
       stripVisible = composerStripVisible,
+      activityPills = activityPills,
       detailsExpanded = detailsExpanded,
       onDetailsExpandedChange = { detailsExpanded = it },
       conversationHeader = headerContent,
@@ -1478,7 +1512,6 @@ internal fun ChatScreen(
     key(opening) {
       ChatAttachmentMenu(
         opening = opening,
-        composerAnchor = composerAnchor,
         admit = { attachmentPicker.admit(opening) },
         onDismiss = { attachmentPicker.retire(opening) },
         permissionMode = activeSession?.permissionMode,
@@ -1518,10 +1551,9 @@ internal fun ChatScreen(
 
   contextPicker.visible?.let { opening ->
     key(opening) {
-      ChatComposerPopover(
+      ChatComposerSheet(
         geometry = opening.geometry,
         title = nativeString("Context window"),
-        composerAnchor = composerAnchor,
         admit = { contextPicker.admit(opening) },
         onDismiss = { contextPicker.retire(opening) },
       ) {
@@ -1545,9 +1577,8 @@ internal fun ChatScreen(
         viewModel.chatThinkingLevelSelection.value.options == options
 
     key(opening) {
-      ChatEffortPopover(
+      ChatEffortSheet(
         opening = opening,
-        composerAnchor = composerAnchor,
         admit = { effortPicker.admit(opening) },
         modelRef = modelRef,
         selectionGeneration = generation,
@@ -1596,13 +1627,11 @@ internal fun ChatScreen(
 
     key(opening) {
       val permissions = modelPickerPage == ChatComposerPickerPage.Permissions
-      ChatComposerPopover(
+      ChatComposerSheet(
         geometry = opening.geometry,
         title = if (permissions) nativeString("Permissions") else nativeString("Model"),
-        composerAnchor = composerAnchor,
         admit = { modelPicker.admit(opening) },
         onDismiss = { modelPicker.retire(opening) },
-        maximumWidth = if (permissions) 340.dp else 440.dp,
       ) { admitAction ->
         if (permissions) {
           Column {
@@ -1788,9 +1817,8 @@ private fun ChatHeader(
   onOpenBranchSwitcher: () -> Unit,
   onManageChat: (() -> Unit)?,
 ) {
-  var actionsMenuExpanded by remember(sessionOwner) { mutableStateOf(false) }
-  // A row added to an open menu would dismiss it, so a chat that becomes manageable waits for the next opening.
-  val offerManageChat = remember(sessionOwner, actionsMenuExpanded) { onManageChat != null }
+  val actions = key(sessionOwner) { rememberClawSheetController() }
+  val offerManageChat = remember(sessionOwner, actions.isOpen) { onManageChat != null }
   val newChatInWorktreeLabel = stringResource(R.string.new_chat_in_worktree)
   val statusLabel =
     when {
@@ -1914,73 +1942,69 @@ private fun ChatHeader(
         HeaderIcon(
           icon = ClawIcons.MoreHorizontal,
           contentDescription = nativeString("Chat actions"),
-          onClick = { actionsMenuExpanded = true },
+          onClick = { actions.open() },
         )
-        FoldAwareDropdownMenu(
-          expanded = actionsMenuExpanded,
-          onDismissRequest = { actionsMenuExpanded = false },
-          items =
-            buildList {
-              add(
-                FoldAwareMenuItem(
-                  "refresh",
-                  if (modelDiscoveryRetrying) nativeString("Refreshing") else nativeString("Refresh chat"),
-                  onRefresh,
-                  ClawIcons.Refresh,
-                  enabled = !modelDiscoveryRetrying,
-                ),
-              )
-              add(
-                FoldAwareMenuItem(
-                  "context",
-                  nativeString("Context"),
-                  onOpenContext,
-                  enabled = contextEnabled,
-                  iconContent = {
-                    val summary = chatContextSummary(contextUsage)
-                    CircularProgressIndicator(
-                      progress = { summary?.fraction ?: 0f },
-                      modifier = Modifier.size(18.dp).clearAndSetSemantics { summary?.let { stateDescription = it.detail } },
-                      color = chatContextColor(summary),
-                      trackColor = ClawTheme.colors.borderStrong,
-                      strokeWidth = 2.dp,
+        if (actions.isOpen) {
+          ClawActionSheet(
+            controller = actions,
+            title = nativeString("Chat actions"),
+            groups =
+              listOf(
+                buildList {
+                  add(
+                    ClawSheetAction(
+                      label = if (modelDiscoveryRetrying) nativeString("Refreshing") else nativeString("Refresh chat"),
+                      icon = ClawIcons.Refresh,
+                      enabled = !modelDiscoveryRetrying,
+                      onAction = onRefresh,
+                    ),
+                  )
+                  val summary = chatContextSummary(contextUsage)
+                  add(
+                    ClawSheetAction(
+                      label = nativeString("Context"),
+                      enabled = contextEnabled,
+                      leading = {
+                        CircularProgressIndicator(
+                          progress = { summary?.fraction ?: 0f },
+                          modifier = Modifier.size(18.dp).clearAndSetSemantics { summary?.let { stateDescription = it.detail } },
+                          color = chatContextColor(summary),
+                          trackColor = ClawTheme.colors.borderStrong,
+                          strokeWidth = 2.dp,
+                        )
+                      },
+                      onAction = onOpenContext,
+                    ),
+                  )
+                  if (compactContextVisible) {
+                    add(
+                      ClawSheetAction(
+                        label = if (compactingContext) nativeString("Compacting context…") else nativeString("Compact context"),
+                        icon = ClawIcons.Compact,
+                        enabled = compactContextEnabled && !compactingContext,
+                        onAction = onCompactContext,
+                      ),
                     )
-                  },
-                ),
-              )
-              if (compactContextVisible) {
-                add(
-                  FoldAwareMenuItem(
-                    "compact-context",
-                    if (compactingContext) nativeString("Compacting context…") else nativeString("Compact context"),
-                    onCompactContext,
-                    ClawIcons.Compact,
-                    enabled = compactContextEnabled && !compactingContext,
-                  ),
-                )
-              }
-              if (branches.size > 1) {
-                add(
-                  FoldAwareMenuItem(
-                    "branches",
-                    nativeString("Switch branch"),
-                    onOpenBranchSwitcher,
-                    ClawIcons.Fork,
-                    enabled = branchSwitchEnabled,
-                  ),
-                )
-              }
-              if (sessionDiffAvailable) {
-                add(FoldAwareMenuItem("review-diff", nativeString("Review changes"), onOpenReviewDiff, ChatIcons.FileDiff))
-              }
-              add(FoldAwareMenuItem("dashboard", nativeString("Dashboard"), onOpenDashboard, ChatIcons.LayoutDashboard))
-              onOpenBrowser?.let { add(FoldAwareMenuItem("browser", nativeString("Agent browser"), it, ChatIcons.Globe)) }
-              if (workspaceGit) {
-                add(FoldAwareMenuItem("worktree", newChatInWorktreeLabel, onNewChatInWorktree, ClawIcons.FolderPlus, enabled = newChatEnabled))
-              }
-              onManageChat?.takeIf { offerManageChat }?.let { add(FoldAwareMenuItem("manage", nativeString("Manage chat…"), it, ChatIcons.SlidersHorizontal)) }
-            },
-        )
+                  }
+                  if (branches.size > 1) {
+                    add(
+                      ClawSheetAction(nativeString("Switch branch"), ClawIcons.Fork, enabled = branchSwitchEnabled, onAction = {
+                        actions.close()
+                        onOpenBranchSwitcher()
+                      }),
+                    )
+                  }
+                  if (sessionDiffAvailable) add(ClawSheetAction(nativeString("Review changes"), ChatIcons.FileDiff, onAction = onOpenReviewDiff))
+                },
+                buildList {
+                  add(ClawSheetAction(nativeString("Dashboard"), ChatIcons.LayoutDashboard, onAction = onOpenDashboard))
+                  onOpenBrowser?.let { add(ClawSheetAction(nativeString("Agent browser"), ChatIcons.Globe, onAction = it)) }
+                  if (workspaceGit) add(ClawSheetAction(newChatInWorktreeLabel, ClawIcons.FolderPlus, enabled = newChatEnabled, onAction = onNewChatInWorktree))
+                  onManageChat?.takeIf { offerManageChat }?.let { add(ClawSheetAction(nativeString("Manage chat…"), ChatIcons.SlidersHorizontal, onAction = it)) }
+                },
+              ),
+          )
+        }
       }
     }
   }
@@ -2279,7 +2303,7 @@ private fun ChatMessageList(
                       }
 
                       is ChatTimelineItem.ToolActivity -> {
-                        key(toolBridge) { ToolActivityDisclosure(item, sessionKey, waitingForApproval) }
+                        key(toolBridge) { ToolActivityDisclosure(item, sessionKey, waitingForApproval, workRow) }
                       }
 
                       is ChatTimelineItem.QuestionPrompt -> {
@@ -2964,6 +2988,7 @@ private fun ToolActivityDisclosure(
   item: ChatTimelineItem.ToolActivity,
   sessionKey: String,
   waitingForApproval: Boolean,
+  insideWorkRail: Boolean,
 ) {
   val tools = item.tools.map { it.activity }
   val stableKey = "$sessionKey:${item.disclosureKey}"
@@ -2975,83 +3000,30 @@ private fun ToolActivityDisclosure(
 
   fun ChatPendingToolCall.isRunning() = !isComplete && !(waitingForApproval && completedToolKind(name) == CompletedToolKind.Command)
   val running = item.liveTools.values.any { it.isRunning() }
-  val quiet = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas)
-  val failedColor = ClawTheme.colors.statusColorOn(ClawTheme.colors.danger, ClawTheme.colors.canvas)
-  val state = if (expanded) nativeString("Expanded") else nativeString("Collapsed")
-  // Remeasure disclosures immediately: nested size springs leave blank space
-  // while the reverse-layout transcript readjusts its bottom anchor.
-  Column(
-    verticalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Surface(
-      onClick = {
-        expanded = !expanded
-        if (!expanded) showAll = false
-      },
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .semantics(mergeDescendants = true) {
-            role = Role.Button
-            stateDescription = state
-          },
-      shape = RoundedCornerShape(4.dp),
-      color = Color.Transparent,
-      contentColor = ClawTheme.colors.textMuted,
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+  Column {
+    if (!insideWorkRail) {
+      ChatWorkDisclosure(
+        label = if (running && !hasBlocked && failure == null) nativeString("OpenClaw is working") else workedSummaryLabel(null),
+        expanded = expanded,
+        onToggle = {
+          expanded = !expanded
+          if (!expanded) showAll = false
+        },
       ) {
-        ClawIcon(
-          ChatIcons.ListTree,
-          contentDescription = null,
-          tint = quiet,
-          size = 16.dp,
-        )
         if (failure != null) {
           Text(
-            text =
-              buildAnnotatedString {
-                withStyle(SpanStyle(color = failedColor, fontWeight = FontWeight.SemiBold)) { append(failure.label) }
-                failure.context?.let { append(" · $it") }
-              },
-            modifier = Modifier.weight(1f, fill = false),
-            style = ClawTheme.type.caption.copy(fontWeight = FontWeight.Normal),
-            color = ClawTheme.colors.textMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            text = listOfNotNull(failure.label, failure.context).joinToString(" · "),
+            style = ClawTheme.type.caption,
+            color = ClawTheme.colors.statusColorOn(ClawTheme.colors.danger, ClawTheme.colors.canvas),
           )
-        } else {
-          Text(text = nativeString("Tool activity"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
-          if (hasBlocked || running) {
-            Text(
-              text = if (hasBlocked) nativeString("Blocked") else nativeString("OpenClaw is working"),
-              style = ClawTheme.type.caption,
-              color = if (hasBlocked) ClawTheme.colors.text else ClawTheme.colors.textMuted,
-            )
-          }
-          Text(
-            text = completedToolGroupSummary(tools),
-            modifier = Modifier.weight(1f, fill = false),
-            style = ClawTheme.type.caption.copy(fontWeight = FontWeight.Normal),
-            color = ClawTheme.colors.textMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+        } else if (hasBlocked) {
+          Text(nativeString("Blocked"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
         }
-        ClawIcon(
-          if (expanded) ChatIcons.ChevronUp else ClawIcons.ChevronRight,
-          contentDescription = null,
-          tint = ClawTheme.colors.textMuted,
-          size = 16.dp,
-        )
       }
     }
-    if (expanded) {
+    if (insideWorkRail || expanded) {
       Column(
-        modifier = Modifier.chatWorkRail(),
+        modifier = if (insideWorkRail) Modifier else Modifier.chatWorkRail(),
         verticalArrangement = Arrangement.spacedBy(2.dp),
       ) {
         (if (showAll) item.tools else item.tools.take(COMPLETED_TOOL_DETAIL_LIMIT)).forEach { entry ->
@@ -3390,11 +3362,11 @@ private val COMPOSER_EDITOR_INSET = 2.dp
 
 @Composable
 private fun ChatComposer(
-  onInputPositioned: (LayoutCoordinates) -> Unit,
   agentName: String?,
   ownerReady: Boolean,
   compactHeight: Boolean,
   stripVisible: Boolean,
+  activityPills: List<ClawActivityPill>,
   detailsExpanded: Boolean,
   onDetailsExpandedChange: (Boolean) -> Unit,
   conversationHeader: @Composable (() -> Unit) -> Unit,
@@ -3478,6 +3450,7 @@ private fun ChatComposer(
       onRemoveAttachment = onRemoveAttachment,
       // Compact panes move this strip into Details, so live activity stays beside the draft there.
       activity = activity.takeUnless { compactHeight },
+      pills = activityPills,
       progressCard = progressCard,
       hasActiveRun = activeRunCount > 0,
       progressExpanded = progressExpanded,
@@ -3543,15 +3516,15 @@ private fun ChatComposer(
     } else {
       null
     }
-  val inputContent: @Composable RowScope.(Dp) -> Unit = { composerWidth ->
+  val inputContent: @Composable RowScope.() -> Unit = {
     val inputEnabled = ownerReady && !detailsExpanded
     val hardwareEnterHandler = remember { PhysicalChatSendKeyHandler() }
-    var voiceOptionsExpanded by remember { mutableStateOf(false) }
+    val voiceOptions = rememberClawSheetController()
     val draftStyle = chatDraftStyle()
 
     ClawCapsuleComposerChrome(
       expanded = composerOpen,
-      modifier = Modifier.weight(1f).onGloballyPositioned(onInputPositioned).testTag("chat-composer-surface"),
+      modifier = Modifier.weight(1f).testTag("chat-composer-surface"),
       leading = {
         Row(verticalAlignment = Alignment.CenterVertically) {
           detailsButton?.invoke()
@@ -3561,20 +3534,20 @@ private fun ChatComposer(
         }
       },
       options = {
-        val showEffort = thinkingSupported || fastModeEnabled || fastMode
-        // Below this the label would squeeze the model name out of the toolbar.
-        val labelWidth = if (detailsButton != null) composerWidth - ClawTheme.spacing.touchTarget else composerWidth
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          ChatComposerModelPicker(
-            label = selectedModelLabel,
-            provider = selectedModelProvider,
-            enabled = ownerReady && modelPickerEnabled,
-            onClick = onOpenModelPicker,
-            modifier = Modifier.weight(1f, fill = false).widthIn(max = 160.dp),
-          )
-          if (showEffort) {
+        BoxWithConstraints {
+          val effortWidth = (maxWidth - ClawTheme.spacing.touchTarget).coerceAtLeast(ClawTheme.spacing.touchTarget)
+          val showGauge = maxWidth >= 170.dp
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            ChatComposerModelPicker(
+              label = selectedModelLabel,
+              provider = selectedModelProvider,
+              enabled = ownerReady && modelPickerEnabled,
+              onClick = onOpenModelPicker,
+              modifier = Modifier.weight(1f, fill = false).widthIn(max = 160.dp),
+            )
             ChatThinkingLevelPicker(
-              showLabel = thinkingSupported && labelWidth >= 328.dp * LocalDensity.current.fontScale,
+              maxWidth = effortWidth,
+              showGauge = showGauge,
               options = thinkingOptions,
               selectedId = thinkingLevel,
               thinkingSupported = thinkingSupported,
@@ -3599,17 +3572,20 @@ private fun ChatComposer(
                 voiceNoteEnabled = ownerReady && recordVoiceNoteEnabled,
                 onToggleDictation = onToggleDictation,
                 onStartVoiceNote = onStartVoiceNote,
-                onOpenVoiceOptions = if (ownerReady && (dictationEnabled || recordVoiceNoteEnabled)) ({ voiceOptionsExpanded = true }) else null,
+                onOpenVoiceOptions = if (ownerReady && (dictationEnabled || recordVoiceNoteEnabled)) ({ voiceOptions.open() }) else null,
               )
-              FoldAwareDropdownMenu(
-                expanded = voiceOptionsExpanded,
-                onDismissRequest = { voiceOptionsExpanded = false },
-                items =
-                  buildList {
-                    if (ownerReady && dictationEnabled) add(FoldAwareMenuItem("dictation", nativeString("Dictation"), onToggleDictation, ClawIcons.Mic))
-                    if (ownerReady && recordVoiceNoteEnabled) add(FoldAwareMenuItem("voice-note", voiceNoteRecordLabel(), onStartVoiceNote, ClawIcons.Mic))
-                  },
-              )
+              if (voiceOptions.isOpen && ownerReady && (dictationEnabled || recordVoiceNoteEnabled)) {
+                ClawActionSheet(
+                  controller = voiceOptions,
+                  groups =
+                    listOf(
+                      buildList {
+                        if (dictationEnabled) add(ClawSheetAction(nativeString("Dictation"), ClawIcons.Mic, onAction = onToggleDictation))
+                        if (recordVoiceNoteEnabled) add(ClawSheetAction(voiceNoteRecordLabel(), ClawIcons.Mic, onAction = onStartVoiceNote))
+                      },
+                    ),
+                )
+              }
             }
           }
           when (primaryAction) {
@@ -3715,7 +3691,6 @@ private fun ChatComposer(
   }
 
   BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-    val composerWidth = maxWidth
     val aboveInput = ClawTheme.spacing.touchTarget * (if (stripVisible) 2 else 1)
     val inputHeightLimit = if (compactHeight) maxHeight else maxOf(minimumChatInputHeight(), maxHeight - aboveInput)
     Column(
@@ -3750,7 +3725,7 @@ private fun ChatComposer(
             leading = detailsButton,
           )
         } else {
-          inputContent(composerWidth)
+          inputContent()
         }
       }
     }
@@ -3865,7 +3840,8 @@ internal fun chatEffortVisualFraction(
 
 @Composable
 private fun ChatThinkingLevelPicker(
-  showLabel: Boolean,
+  maxWidth: Dp,
+  showGauge: Boolean,
   options: List<ChatThinkingLevelOption>,
   selectedId: String,
   thinkingSupported: Boolean,
@@ -3886,7 +3862,7 @@ private fun ChatThinkingLevelPicker(
     onClick = onOpen,
     enabled = enabled,
     modifier =
-      Modifier.height(ClawTheme.spacing.touchTarget).widthIn(min = ClawTheme.spacing.touchTarget).semantics {
+      Modifier.height(ClawTheme.spacing.touchTarget).widthIn(min = ClawTheme.spacing.touchTarget, max = maxWidth).semantics {
         contentDescription = description
         stateDescription = chatThinkingChipStateDescription(fastMode, selectedId, options, languageTag)
       },
@@ -3894,69 +3870,69 @@ private fun ChatThinkingLevelPicker(
     color = Color.Transparent,
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = if (showLabel) 8.dp else 0.dp),
+      modifier = Modifier.padding(vertical = 6.dp).background(ClawTheme.colors.fill, CircleShape).padding(horizontal = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
     ) {
-      Box(modifier = Modifier.size(28.dp).testTag("chat-thinking-gauge")) {
-        Canvas(modifier = Modifier.matchParentSize()) {
-          val radius = size.width * 0.43f
-          val hub = Offset(center.x, size.height * 0.72f)
-          val bounds = Offset(hub.x - radius, hub.y - radius)
-          val dialSize = Size(radius * 2, radius * 2)
-          val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Butt)
-          for (start in listOf(180f, 225f, 270f)) {
-            drawArc(dialColor, start, 39f, false, bounds, dialSize, style = stroke)
-          }
-          // The Fast zone remains part of the dial; the bolt separately marks Fast as active.
-          drawArc(fastZoneColor, 315f, 45f, false, bounds, dialSize, style = stroke)
-          chatEffortNeedleAngle(position)?.let { angle ->
-            rotate(angle, pivot = hub) {
-              drawLine(
-                color = needleColor,
-                start = hub,
-                end = Offset(hub.x + radius * 0.83f, hub.y),
-                strokeWidth = 2.dp.toPx(),
-                cap = StrokeCap.Round,
-              )
+      if (showGauge) {
+        Box(modifier = Modifier.size(28.dp).testTag("chat-thinking-gauge")) {
+          Canvas(modifier = Modifier.matchParentSize()) {
+            val radius = size.width * 0.43f
+            val hub = Offset(center.x, size.height * 0.72f)
+            val bounds = Offset(hub.x - radius, hub.y - radius)
+            val dialSize = Size(radius * 2, radius * 2)
+            val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Butt)
+            for (start in listOf(180f, 225f, 270f)) {
+              drawArc(dialColor, start, 39f, false, bounds, dialSize, style = stroke)
             }
-            drawCircle(color = needleColor, radius = 1.5.dp.toPx(), center = hub)
-          }
-        }
-        if (fastMode) {
-          Canvas(
-            modifier =
-              Modifier
-                .align(AbsoluteAlignment.TopLeft)
-                .absoluteOffset(x = 16.75.dp, y = 13.dp)
-                .size(7.dp)
-                .testTag("chat-fast-mode-badge"),
-          ) {
-            // Use the wedge width: the stock Bolt vector is mostly transparent at this scale.
-            val bolt =
-              Path().apply {
-                moveTo(size.width * 0.58f, 0f)
-                lineTo(size.width * 0.2f, size.height * 0.56f)
-                lineTo(size.width * 0.47f, size.height * 0.56f)
-                lineTo(size.width * 0.34f, size.height)
-                lineTo(size.width * 0.86f, size.height * 0.38f)
-                lineTo(size.width * 0.57f, size.height * 0.38f)
-                close()
+            // The Fast zone remains part of the dial; the bolt separately marks Fast as active.
+            drawArc(fastZoneColor, 315f, 45f, false, bounds, dialSize, style = stroke)
+            chatEffortNeedleAngle(position)?.let { angle ->
+              rotate(angle, pivot = hub) {
+                drawLine(
+                  color = needleColor,
+                  start = hub,
+                  end = Offset(hub.x + radius * 0.83f, hub.y),
+                  strokeWidth = 2.dp.toPx(),
+                  cap = StrokeCap.Round,
+                )
               }
-            drawPath(bolt, color = boltColor)
+              drawCircle(color = needleColor, radius = 1.5.dp.toPx(), center = hub)
+            }
+          }
+          if (fastMode) {
+            Canvas(
+              modifier =
+                Modifier
+                  .align(AbsoluteAlignment.TopLeft)
+                  .absoluteOffset(x = 16.75.dp, y = 13.dp)
+                  .size(7.dp)
+                  .testTag("chat-fast-mode-badge"),
+            ) {
+              // Use the wedge width: the stock Bolt vector is mostly transparent at this scale.
+              val bolt =
+                Path().apply {
+                  moveTo(size.width * 0.58f, 0f)
+                  lineTo(size.width * 0.2f, size.height * 0.56f)
+                  lineTo(size.width * 0.47f, size.height * 0.56f)
+                  lineTo(size.width * 0.34f, size.height)
+                  lineTo(size.width * 0.86f, size.height * 0.38f)
+                  lineTo(size.width * 0.57f, size.height * 0.38f)
+                  close()
+                }
+              drawPath(bolt, color = boltColor)
+            }
           }
         }
       }
-      if (showLabel) {
-        Text(
-          text = chatThinkingShortLabel(selectedId, options, languageTag),
-          style = ClawTheme.type.caption,
-          color = dialColor,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.widthIn(max = 56.dp).testTag("chat-thinking-label"),
-        )
-      }
+      Text(
+        text = chatThinkingShortLabel(selectedId, options, languageTag),
+        style = ClawTheme.type.caption,
+        color = dialColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.widthIn(max = 68.dp).testTag("chat-thinking-label"),
+      )
     }
   }
 }
@@ -4129,9 +4105,8 @@ private fun ChatEffortSliderTrack(
 }
 
 @Composable
-private fun ChatEffortPopover(
+private fun ChatEffortSheet(
   opening: ChatModelPickerSession,
-  composerAnchor: LayoutCoordinates?,
   admit: () -> Boolean,
   modelRef: String?,
   selectionGeneration: Long,
@@ -4147,7 +4122,7 @@ private fun ChatEffortPopover(
   onDismiss: () -> Unit,
 ) {
   val thinkingOptions = if (thinkingSupported) options else emptyList()
-  ChatComposerPopover(opening.geometry, nativeString("Effort"), composerAnchor, admit, onDismiss) { admitAction ->
+  ChatComposerSheet(opening.geometry, nativeString("Effort"), admit, onDismiss) { admitAction ->
     Column(
       modifier =
         Modifier
@@ -4432,7 +4407,7 @@ private fun ChatModelPickerRow(
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(
-            text = model.name,
+            text = chatModelDisplayName(model.providerQualifiedRef(), model.name),
             style = ClawTheme.type.body.copy(fontWeight = FontWeight.Medium),
             color = if (unavailable) ClawTheme.colors.textMuted else ClawTheme.colors.text,
             maxLines = 1,
@@ -4791,7 +4766,7 @@ private fun ChatComposerModelPicker(
     contentColor = if (enabled) ClawTheme.colors.textMuted else ClawTheme.colors.textSubtle,
   ) {
     BoxWithConstraints(contentAlignment = Alignment.Center) {
-      val showChevron = maxWidth >= 72.dp
+      val showChevron = maxWidth >= 72.dp * LocalDensity.current.fontScale
       val labelStyle = ClawTheme.type.caption.copy(fontSize = ClawTheme.type.body.fontSize)
       val labelSpace = maxWidth - 8.dp - if (showChevron) 14.dp else 0.dp
       val labelWidth = rememberTextMeasurer().measure(label, style = labelStyle, maxLines = 1, softWrap = false).size.width

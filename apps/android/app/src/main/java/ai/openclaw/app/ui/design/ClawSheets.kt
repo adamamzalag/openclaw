@@ -152,7 +152,7 @@ internal fun <T : Any> rememberClawSheetRequests(): ClawSheetRequests<T> {
 @OptIn(ExperimentalMaterial3Api::class)
 @Stable
 internal class ClawSheetScope(
-  private val controller: ClawSheetController,
+  private val onDismiss: () -> Unit,
   private val geometry: FoldAwareSheetState,
   private val sheetState: SheetState,
   private val coroutineScope: CoroutineScope,
@@ -167,11 +167,13 @@ internal class ClawSheetScope(
     update {
       closing = true
       action()
+      // A replacement sheet may have retired this one synchronously.
+      if (geometry.revoked) return@update
       coroutineScope.launch {
         try {
           sheetState.hide()
         } finally {
-          controller.retire(geometry)
+          onDismiss()
         }
       }
     }
@@ -197,17 +199,44 @@ internal fun ClawSheetContainer(
   content: @Composable ColumnScope.(ClawSheetScope) -> Unit,
 ) {
   val geometry = controller.opening ?: return
+  ClawSheetContainer(
+    geometry = geometry,
+    onDismissRequest = { controller.retire(geometry) },
+    modifier = modifier,
+    title = title,
+    subtitle = subtitle,
+    reset = reset,
+    doneLabel = doneLabel,
+    scrollable = scrollable,
+    content = content,
+  )
+}
+
+/** Pickers which already own a session-bound fold lease use it for the sheet too. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ClawSheetContainer(
+  geometry: FoldAwareSheetState,
+  onDismissRequest: () -> Unit,
+  modifier: Modifier = Modifier,
+  title: String? = null,
+  subtitle: String? = null,
+  reset: ClawSheetReset? = null,
+  doneLabel: String? = null,
+  scrollable: Boolean = true,
+  content: @Composable ColumnScope.(ClawSheetScope) -> Unit,
+) {
   key(geometry) {
     val colors = ClawTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
     val sheet =
-      remember(controller, geometry, sheetState, coroutineScope) {
-        ClawSheetScope(controller, geometry, sheetState, coroutineScope)
+      remember(geometry, sheetState, coroutineScope) {
+        ClawSheetScope(onDismissRequest, geometry, sheetState, coroutineScope)
       }
     CompositionLocalProvider(LocalTonalElevationEnabled provides false) {
       AppModalBottomSheet(
-        onDismissRequest = { controller.retire(geometry) },
+        onDismissRequest = onDismissRequest,
         sheetState = sheetState,
         containerColor = colors.surfaceRaised,
         contentColor = colors.text,

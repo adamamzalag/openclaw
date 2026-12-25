@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,6 +27,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -36,6 +38,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
@@ -142,20 +145,30 @@ internal fun ClawActivityPillStrip(
   modifier: Modifier = Modifier,
 ) {
   if (pills.isEmpty()) return
-  Row(
-    modifier =
-      modifier
-        .fillMaxWidth()
-        .horizontalScroll(rememberScrollState())
-        .padding(horizontal = ClawTheme.spacing.sm),
-    horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
-  ) {
+  ClawActivityPillStrip(modifier.padding(horizontal = ClawTheme.spacing.sm)) {
     pills.forEach { pill -> key(pill.key) { ActivityPill(pill) } }
   }
 }
 
 @Composable
-private fun ActivityPill(pill: ClawActivityPill) {
+internal fun ClawActivityPillStrip(
+  modifier: Modifier = Modifier,
+  content: @Composable () -> Unit,
+) {
+  Row(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState()),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
+  ) {
+    content()
+  }
+}
+
+@Composable
+internal fun ActivityPill(pill: ClawActivityPill) {
   val colors = ClawTheme.colors
   val interactionSource = remember { MutableInteractionSource() }
   ClawPillFrame(
@@ -181,7 +194,7 @@ private fun ActivityPill(pill: ClawActivityPill) {
     } else if (pill.icon != null) {
       ClawIcon(pill.icon, contentDescription = null, size = 16.dp)
     }
-    Text(text = pill.label, style = ClawTheme.type.sectionQuiet.tabularNumerals(), maxLines = 1)
+    Text(text = pill.label, style = ClawTheme.type.sectionQuiet.tabularNumerals(), maxLines = 1, modifier = Modifier.widthIn(max = 200.dp), overflow = TextOverflow.Ellipsis)
   }
 }
 

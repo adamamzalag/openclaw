@@ -36,6 +36,7 @@ internal data class ChatInfo(
   val alertsMuted: Boolean?,
   val onMuteAlerts: (Boolean) -> Unit,
   val manage: List<SessionManagementItem>,
+  val onOpenManage: (() -> Unit)?,
   val onManage: (SessionManagementAction) -> Unit,
 )
 
@@ -66,14 +67,12 @@ internal fun ChatInfoSheet(
     fun leavingFor(action: (() -> Unit)?): (() -> Unit)? = action?.let { { sheet.finish(it) } }
     ClawGroupedCard(Modifier.padding(horizontal = ClawTheme.spacing.sm)) {
       ClawGroupedRow(title = nativeString("Model"), icon = ClawIcons.Providers, value = info.model, onClick = leavingFor(info.onChooseModel))
-      if (info.stored) {
-        ClawGroupedRow(
-          title = nativeString("Folder"),
-          icon = ClawIcons.Folder,
-          value = info.folder ?: nativeString("None"),
-          onClick = leavingFor(info.onMoveToFolder),
-        )
-      }
+      ClawGroupedRow(
+        title = nativeString("Folder"),
+        icon = ClawIcons.Folder,
+        value = if (info.stored) info.folder ?: nativeString("None") else nativeString("Unavailable"),
+        onClick = leavingFor(info.onMoveToFolder),
+      )
       ClawGroupedRow(title = nativeString("Context"), icon = ClawIcons.Usage, value = info.context, onClick = leavingFor(info.onOpenContext))
       info.compact?.let { compact ->
         ClawGroupedRow(
@@ -86,14 +85,22 @@ internal fun ChatInfoSheet(
           trailing = {},
         )
       }
-      info.alertsMuted?.let { muted ->
-        ClawGroupedSwitchRow(
-          title = nativeString("Alerts for this chat"),
-          icon = if (muted) ClawIcons.BellOff else ClawIcons.Bell,
-          checked = !muted,
-          onCheckedChange = { on -> sheet.update { info.onMuteAlerts(!on) } },
-        )
-      }
+      val muted = info.alertsMuted
+
+      ClawGroupedSwitchRow(
+        title = nativeString("Alerts for this chat"),
+        enabled = muted != null,
+        subtitle = if (muted == null) nativeString("Unavailable") else null,
+        icon = if (muted == true) ClawIcons.BellOff else ClawIcons.Bell,
+        checked = muted == false,
+        onCheckedChange = { on -> sheet.update { info.onMuteAlerts(!on) } },
+      )
+      ClawGroupedRow(
+        title = nativeString("Manage chat…"),
+        icon = ChatIcons.SlidersHorizontal,
+        enabled = info.onOpenManage != null,
+        onClick = leavingFor(info.onOpenManage),
+      )
     }
     val manage = info.manage.filter { it.action in quickManageActions }
     if (manage.isNotEmpty()) {
