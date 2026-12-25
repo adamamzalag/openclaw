@@ -1707,6 +1707,9 @@ class TalkModeManagerTest {
   fun nativeTalkKeepsListeningWithSpeakerOff() =
     runBlocking {
       withNativeTalk { proof, sends ->
+        assertFalse(proof.manager.speakerControlAvailable.value)
+        proof.manager.setSpeakerEnabled(true)
+        assertFalse(proof.manager.speakerEnabled.value)
         proof.manager.setPlaybackEnabled(false)
         currentRecognizer().triggerOnResults(recognitionResults("Silent native reply"))
         advanceTalkSilence(proof)

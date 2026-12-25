@@ -9,6 +9,8 @@ import ai.openclaw.app.PermissionRequester
 import ai.openclaw.app.SecurePrefs
 import ai.openclaw.app.VoiceCaptureMode
 import ai.openclaw.app.bindNodeRuntimeTestFixture
+import ai.openclaw.app.requiresSetup
+import ai.openclaw.app.ui.ShellScreen
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.voice.TalkChime
 import android.Manifest
@@ -16,6 +18,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Looper
 import android.view.inspector.WindowInspector
 import android.widget.TextView
@@ -24,12 +28,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
@@ -51,11 +59,15 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.AudioDeviceInfoBuilder
+import org.robolectric.shadows.ShadowAudioRecord
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -96,6 +108,119 @@ class ChatRealtimeTalkTest {
     val dialog = checkNotNull(ShadowDialog.getLatestDialog())
     val title = checkNotNull(dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle))
     assertEquals("Enable permission in Settings", title.text.toString())
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w360dp-h800dp-mdpi")
+  fun overviewTalkLaunchesCallAndReturnsToTheSameLiveTranscript() {
+    val model = MainViewModel(app, prefs, SavedStateHandle())
+    model.setForeground(true)
+    shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+    val finishRead = CountDownLatch(1)
+    ShadowAudioRecord.setSourceProvider {
+      object : ShadowAudioRecord.AudioRecordSource {
+        private var sent = false
+
+        override fun readInByteArray(
+          buffer: ByteArray,
+          offset: Int,
+          size: Int,
+          blocking: Boolean,
+        ): Int {
+          if (!sent) {
+            sent = true
+            return size
+          }
+          check(finishRead.await(15, TimeUnit.SECONDS))
+          return 0
+        }
+      }
+    }
+    try {
+      verifyOverviewRelay(model)
+    } finally {
+      finishRead.countDown()
+      ShadowAudioRecord.clearSource()
+    }
+  }
+
+  private fun verifyOverviewRelay(model: MainViewModel) {
+    val audio = app.getSystemService(AudioManager::class.java)
+    val speaker = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).build()
+    val headset = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BLUETOOTH_SCO).build()
+    shadowOf(audio).setAvailableCommunicationDevices(listOf(speaker, headset))
+    val release = CompletableDeferred<Unit>()
+    gateway.respond = { request ->
+      if (request.method == "talk.config") {
+        """{"config":{"talk":{"realtime":{"transport":"gateway-relay","model":"gpt-realtime-2.1"}}}}"""
+      } else if (request.method == "talk.session.create") {
+        release.await()
+        """{"relaySessionId":"overview"}"""
+      } else {
+        null
+      }
+    }
+    runBlocking { gateway.connect(methods = setOf("agents.list", "talk.config", "talk.session.create", "talk.session.appendAudio")) }
+    composeRule.setContent { ShellScreen(model) }
+    composeRule.onNodeWithText("Talk").performClick()
+    try {
+      composeRule.waitUntil(timeoutMillis = 5_000) {
+        ShadowLooper.idleMainLooper()
+        gateway.requests.any { it.method == "talk.session.create" } && model.talkConnecting.value
+      }
+      assertTrue(model.talkAwaitingAgent.value)
+      composeRule.onNodeWithText("Connecting").assertIsDisplayed()
+      composeRule.onNodeWithText("Thinking").assertDoesNotExist()
+    } finally {
+      release.complete(Unit)
+    }
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      ShadowLooper.idleMainLooper()
+      !model.talkConnecting.value && model.talkModeListening.value
+    }
+    val started = model.talkStartedAtMs.value
+    composeRule.onNodeWithTag("talk-full-screen").assertIsDisplayed()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      ShadowLooper.idleMainLooper()
+      model.talkSpeakerControlAvailable.value
+    }
+    assertEquals(headset.type, audio.communicationDevice?.type)
+    composeRule
+      .onNodeWithText("Speaker")
+      .assertIsOff()
+      .performClick()
+      .assertIsOn()
+    assertEquals(speaker.type, audio.communicationDevice?.type)
+    composeRule.onNodeWithText("Speaker").performClick().assertIsOff()
+    assertEquals(headset.type, audio.communicationDevice?.type)
+    composeRule.onNodeWithText("Show chat").performClick()
+
+    fun bounds(tag: String) =
+      composeRule
+        .onNodeWithTag(tag)
+        .assertIsDisplayed()
+        .fetchSemanticsNode()
+        .boundsInRoot
+    val pill = bounds("return-to-talk")
+    assertTrue(bounds("chat-transcript").bottom <= pill.top)
+    assertTrue(pill.bottom <= bounds("chat-composer-surface").top)
+    composeRule.onNodeWithContentDescription("Show Sidebar").performClick()
+    composeRule.onNodeWithContentDescription("Settings").performClick()
+    composeRule.onNodeWithTag("sidebar-open-settings").assertIsDisplayed()
+    assertTrue(model.talkModeStatusText.value, model.talkModeEnabled.value)
+    composeRule.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+    composeRule.onNodeWithTag("return-to-talk").assertIsDisplayed()
+    composeRule.onNodeWithTag("sidebar-open-settings").performClick()
+    composeRule.onNodeWithText("Threads").performClick()
+    composeRule.onNodeWithTag("sidebar-open-sessions").assertIsDisplayed()
+    composeRule.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+    assertTrue(model.talkModeEnabled.value)
+    assertEquals(started, model.talkStartedAtMs.value)
+    composeRule.onNodeWithTag("return-to-talk").assertIsDisplayed().performClick()
+    composeRule.onNodeWithTag("talk-full-screen").assertIsDisplayed()
+    composeRule.onNodeWithText("End").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) { !model.talkModeEnabled.value && !model.talkSpeakerControlAvailable.value }
+    composeRule.onNodeWithTag("talk-full-screen").assertDoesNotExist()
   }
 
   @Test
@@ -201,21 +326,51 @@ class ChatRealtimeTalkTest {
     assertTrue(plain.getBoolean("voice.speakerEnabled", false))
   }
 
-  private fun showTalkChat() {
+  @Test
+  @Config(sdk = [31], qualifiers = "en-rUS-w360dp-h800dp-mdpi")
+  fun overviewStartsWebRtcInsteadOfRelayWhenConfigured() {
+    showTalkChat(overview = true)
+    composeRule.onNodeWithText("Talk").performClick()
+    composeRule.onNodeWithContentDescription("End conversation").assertIsDisplayed()
+    composeRule.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+    assertFalse(gateway.requests.any { it.method == "talk.session.create" })
+    composeRule.onNodeWithContentDescription("End conversation").performClick()
+  }
+
+  @Test
+  @Config(sdk = [31], qualifiers = "en-rUS-w360dp-h800dp-mdpi")
+  fun overviewShowsSetupInsteadOfOpeningConfiguredWebRtcCallWhenProviderIsMissing() {
+    showTalkChat(overview = true, catalog = """{"realtime":{"ready":false,"providers":[]}}""")
+    assertTrue(runtime.talkSetupReadiness.value.launch.requiresSetup)
+    composeRule.onNodeWithText("Talk").performClick()
+    composeRule.onNodeWithText("No Realtime Talk provider is configured on the Gateway").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("End conversation").assertDoesNotExist()
+    composeRule.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+    assertFalse(gateway.requests.any { it.method == "talk.client.create" || it.method == "talk.session.create" })
+  }
+
+  private fun showTalkChat(
+    overview: Boolean = false,
+    catalog: String? = null,
+  ) {
     val model = MainViewModel(app, prefs, SavedStateHandle())
     model.setForeground(true)
     shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
     gateway.respond = { request ->
-      if (request.method == "talk.config") {
-        """{"config":{"talk":{"realtime":{"provider":"openai","model":"gpt-live-1.2","transport":"webrtc"}}}}"""
-      } else {
-        null
+      when (request.method) {
+        "talk.config" -> """{"config":{"talk":{"realtime":{"provider":"openai","model":"gpt-live-1.2","transport":"webrtc"}},"clientHints":{"realtime":{"gatewayRelaySupported":true}}}}"""
+        "talk.catalog" -> catalog
+        else -> null
       }
     }
     runBlocking {
       gateway.connect(methods = setOf("agents.list", "talk.config", "talk.catalog", "talk.client.create", "question.list"))
       model.setVoiceScreenActive(true)
       withTimeout(5_000) { runtime.talkSetupReadiness.first { it.webRtcCallConfigured == true } }
+    }
+    if (overview) {
+      composeRule.setContent { ShellScreen(model) }
+      return
     }
     composeRule.setContent {
       ClawDesignTheme {

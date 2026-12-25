@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -74,7 +75,7 @@ internal fun ChatPaneLayout(
         Layout(
           content = {
             Box { header(compact, tabletop) }
-            Box(Modifier.recalculateWindowInsets().clipToBounds()) { transcript() }
+            Box(Modifier.recalculateWindowInsets().clipToBounds().testTag("chat-transcript")) { transcript() }
             Box(Modifier.clipToBounds().verticalScroll(rememberScrollState())) {
               if (tabletop) Column { status() }
             }

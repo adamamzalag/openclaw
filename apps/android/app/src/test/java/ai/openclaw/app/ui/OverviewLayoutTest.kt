@@ -257,6 +257,18 @@ class OverviewLayoutTest {
   }
 
   @Test
+  fun drawerAndThreadsOpenGlobalSearch() {
+    composeRule.setContent { ShellScreen(model) }
+    composeRule.onNodeWithTag("sidebar-open-overview").performClick()
+    composeRule.onNodeWithTag("sidebar-search-toggle").assertIsDisplayed().performClick()
+    composeRule.onNodeWithTag("search-results").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Close search").performClick()
+    composeRule.onNodeWithText("All threads").performScrollTo().performClick()
+    composeRule.onNodeWithTag("threads-search-toggle").assertIsDisplayed().performClick()
+    composeRule.onNodeWithTag("search-results").assertIsDisplayed()
+  }
+
+  @Test
   fun talkOpensTheConversationWithVoiceControls() {
     composeRule.setContent { ShellScreen(model) }
     composeRule.onNodeWithText("Talk").assertIsDisplayed().performClick()

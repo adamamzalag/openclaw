@@ -408,6 +408,7 @@ internal fun OpenClawSidebar(
   onSelectCatalogSession: (SessionCatalogEntry) -> Unit,
   onCreateCatalogSession: (String) -> Unit,
   onSelectDestination: (SidebarDestination) -> Unit,
+  onOpenCommand: (() -> Unit)? = null,
   /** Shows the chat that is already selected. [SidebarDestination.Home] would switch to the main chat instead. */
   onOpenChat: () -> Unit,
 ) {
@@ -894,7 +895,6 @@ internal fun OpenClawSidebar(
         .windowInsetsPadding(WindowInsets.safeDrawing)
         .padding(horizontal = ClawTheme.spacing.xxs),
   ) {
-    // The compact search field is opt-in from the header, matching the web sidebar.
     Row(
       modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
       verticalAlignment = Alignment.CenterVertically,
@@ -920,13 +920,21 @@ internal fun OpenClawSidebar(
       ClawCircleIconButton(
         icon = ClawIcons.Search,
         contentDescription = nativeString(if (searchVisible) "Hide search" else "Search sessions"),
-        onClick = {
-          if (searchVisible) query = ""
-          searchVisible = !searchVisible
-        },
+        onClick =
+          if (searchVisible) {
+            {
+              query = ""
+              searchVisible = false
+            }
+          } else {
+            onOpenCommand ?: { searchVisible = true }
+          },
         modifier = Modifier.testTag("sidebar-search-toggle"),
       )
-      SidebarFilterButton(options, viewModel::setSessionViewOptions, layoutMode.takeIf { layoutApplies }, viewModel::setSidebarLayoutMode, palette)
+      SidebarFilterButton(options, viewModel::setSessionViewOptions, layoutMode.takeIf { layoutApplies }, viewModel::setSidebarLayoutMode, palette, searchVisible) {
+        searchVisible = it
+        if (!it) query = ""
+      }
       if (showCloseButton) {
         ClawCircleIconButton(ClawIcons.Close, nativeString("Hide Sidebar"), onClose, Modifier.testTag("sidebar-close"))
       }
@@ -1311,6 +1319,8 @@ private fun SidebarFilterButton(
   layout: SidebarLayoutMode?,
   changeLayout: (SidebarLayoutMode) -> Unit,
   palette: SidebarPalette,
+  searchVisible: Boolean,
+  onSearchVisible: (Boolean) -> Unit,
 ) {
   val sheet = rememberClawSheetController()
   ClawCircleIconButton(
@@ -1333,6 +1343,16 @@ private fun SidebarFilterButton(
     reset = if (options.modified) ClawSheetReset(nativeString("Reset")) { change(SessionViewOptions()) } else null,
     groups =
       listOfNotNull(
+        ClawFilterGroup(
+          nativeString("Search sessions"),
+          listOf(
+            ClawFilterChoice(nativeString("Off"), !searchVisible) { onSearchVisible(false) },
+            ClawFilterChoice(nativeString("On"), searchVisible) {
+              sheet.close()
+              onSearchVisible(true)
+            },
+          ),
+        ),
         ClawFilterGroup(
           nativeString("Status"),
           listOf(

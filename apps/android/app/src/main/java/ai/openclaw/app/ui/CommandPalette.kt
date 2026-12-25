@@ -3,64 +3,18 @@ package ai.openclaw.app.ui
 import ai.openclaw.app.GatewayModelProviderSummary
 import ai.openclaw.app.GatewayModelSummary
 import ai.openclaw.app.MainViewModel
-import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.i18n.NativeText
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.i18n.resolveNativeText
-import ai.openclaw.app.i18n.resolveNativeTextResource
 import ai.openclaw.app.i18n.verbatimText
-import ai.openclaw.app.ui.design.ClawAvatarMark
-import ai.openclaw.app.ui.design.ClawEmptyState
-import ai.openclaw.app.ui.design.ClawIconBadge
 import ai.openclaw.app.ui.design.ClawIcons
-import ai.openclaw.app.ui.design.ClawListItem
-import ai.openclaw.app.ui.design.ClawListPanel
-import ai.openclaw.app.ui.design.ClawPanel
-import ai.openclaw.app.ui.design.ClawPlainIconButton
-import ai.openclaw.app.ui.design.ClawScaffold
-import ai.openclaw.app.ui.design.ClawTextField
-import ai.openclaw.app.ui.design.ClawTheme
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.AccessTime
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import ai.openclaw.app.ui.search.GlobalSearch
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.key
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-
-private val commandListPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
 
 @Composable
 internal fun CommandPalette(
@@ -74,95 +28,25 @@ internal fun CommandPalette(
   val models by viewModel.providerModelCatalog.collectAsState()
   val providers by viewModel.modelAuthProviders.collectAsState()
   val desktopObserveAvailable by viewModel.desktopObserveAvailable.collectAsState()
-  var query by rememberSaveable { mutableStateOf("") }
-  val searchFocusRequester = remember { FocusRequester() }
-  val keyboardController = LocalSoftwareKeyboardController.current
-  LaunchedEffect(searchFocusRequester) {
-    searchFocusRequester.requestFocus()
-    keyboardController?.show()
-  }
-  val normalizedQuery = query.trim()
-  val actionRows =
-    commandItems(
-      query = normalizedQuery,
+  val gatewayId = viewModel.activeGatewayStableId.collectAsState().value
+  val revision = viewModel.gatewayCatalogRevision.collectAsState().value
+  key(gatewayId) {
+    GlobalSearch(
+      sessions = sessions,
+      gatewayId = gatewayId,
+      revision = revision,
+      connected = isConnected,
       desktopObserveAvailable = desktopObserveAvailable,
       providerSubtitle = providerCommandSubtitle(isConnected, providers, models),
+      search = viewModel::searchSessions,
+      onDismiss = onDismiss,
+      onOpen = onOpen,
+      onOpenSession = { sessionKey, agentId ->
+        if (gatewayId == viewModel.activeGatewayStableId.value && revision == viewModel.gatewayCatalogRevision.value) {
+          onOpenSession(sessionKey, agentId)
+        }
+      },
     )
-  val sessionRows =
-    sessions
-      .filter { session ->
-        val title = sessionPresentationTitle(session) { nativeString("Main thread") }
-        (normalizedQuery.isNotEmpty() || !isActiveMemorySessionKey(session.key)) &&
-          commandSessionMatches(title = title, query = normalizedQuery)
-      }.take(5)
-
-  Surface(modifier = Modifier.fillMaxSize(), color = ClawTheme.colors.canvas, contentColor = ClawTheme.colors.text) {
-    ClawScaffold(contentPadding = PaddingValues(start = 20.dp, top = 14.dp, end = 20.dp, bottom = 20.dp)) {
-      LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item(key = "header") {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
-          ) {
-            ClawPlainIconButton(
-              icon = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = nativeString("Close search"),
-              onClick = onDismiss,
-            )
-            Text(text = nativeString("Search"), style = ClawTheme.type.title, color = ClawTheme.colors.text, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
-            Box(
-              modifier = Modifier.size(ClawTheme.spacing.touchTarget),
-              contentAlignment = Alignment.Center,
-            ) {
-              ClawAvatarMark(text = "OC")
-            }
-          }
-        }
-
-        item(key = "query") {
-          ClawTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = nativeString("Search OpenClaw"),
-            modifier = Modifier.focusRequester(searchFocusRequester),
-          )
-        }
-
-        if (actionRows.isNotEmpty() || sessionRows.isEmpty()) {
-          item(key = "actions-heading") {
-            UppercaseSectionLabel(title = nativeString("Quick actions"), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.Start)
-          }
-          item(key = "actions") {
-            if (actionRows.isEmpty()) {
-              ClawEmptyState(title = nativeString("No actions found"), body = nativeString("Try Chat, Voice, Threads, Providers, or Settings."))
-            } else {
-              ClawListPanel(items = actionRows, contentPadding = commandListPadding) { row -> CommandActionRow(row = row, onOpen = onOpen) }
-            }
-          }
-        }
-
-        item(key = "threads-heading") {
-          UppercaseSectionLabel(title = nativeString("Threads"), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.Start)
-        }
-
-        item(key = "threads") {
-          if (sessionRows.isEmpty()) {
-            ClawPanel {
-              Text(
-                text = if (isConnected) nativeString("No matching threads yet.") else nativeString("Connect the Gateway to search threads."),
-                style = ClawTheme.type.body,
-                color = ClawTheme.colors.textMuted,
-              )
-            }
-          } else {
-            ClawListPanel(items = sessionRows, contentPadding = commandListPadding) { row ->
-              CommandSessionListRow(row = row, onClick = { onOpenSession(row.key, row.ownerAgentId) })
-            }
-          }
-        }
-      }
-    }
   }
 }
 
@@ -203,7 +87,7 @@ internal fun commandItems(
         }
 
         CommandAction.Sessions -> {
-          CommandItem(action, nativeText("Browse Threads"), nativeText("Find previous conversations"), Icons.Outlined.AccessTime)
+          CommandItem(action, nativeText("Browse Threads"), nativeText("Find previous conversations"), ClawIcons.Threads)
         }
 
         is CommandAction.Settings -> {
@@ -248,78 +132,6 @@ internal fun commandActionAccessibilityDescription(
   title: String,
   resolve: (String, String) -> String = { source, argument -> nativeString(source, argument) },
 ): String = if (action is CommandAction.Settings) resolve("Open \${row.title}", title) else title
-
-@Composable
-private fun CommandActionRow(
-  row: CommandItem,
-  onOpen: (CommandAction) -> Unit,
-) {
-  val title = row.title.resolveNativeTextResource()
-  val subtitle = row.subtitle.resolveNativeTextResource()
-  ClawListItem(
-    title = title,
-    subtitle = subtitle,
-    modifier =
-      Modifier
-        .heightIn(min = 52.dp)
-        .clip(RoundedCornerShape(ClawTheme.radii.row))
-        .clickable(onClickLabel = commandActionAccessibilityDescription(row.action, title), onClick = { onOpen(row.action) })
-        .padding(horizontal = 2.dp),
-    leading = { CommandRowIcon(icon = row.icon) },
-    trailing = { CommandRowChevron(contentDescription = null) },
-  )
-}
-
-@Composable
-private fun CommandSessionListRow(
-  row: ChatSessionEntry,
-  onClick: () -> Unit,
-) {
-  Surface(color = ClawTheme.colors.canvas, contentColor = ClawTheme.colors.text) {
-    Row(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .heightIn(min = 58.dp)
-          .clip(RoundedCornerShape(ClawTheme.radii.row))
-          .clickable(onClick = onClick)
-          .padding(horizontal = 2.dp, vertical = 6.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      CommandRowIcon(icon = ClawIcons.Chat)
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(text = sessionPresentationTitle(row) { nativeString("Main thread") }, style = ClawTheme.type.body, color = ClawTheme.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(text = sessionListSubtitle(row, fallback = nativeString("OpenClaw thread"), activeRunLabel = nativeString("Assistant working")), style = ClawTheme.type.caption, color = ClawTheme.colors.textSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      }
-      Text(text = row.updatedAtMs?.let(::relativeSessionTime) ?: nativeString("now"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      CommandRowChevron(contentDescription = nativeString("Open thread"))
-    }
-  }
-}
-
-@Composable
-private fun CommandRowIcon(icon: ImageVector) {
-  ClawIconBadge(
-    icon = icon,
-    size = 30.dp,
-    iconSize = 15.dp,
-    color = ClawTheme.colors.canvas,
-    borderColor = ClawTheme.colors.borderStrong,
-  )
-}
-
-@Composable
-private fun CommandRowChevron(contentDescription: String?) {
-  Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-    Icon(
-      imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-      contentDescription = contentDescription,
-      modifier = Modifier.size(17.dp),
-      tint = ClawTheme.colors.textMuted,
-    )
-  }
-}
 
 internal fun providerCommandSubtitle(
   isConnected: Boolean,

@@ -129,6 +129,7 @@ internal fun SessionsScreen(
   viewModel: MainViewModel,
   showSidebarButton: Boolean,
   onOpenSidebar: () -> Unit,
+  onOpenCommand: (() -> Unit)? = null,
   onOpenChat: () -> Unit,
 ) {
   val sessions by viewModel.chatSessions.collectAsState()
@@ -285,11 +286,14 @@ internal fun SessionsScreen(
         ClawCircleIconButton(
           icon = if (searchVisible) ClawIcons.Close else ClawIcons.Search,
           contentDescription = if (searchVisible) nativeString("Close search") else nativeString("Search threads"),
-          onClick = { if (searchVisible) closeSearch() else searchVisible = true },
+          onClick = if (searchVisible) ::closeSearch else onOpenCommand ?: { searchVisible = true },
           modifier = Modifier.testTag("threads-search-toggle"),
         )
         ClawCircleIconButton(icon = ClawIcons.FolderPlus, contentDescription = nativeString("New folder"), onClick = folders.create)
         SessionFilterButton(options, viewModel::setSessionViewOptions) {
+          Choices(nativeString("Search threads"), searchVisible, listOf(false to nativeString("Off"), true to nativeString("On"))) {
+            if (it) searchVisible = true else closeSearch()
+          }
           Choices(
             nativeString("Layout"),
             compactLayout,

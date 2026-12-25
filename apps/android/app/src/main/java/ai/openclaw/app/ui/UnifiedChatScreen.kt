@@ -4,6 +4,8 @@ import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.ui.chat.ChatScreen
 import ai.openclaw.app.ui.chat.rememberChatRealtimeTalkLauncher
 import ai.openclaw.app.ui.design.ClawScaffold
+import ai.openclaw.app.ui.talk.TalkReturnPill
+import ai.openclaw.app.ui.talk.currentTalkState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
@@ -25,6 +27,10 @@ internal fun UnifiedChatShellScreen(
   allowDesktopHandoffPresentation: Boolean,
   tabletopPanes: TabletopPaneBounds? = null,
   features: List<DisplayFeature> = emptyList(),
+  startTalkRequested: Boolean = false,
+  consumeStartTalk: () -> Unit = {},
+  minimizedTalkStart: Long? = null,
+  onReturnToTalk: () -> Unit = {},
 ) {
   val talkModeEnabled by viewModel.talkModeEnabled.collectAsState()
   val startTalk = rememberChatRealtimeTalkLauncher(viewModel)
@@ -35,6 +41,14 @@ internal fun UnifiedChatShellScreen(
     contentWindowInsets = WindowInsets.safeDrawing,
   ) {
     ChatScreen(
+      startTalkRequested = startTalkRequested,
+      consumeStartTalk = consumeStartTalk,
+      talkReturnPill =
+        if (minimizedTalkStart != null && talkModeEnabled) {
+          { TalkReturnPill(currentTalkState(viewModel), minimizedTalkStart, onReturnToTalk) { viewModel.setTalkModeEnabled(false) } }
+        } else {
+          null
+        },
       viewModel = viewModel,
       talkActive = talkModeEnabled,
       showSidebarButton = showSidebarButton,

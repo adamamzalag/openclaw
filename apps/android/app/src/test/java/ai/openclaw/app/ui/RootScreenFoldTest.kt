@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -661,6 +662,12 @@ class RootScreenFoldTest {
     }
   }
 
+  private fun openSidebarFilterSearch() {
+    composeRule.onNodeWithContentDescription("Filter and sort").performClick()
+    composeRule.onNode(hasText("On") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
+    composeRule.onNodeWithTag("sidebar-search").assertIsDisplayed()
+  }
+
   @Test
   fun tabletopKeepsSidebarSearchOwnerAndScrolledExpansion() {
     withRoot(completed = true, destination = HomeDestination.Chat) {
@@ -673,7 +680,7 @@ class RootScreenFoldTest {
       emit(listOf(testFold(Rect(0, 420, view.width, 440))))
       assertEquals(position, scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value())
       composeRule.onNodeWithText("Android QA").assertIsDisplayed()
-      composeRule.onNodeWithTag("sidebar-search-toggle").performClick()
+      openSidebarFilterSearch()
       val search = composeRule.onNodeWithTag("sidebar-search")
       search.performClick().performTextReplacement("retained search")
       search.performTextInputSelection(TextRange(9, 15))
@@ -813,7 +820,7 @@ class RootScreenFoldTest {
       composeRule.runOnIdle { focusManager.clearFocus() }
       emit(fold)
       editor.assertIsNotFocused()
-      composeRule.onNodeWithTag("sidebar-search-toggle").performTouchInput { click() }
+      openSidebarFilterSearch()
       val search = composeRule.onNodeWithTag("sidebar-search")
       editor.performClick().assertIsFocused()
       search.performClick().performTextReplacement("current intent")
@@ -849,8 +856,9 @@ class RootScreenFoldTest {
   @Test
   fun bookKeepsSidebarSearchAcrossModalMovesAndUsesOffCenterRtlPlanes() {
     withRoot(completed = true) {
+      emit(emptyList())
       composeRule.onNodeWithTag("sidebar-open-settings").performClick()
-      composeRule.onNodeWithTag("sidebar-search-toggle").performClick()
+      openSidebarFilterSearch()
       val search = composeRule.onNodeWithTag("sidebar-search")
       search.performClick().performTextReplacement("retained search")
       val editorId = search.fetchSemanticsNode().id
