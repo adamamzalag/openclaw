@@ -23,6 +23,7 @@ import ai.openclaw.app.sanitizeSidebarPageOrder
 import ai.openclaw.app.ui.design.ClawCircleIconButton
 import ai.openclaw.app.ui.design.ClawColors
 import ai.openclaw.app.ui.design.ClawDot
+import ai.openclaw.app.ui.design.ClawExpandable
 import ai.openclaw.app.ui.design.ClawFilterChoice
 import ai.openclaw.app.ui.design.ClawFilterGroup
 import ai.openclaw.app.ui.design.ClawFilterSheet
@@ -38,6 +39,7 @@ import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.hairlineOn
 import ai.openclaw.app.ui.design.hairlineStrongOn
 import ai.openclaw.app.ui.design.isDark
+import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawSheetController
 import ai.openclaw.app.ui.design.rowBackground
 import ai.openclaw.app.ui.design.tabularNumerals
@@ -568,6 +570,8 @@ internal fun OpenClawSidebar(
       }
     }
   val groupsByName = recentPresentation.groups.associateBy { it.name }
+  val animationsEnabled = rememberSystemAnimationsEnabled()
+  val haptics = rememberClawHaptics()
   val sectionOrder =
     normalizeSidebarSectionOrder(
       groupCatalog.sectionOrder,
@@ -617,7 +621,7 @@ internal fun OpenClawSidebar(
   }
   val setSessionPinned: (String, String?, Boolean) -> Unit = { key, ownerAgentId, pinned ->
     scope.launch {
-      viewModel.patchChatSession(ChatSessionPatch(key = key, ownerAgentId = ownerAgentId, pinned = pinned))
+      if (viewModel.patchChatSession(ChatSessionPatch(key = key, ownerAgentId = ownerAgentId, pinned = pinned))) haptics.commit()
     }
   }
 
@@ -708,7 +712,13 @@ internal fun OpenClawSidebar(
       actions = sessionActions(session, anchor = anchor, title = sessionPresentationTitle(session) { session.key }),
     )
     // Child rows are reached through their parent; pinning by drag stays a top-level gesture.
-    if (expanded) children.forEach { child -> SessionNode(child, depth + 1, dragSource = null, nested = true, selectedKey = selectedKey, anchorScope = anchor, underPinned = underPinned) }
+    ClawExpandable(expanded, animationsEnabled) {
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        children.forEach { child ->
+          key(child.key) { SessionNode(child, depth + 1, dragSource = null, nested = true, selectedKey = selectedKey, anchorScope = anchor, underPinned = underPinned) }
+        }
+      }
+    }
   }
 
   @Composable
@@ -721,7 +731,7 @@ internal fun OpenClawSidebar(
   ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
       entries.forEach { session ->
-        SessionNode(session, depth = 0, dragSource = dragSource, nested = nested, selectedKey = selectedKey, anchorScope = section, underPinned = dragSource == SidebarSessionDragSource.Pinned)
+        key(session.key) { SessionNode(session, depth = 0, dragSource = dragSource, nested = nested, selectedKey = selectedKey, anchorScope = section, underPinned = dragSource == SidebarSessionDragSource.Pinned) }
       }
     }
   }
@@ -759,28 +769,29 @@ internal fun OpenClawSidebar(
         if (active) viewModel.setSidebarRecentExpanded(!viewModel.sidebarRecentExpanded.value) else filteredExpanded = !filteredExpanded
       },
     )
-    if (!recentExpanded) return
-    when {
-      recentRows.isEmpty() -> {
-        Text(
-          nativeString("No recent sessions"),
-          style = ClawTheme.type.rowCaption.tabularNumerals(),
-          color = palette.muted,
-          modifier = Modifier.padding(horizontal = 40.dp, vertical = 10.dp),
-        )
-      }
-
-      recentFirst -> {
-        SessionRows(section = "recent", recentFirstWindow.rows, SidebarSessionDragSource.Recent)
-        if (recentFirstWindow.canShowMore || rosterHasMore) {
-          SidebarActionRow(nativeString("View all threads"), ClawIcons.ChevronRight, palette, onClick = {
-            onSelectDestination(SidebarDestination.Threads)
-          })
+    ClawExpandable(recentExpanded, animationsEnabled) {
+      when {
+        recentRows.isEmpty() -> {
+          Text(
+            nativeString("No recent sessions"),
+            style = ClawTheme.type.rowCaption.tabularNumerals(),
+            color = palette.muted,
+            modifier = Modifier.padding(horizontal = 40.dp, vertical = 10.dp),
+          )
         }
-      }
 
-      else -> {
-        sectionRows("ungrouped", recentRows, selectedSessionKey)
+        recentFirst -> {
+          SessionRows(section = "recent", recentFirstWindow.rows, SidebarSessionDragSource.Recent)
+          if (recentFirstWindow.canShowMore || rosterHasMore) {
+            SidebarActionRow(nativeString("View all threads"), ClawIcons.ChevronRight, palette, onClick = {
+              onSelectDestination(SidebarDestination.Threads)
+            })
+          }
+        }
+
+        else -> {
+          sectionRows("ungrouped", recentRows, selectedSessionKey)
+        }
       }
     }
   }
@@ -853,7 +864,7 @@ internal fun OpenClawSidebar(
       countLabel = entries.size.toString() + (if (rosterHasMore) "+" else ""),
       onClick = { toggledFolders = toggleSidebarExpansion(toggledFolders, token) },
     )
-    if (expanded) sectionRows(token, entries, selectedSessionKey.takeUnless { recentFirst })
+    ClawExpandable(expanded, animationsEnabled) { sectionRows(token, entries, selectedSessionKey.takeUnless { recentFirst }) }
   }
   LaunchedEffect(
     connection.isConnected,
@@ -1019,7 +1030,7 @@ internal fun OpenClawSidebar(
             palette = palette,
             onToggleExpanded = { morePagesExpanded = !morePagesExpanded },
           )
-          if (morePagesExpanded) {
+          ClawExpandable(morePagesExpanded, animationsEnabled) {
             morePages.forEach { destination ->
               key(destination.stableId) {
                 SidebarNavigationRow(
@@ -1088,7 +1099,7 @@ internal fun OpenClawSidebar(
                 selected = !pinnedExpanded && containsSelection(pinnedSessions),
                 modifier = Modifier.padding(top = ClawTheme.spacing.xxs),
               )
-              if (pinnedExpanded) {
+              ClawExpandable(pinnedExpanded, animationsEnabled) {
                 pinHint?.let { SidebarCatalogStatus(it, palette) }
                 if (pinnedSessions.isNotEmpty()) SessionRows(section = "pinned", pinnedSessions, SidebarSessionDragSource.Pinned)
               }
@@ -1105,85 +1116,88 @@ internal fun OpenClawSidebar(
             } else {
               emptyList()
             }) {
-              when {
-                token.startsWith("catalog:") -> {
-                  val section = catalogSections.firstOrNull { it.catalog.id == token.removePrefix("catalog:") }
-                  if (section != null) {
-                    val catalog = section.catalog
-                    key("catalog:${catalog.id}") {
-                      SidebarCollapsibleHeader(
-                        label = catalog.label,
-                        selected = !section.expanded && selectedCatalogEntry?.catalogId == catalog.id,
-                        attention = if (section.expanded) null else attentionFor(sidebarVisibleCatalogSessionKeys(listOf(catalog))),
-                        expanded = section.expanded,
-                        palette = palette,
-                        iconContent = {
-                          ProviderBrandIcon(provider = catalog.id, size = ClawTheme.spacing.iconV3)
-                        },
-                        trailingContent =
-                          if (
-                            sidebarCatalogSessionCreationEnabled(catalog, canMutateSessions) &&
-                            catalogState.continuingEntryId == null
-                          ) {
-                            {
-                              ClawCircleIconButton(
-                                icon = ClawIcons.Plus,
-                                contentDescription = nativeString("New session"),
-                                onClick = { onCreateCatalogSession(catalog.id) },
-                                enabled = !sessionCreating,
-                              )
-                            }
-                          } else {
-                            null
-                          },
-                        onClick = {
-                          expandedCatalogIds = toggleSidebarExpansion(expandedCatalogIds, catalog.id)
-                        },
-                      )
-                      if (section.expanded) {
-                        SidebarSessionCatalog(
-                          attentionFor = ::attentionFor,
-                          state = catalogState,
-                          catalog = catalog,
-                          selectedEntry = selectedCatalogEntry,
-                          liveSessionsByKey = liveSessionsByKey,
-                          collapsedHostIds = collapsedCatalogHostIds.toSet(),
-                          collapsedWorkspaceIds = collapsedCatalogWorkspaceIds.toSet(),
+              key(token) {
+                when {
+                  token.startsWith("catalog:") -> {
+                    val section = catalogSections.firstOrNull { it.catalog.id == token.removePrefix("catalog:") }
+                    if (section != null) {
+                      val catalog = section.catalog
+                      key("catalog:${catalog.id}") {
+                        SidebarCollapsibleHeader(
+                          label = catalog.label,
+                          selected = !section.expanded && selectedCatalogEntry?.catalogId == catalog.id,
+                          attention = if (section.expanded) null else attentionFor(sidebarVisibleCatalogSessionKeys(listOf(catalog))),
+                          expanded = section.expanded,
                           palette = palette,
-                          onToggleHost = { stableId ->
-                            collapsedCatalogHostIds = toggleSidebarExpansion(collapsedCatalogHostIds, stableId)
+                          iconContent = {
+                            ProviderBrandIcon(provider = catalog.id, size = ClawTheme.spacing.iconV3)
                           },
-                          onToggleWorkspace = { stableId ->
-                            collapsedCatalogWorkspaceIds = toggleSidebarExpansion(collapsedCatalogWorkspaceIds, stableId)
+                          trailingContent =
+                            if (
+                              sidebarCatalogSessionCreationEnabled(catalog, canMutateSessions) &&
+                              catalogState.continuingEntryId == null
+                            ) {
+                              {
+                                ClawCircleIconButton(
+                                  icon = ClawIcons.Plus,
+                                  contentDescription = nativeString("New session"),
+                                  onClick = { onCreateCatalogSession(catalog.id) },
+                                  enabled = !sessionCreating,
+                                )
+                              }
+                            } else {
+                              null
+                            },
+                          onClick = {
+                            expandedCatalogIds = toggleSidebarExpansion(expandedCatalogIds, catalog.id)
                           },
-                          onSelectSession = onSelectCatalogSession,
-                          onLoadMore = viewModel::loadMoreSessionCatalog,
-                          canMutateSessions = canMutateSessions,
-                          pinAccess = pinAccess,
-                          nowMs = sessionNowMs,
-                          rowTimeNowMs = rowTimeNowMs,
-                          onPinSession = setSessionPinned,
-                          onDragActiveChange = onRowDragActiveChange,
-                          sessionActions = ::sessionActions,
                         )
+                        ClawExpandable(section.expanded, animationsEnabled) {
+                          SidebarSessionCatalog(
+                            animationsEnabled = animationsEnabled,
+                            attentionFor = ::attentionFor,
+                            state = catalogState,
+                            catalog = catalog,
+                            selectedEntry = selectedCatalogEntry,
+                            liveSessionsByKey = liveSessionsByKey,
+                            collapsedHostIds = collapsedCatalogHostIds.toSet(),
+                            collapsedWorkspaceIds = collapsedCatalogWorkspaceIds.toSet(),
+                            palette = palette,
+                            onToggleHost = { stableId ->
+                              collapsedCatalogHostIds = toggleSidebarExpansion(collapsedCatalogHostIds, stableId)
+                            },
+                            onToggleWorkspace = { stableId ->
+                              collapsedCatalogWorkspaceIds = toggleSidebarExpansion(collapsedCatalogWorkspaceIds, stableId)
+                            },
+                            onSelectSession = onSelectCatalogSession,
+                            onLoadMore = viewModel::loadMoreSessionCatalog,
+                            canMutateSessions = canMutateSessions,
+                            pinAccess = pinAccess,
+                            nowMs = sessionNowMs,
+                            rowTimeNowMs = rowTimeNowMs,
+                            onPinSession = setSessionPinned,
+                            onDragActiveChange = onRowDragActiveChange,
+                            sessionActions = ::sessionActions,
+                          )
+                        }
                       }
                     }
                   }
-                }
 
-                token.startsWith("category:") -> {
-                  val group = groupsByName[token.removePrefix("category:")] ?: continue
-                  FolderSection(token, group.name, group.entries, trailingContent = { SessionFolderMenu(group.name, folders) }) {
-                    ClawIcon(ClawIcons.Folder, contentDescription = null, tint = palette.muted)
+                  token.startsWith("category:") -> {
+                    val group = groupsByName[token.removePrefix("category:")] ?: return@key
+                    FolderSection(token, group.name, group.entries, trailingContent = { SessionFolderMenu(group.name, folders) }) {
+                      ClawIcon(ClawIcons.Folder, contentDescription = null, tint = palette.muted)
+                    }
                   }
-                }
 
-                token == "groups" && recentPresentation.chatGroups.isNotEmpty() -> {
-                  FolderSection(token, nativeString("Groups"), recentPresentation.chatGroups)
-                }
+                  token == "groups" && recentPresentation.chatGroups.isNotEmpty() -> {
+                    FolderSection(token, nativeString("Groups"), recentPresentation.chatGroups)
+                  }
 
-                token == "ungrouped" -> {
-                  RecentSection()
+                  token == "ungrouped" -> {
+                    RecentSection()
+                  }
                 }
               }
             }
@@ -1537,6 +1551,7 @@ private fun SidebarFooter(
 
 @Composable
 private fun SidebarSessionCatalog(
+  animationsEnabled: Boolean,
   attentionFor: (Collection<String>) -> SidebarAttention?,
   state: SessionCatalogState,
   catalog: SessionCatalog,
@@ -1615,7 +1630,7 @@ private fun SidebarSessionCatalog(
           }
           if (!hostExpanded) attentionFor(host.workspaces.flatMap { it.sessions }.mapNotNull { it.sessionKey })?.let { SidebarAttentionIndicator(it, palette) }
         }
-        if (hostExpanded) {
+        ClawExpandable(hostExpanded, animationsEnabled) {
           host.errorText?.let { SidebarCatalogStatus(it, palette) }
           if (host.workspaces.isEmpty() && host.errorText == null) {
             SidebarCatalogStatus(nativeString("No sessions"), palette)
@@ -1668,7 +1683,7 @@ private fun SidebarSessionCatalog(
               )
               if (!expanded) attentionFor(workspace.sessions.mapNotNull { it.sessionKey })?.let { SidebarAttentionIndicator(it, palette) }
             }
-            if (expanded) {
+            ClawExpandable(expanded, animationsEnabled) {
               workspace.sessions.forEach { session ->
                 val liveSession = session.sessionKey?.let(liveSessionsByKey::get)
                 SidebarCatalogSessionRow(

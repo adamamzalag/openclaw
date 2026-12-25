@@ -17,6 +17,7 @@ import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawRowAction
 import ai.openclaw.app.ui.design.ClawSheetAction
 import ai.openclaw.app.ui.design.ClawSheetController
+import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawSheetController
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -287,6 +288,7 @@ internal class SessionManagementState(
   private val viewModel: MainViewModel,
   val sheet: ClawSheetController,
   private val rendered: () -> SessionManagementRows,
+  private val onCommitHaptic: () -> Unit,
   /** Null on screens without a folder picker, which then do not offer the move. */
   private val moveToFolder: () -> ((ChatSessionEntry) -> Unit)? = { null },
   private val offersFolders: () -> Boolean = { false },
@@ -459,7 +461,11 @@ internal class SessionManagementState(
     target: SessionManagementTarget,
     action: SessionManagementAction,
     build: (ChatSessionEntry) -> ChatSessionPatch,
-  ) = dispatch(target, action) { viewModel.patchChatSession(build(it), target.binding) }
+  ) = dispatch(target, action) {
+    val patch = build(it)
+    val accepted = viewModel.patchChatSession(patch, target.binding)
+    if (accepted && (patch.pinned != null || patch.archived != null)) onCommitHaptic()
+  }
 
   private fun dispatch(
     target: SessionManagementTarget,
@@ -499,9 +505,10 @@ internal fun rememberSessionManagement(
   val currentMoveToFolder by rememberUpdatedState(onMoveToFolder)
   val offersFolders by rememberUpdatedState(onMoveToFolder != null)
   val sheet = rememberClawSheetController()
+  val haptics = rememberClawHaptics()
   val state =
-    remember(viewModel, sheet) {
-      SessionManagementState(viewModel, sheet, rendered = { currentRendered }, moveToFolder = { currentMoveToFolder }, offersFolders = { offersFolders })
+    remember(viewModel, sheet, haptics) {
+      SessionManagementState(viewModel, sheet, rendered = { currentRendered }, onCommitHaptic = haptics::commit, moveToFolder = { currentMoveToFolder }, offersFolders = { offersFolders })
     }
   LaunchedEffect(state, rendered, connected, handoff, operatorScopes, ownerAgentId, defaultAgentId) { state.closeIfStale() }
   return state

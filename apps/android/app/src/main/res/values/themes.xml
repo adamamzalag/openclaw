@@ -4,4 +4,23 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+
+    <!-- Manifest splash: Dark, the app's default appearance. MainActivity stores the chosen variant for later launches. -->
+    <style name="Theme.OpenClawNode.Launch">
+        <item name="android:windowBackground">@color/claw_canvas</item>
+        <item name="android:windowSplashScreenBackground">@color/claw_canvas_dark</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+    </style>
+
+    <style name="Theme.OpenClawNode.Launch.Light">
+        <item name="android:windowSplashScreenBackground">@color/claw_canvas_light</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <style name="Theme.OpenClawNode.Launch.System">
+        <item name="android:windowSplashScreenBackground">@color/claw_canvas</item>
+        <item name="android:windowLightStatusBar">@bool/claw_light_system_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/claw_light_system_bars</item>
+    </style>
 </resources>

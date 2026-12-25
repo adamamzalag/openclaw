@@ -28,6 +28,7 @@ import ai.openclaw.app.ui.design.ClawGroupedCard
 import ai.openclaw.app.ui.design.ClawGroupedRow
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
+import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawPrimaryButton
 import ai.openclaw.app.ui.design.ClawScaffold
@@ -38,6 +39,7 @@ import ai.openclaw.app.ui.design.ClawTopBar
 import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.captionColor
 import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.rememberClawMotionSpec
 import ai.openclaw.app.ui.design.tabularNumerals
 import ai.openclaw.app.ui.sessions.SessionTreeEntry
 import ai.openclaw.app.ui.talk.TalkHost
@@ -163,12 +165,17 @@ fun ShellScreen(
       val sidebarDrawerState = key(permanentSidebar) { rememberDrawerState(initialValue = DrawerValue.Closed) }
       var sidebarRowDragging by remember(sidebarDrawerState) { mutableStateOf(false) }
       val drawerScope = key(sidebarDrawerState) { rememberCoroutineScope() }
-      val drawerAnimationsEnabled = rememberSystemAnimationsEnabled()
+      val drawerSpec = rememberClawMotionSpec<Float>(ClawMotion.DrawerDurationMs)
       val openSidebar: () -> Unit = {
-        if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.moveSidebar(DrawerValue.Open, drawerAnimationsEnabled) }
+        if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.moveTo(DrawerValue.Open, drawerSpec) }
       }
       val closeSidebar: () -> Unit = {
-        if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.moveSidebar(DrawerValue.Closed, drawerAnimationsEnabled) }
+        if (!permanentSidebar) {
+          drawerScope.launch {
+            // Animating a resting drawer moves nothing but would hold Back for the whole duration.
+            if (!sidebarDrawerState.isRestingClosed) sidebarDrawerState.moveTo(DrawerValue.Closed, drawerSpec)
+          }
+        }
       }
       val openChat: () -> Unit = {
         nav.selectTab(Tab.Chat)
@@ -219,9 +226,10 @@ fun ShellScreen(
 
       val pendingConversationNavigations by viewModel.pendingConversationNavigations.collectAsState()
       val windowFocused = LocalWindowInfo.current.isWindowFocused
+      val drawerAtRest = permanentSidebar || sidebarDrawerState.isRestingClosed
       val shellUnobstructed =
         !talkExpanded && !commandOpen && pendingTrust == null && gatewayAddition == null &&
-          (permanentSidebar || (sidebarDrawerState.currentValue == DrawerValue.Closed && sidebarDrawerState.targetValue == DrawerValue.Closed))
+          drawerAtRest
       val chatSurfaceVisible = nav.activeTab == Tab.Chat && shellUnobstructed && windowFocused
       // Resume follows onNewIntent, so a tapped notification is already pending before the previous chat counts as read.
       LifecycleResumeEffect(chatSurfaceVisible, requestedHomeDestination, pendingConversationNavigations, runtimeInitialized) {
@@ -229,19 +237,9 @@ fun ShellScreen(
         onPauseOrDispose { viewModel.setChatVisible(false) }
       }
 
-      BackHandler(
-        enabled =
-          (
-            permanentSidebar ||
-              (
-                sidebarDrawerState.currentValue == DrawerValue.Closed &&
-                  sidebarDrawerState.targetValue == DrawerValue.Closed
-              )
-          ) &&
-            nav.activeTab != Tab.Overview,
-      ) {
-        nav.back()
-      }
+      val routeBack = rememberPredictiveBackPreview(enabled = shellUnobstructed && nav.activeTab != Tab.Overview, onBack = nav::back)
+      // Material owns Back once fully open; consume it while the drawer is in transit too.
+      BackHandler(enabled = !drawerAtRest, onBack = closeSidebar)
 
       val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -331,7 +329,7 @@ fun ShellScreen(
               )
             },
           ) {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().predictiveBackPreview(routeBack)) {
               Box(Modifier.weight(1f)) {
                 when (nav.activeTab) {
                   Tab.Overview -> {

@@ -90,10 +90,14 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
@@ -415,6 +419,12 @@ class MainViewModel internal constructor(
     savedStateHandle[CHAT_COMPOSER_DRAFTS_DROPPED_STATE_KEY] = chatDraftSession.droppedKeys().toCheckpointValues()
   }
 
+  // No replay: a chat opened later must not confirm a send that was accepted before it.
+  private val chatComposerSendAcceptedMutable =
+    MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+  /** Emits once per composer send that was delivered or durably queued, never for a rejected one. */
+  internal val chatComposerSendAccepted: SharedFlow<Unit> = chatComposerSendAcceptedMutable.asSharedFlow()
   private val assistantAutoSendLock = Any()
 
   init {
@@ -648,6 +658,8 @@ class MainViewModel internal constructor(
   internal fun refreshChatSessionsAfterWake(wake: SessionWakeDeadline) = ensureRuntime().chat.refreshSessionsAfterWake(wake)
 
   internal fun refreshCurrentChatSessionWindow(): Unit = ensureRuntime().chat.refreshSessionsForCurrentWindow()
+
+  internal suspend fun reloadChatSessionWindow(): Boolean = ensureRuntime().chat.reloadSessionsForCurrentWindow()
 
   internal suspend fun loadMoreChatSessions(): Boolean = ensureRuntime().chat.loadMoreSessions()
 
@@ -1947,9 +1959,7 @@ class MainViewModel internal constructor(
   internal suspend fun patchChatSession(
     patch: ChatSessionPatch,
     binding: ChatSessionMutationBinding? = null,
-  ) {
-    ensureRuntime().chat.patchSession(patch, binding)
-  }
+  ): Boolean = ensureRuntime().chat.patchSession(patch, binding)
 
   internal suspend fun deleteChatSession(
     key: String,
@@ -2369,6 +2379,7 @@ class MainViewModel internal constructor(
       } finally {
         chatComposerState.completeSend(request, accepted)
       }
+      if (accepted == true) chatComposerSendAcceptedMutable.tryEmit(Unit)
     }
     return ChatComposerSendStartResult.Started
   }

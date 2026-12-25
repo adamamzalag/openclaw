@@ -90,7 +90,9 @@ import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawJumpToLatestPill
 import ai.openclaw.app.ui.design.ClawLoadingState
+import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawPanel
+import ai.openclaw.app.ui.design.ClawReveal
 import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawSheetAction
 import ai.openclaw.app.ui.design.ClawSheetContainer
@@ -100,6 +102,7 @@ import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.captionColor
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawSheetController
 import ai.openclaw.app.ui.design.rememberClawSheetRequests
 import ai.openclaw.app.ui.design.sessionColor
@@ -109,6 +112,7 @@ import ai.openclaw.app.ui.gatewayDiagnosticsEndpoint
 import ai.openclaw.app.ui.localizedUppercase
 import ai.openclaw.app.ui.relativeSessionTime
 import ai.openclaw.app.ui.rememberSessionManagement
+import ai.openclaw.app.ui.rememberSystemAnimationsEnabled
 import ai.openclaw.app.ui.rememberWindowDisplayFeatureState
 import ai.openclaw.app.ui.sessionManagementItems
 import ai.openclaw.app.ui.sessionPresentationTitle
@@ -259,6 +263,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.DisplayFeature
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -668,6 +673,7 @@ internal fun ChatScreen(
   val currentPickerOwner by rememberUpdatedState(composerOwner)
   val currentPickerMainSessionKey by rememberUpdatedState(mainSessionKey)
   val sendInFlight = composerOwner in sendStates
+  val haptics = rememberClawHaptics()
 
   // Admission reads current settings, not the last composed enabled state.
   fun currentEffortSession() =
@@ -918,6 +924,11 @@ internal fun ChatScreen(
     val merged =
       mergeChatDraft(draft = claimed, currentInput = inputDrafts[composerOwner], currentOwner = composerOwner) ?: return@LaunchedEffect
     inputDrafts[composerOwner] = merged
+  }
+
+  // Starting a send only begins admission; settings or the outbox can still reject it.
+  LaunchedEffect(viewModel, haptics) {
+    viewModel.chatComposerSendAccepted.collect { haptics.commit() }
   }
 
   LaunchedEffect(composerOwner, pendingSendAdmissionIds) {
@@ -2098,6 +2109,13 @@ private fun ChatMessageList(
     fullMessageOwner,
     stateSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() }),
   ) { mutableStateOf(emptySet()) }
+  val animationsEnabled = rememberSystemAnimationsEnabled()
+  var rowsBeforeReveal by remember(sessionKey) { mutableStateOf<Set<String>?>(null) }
+  LaunchedEffect(rowsBeforeReveal) {
+    if (rowsBeforeReveal == null) return@LaunchedEffect
+    delay(ClawMotion.ExpandDurationMs.toLong())
+    rowsBeforeReveal = null
+  }
   val timeline =
     remember(history, turnRecap, expandedWorkKeys, activeRunCount, activeRunId, presentedTools, questions, streamingAssistantText, outboxItems, recoveryOutboxItems) {
       history
@@ -2176,19 +2194,27 @@ private fun ChatMessageList(
                 }
               }
               itemsIndexed(items = timeline.items, key = { _, item -> chatTimelineItemKey(item) }) { index, item ->
+                val rowKey = chatTimelineItemKey(item)
+                val revealed = rowsBeforeReveal?.let { rowKey !in it } == true
                 val newer = timeline.items.getOrNull(index - 1)
                 val gap = if (newer == null && historyPaging.hasNewer) 12.dp else chatTimelineGap(item, newer, timeline.workRowKeys)
-                val workRow = chatTimelineItemKey(item) in timeline.workRowKeys
+                val workRow = rowKey in timeline.workRowKeys
                 val rowModifier =
-                  Modifier.padding(bottom = gap).then(
-                    if (workRow) {
-                      Modifier.chatWorkRail(extendBelow = if (newer != null && chatTimelineItemKey(newer) in timeline.workRowKeys) gap else 0.dp)
-                    } else {
-                      Modifier
-                    },
-                  )
+                  Modifier
+                    .animateItem(
+                      fadeInSpec = if (revealed) ClawMotion.itemSpec(animationsEnabled) else null,
+                      placementSpec = null,
+                      fadeOutSpec = null,
+                    ).padding(bottom = gap)
+                    .then(
+                      if (workRow) {
+                        Modifier.chatWorkRail(extendBelow = if (newer != null && chatTimelineItemKey(newer) in timeline.workRowKeys) gap else 0.dp)
+                      } else {
+                        Modifier
+                      },
+                    )
                 Box(rowModifier) {
-                  ChatReaderItem(chatTimelineItemKey(item)) {
+                  ChatReaderItem(rowKey) {
                     when (item) {
                       is ChatTimelineItem.Message -> {
                         val messageBubble: @Composable () -> Unit = {
@@ -2286,7 +2312,7 @@ private fun ChatMessageList(
                       }
 
                       is ChatTimelineItem.ToolActivity -> {
-                        key(toolBridge) { ToolActivityDisclosure(item, sessionKey, waitingForApproval, workRow) }
+                        key(toolBridge) { ToolActivityDisclosure(item, sessionKey, waitingForApproval, workRow, animationsEnabled) }
                       }
 
                       is ChatTimelineItem.QuestionPrompt -> {
@@ -2295,6 +2321,7 @@ private fun ChatMessageList(
 
                       is ChatTimelineItem.WorkedSummary -> {
                         ChatWorkedSummary(item) {
+                          rowsBeforeReveal = if (item.expanded) null else timeline.items.mapTo(mutableSetOf(), ::chatTimelineItemKey)
                           expandedWorkKeys = if (item.expanded) expandedWorkKeys - item.key else expandedWorkKeys + item.key
                         }
                       }
@@ -2972,6 +2999,7 @@ private fun ToolActivityDisclosure(
   sessionKey: String,
   waitingForApproval: Boolean,
   insideWorkRail: Boolean,
+  animationsEnabled: Boolean,
 ) {
   val tools = item.tools.map { it.activity }
   val stableKey = "$sessionKey:${item.disclosureKey}"
@@ -3004,7 +3032,7 @@ private fun ToolActivityDisclosure(
         }
       }
     }
-    if (insideWorkRail || expanded) {
+    ClawReveal(insideWorkRail || expanded, animationsEnabled) {
       Column(
         modifier = if (insideWorkRail) Modifier else Modifier.chatWorkRail(),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -3021,6 +3049,7 @@ private fun ToolActivityDisclosure(
               liveDiff = live?.liveDiff,
               saveableKey = rowKey,
               parentStableKey = stableKey,
+              animationsEnabled = animationsEnabled,
             )
           }
         }
@@ -3062,6 +3091,7 @@ private fun ToolActivityItem(
   liveDiff: ChatDiffStat?,
   saveableKey: Pair<String, String?>,
   parentStableKey: String,
+  animationsEnabled: Boolean,
 ) {
   val kind = completedToolKind(tool.name)
   if (kind == CompletedToolKind.Progress) {
@@ -3160,10 +3190,12 @@ private fun ToolActivityItem(
         }
       }
     }
-    if (expanded && kind == CompletedToolKind.Command) {
-      CompletedCommandOutput(tool)
-    } else if (expanded) {
-      CompletedToolOutput(tool)
+    ClawReveal(expanded, animationsEnabled) {
+      if (kind == CompletedToolKind.Command) {
+        CompletedCommandOutput(tool)
+      } else {
+        CompletedToolOutput(tool)
+      }
     }
   }
 }

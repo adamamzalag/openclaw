@@ -17,10 +17,11 @@ import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.hairlineStrong
 import ai.openclaw.app.ui.design.rowBackground
 import ai.openclaw.app.ui.isActiveMemorySessionKey
+import ai.openclaw.app.ui.predictiveBackPreview
+import ai.openclaw.app.ui.rememberPredictiveBackPreview
 import ai.openclaw.app.ui.sessionListSubtitle
 import ai.openclaw.app.ui.sessionPresentationTitle
 import ai.openclaw.app.ui.sessionSourceLabel
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -115,7 +116,7 @@ internal fun GlobalSearch(
   onOpen: (CommandAction) -> Unit,
   onOpenSession: (String, String?) -> Unit,
 ) {
-  BackHandler(onBack = onDismiss)
+  val commandBack = rememberPredictiveBackPreview(enabled = true, onBack = onDismiss)
   var query by rememberSaveable { mutableStateOf("") }
   var scope by rememberSaveable { mutableStateOf(Scope.All) }
   val term = query.trim()
@@ -162,7 +163,7 @@ internal fun GlobalSearch(
     }
   val messages = results.filter { it.snippet != null }
   val pages = if (scope == Scope.Pages || scope == Scope.All) commandItems(term, desktopObserveAvailable, providerSubtitle) else emptyList()
-  Surface(Modifier.fillMaxSize(), color = ClawTheme.colors.canvas, contentColor = ClawTheme.colors.text) {
+  Surface(Modifier.fillMaxSize().predictiveBackPreview(commandBack), color = ClawTheme.colors.canvas, contentColor = ClawTheme.colors.text) {
     Column(
       Modifier
         .statusBarsPadding()

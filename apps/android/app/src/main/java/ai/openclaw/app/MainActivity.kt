@@ -5,28 +5,23 @@ import ai.openclaw.app.ui.OpenClawTheme
 import ai.openclaw.app.ui.RootScreen
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.annotation.StyleRes
 import androidx.appcompat.app.AppCompatActivity
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -48,6 +43,7 @@ class MainActivity : AppCompatActivity() {
   private val pendingIntentRouter = MainActivityPendingIntentRouter()
   private val runtimeUiStarter = MainActivityRuntimeUiStarter()
   private var screenshotScene: AndroidScreenshotScene? = null
+  private var firstScreenComposed = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -58,6 +54,8 @@ class MainActivity : AppCompatActivity() {
       screenshotScene = parseAndroidScreenshotModeIntent(intent)
       if (screenshotScene != null) hideScreenshotModeStatusBar()
     }
+
+    window.decorView.holdFirstDrawUntil(SPLASH_HOLD_LIMIT_MS) { firstScreenComposed }
 
     setContent {
       var activeViewModel by remember { mutableStateOf<MainViewModel?>(null) }
@@ -77,16 +75,13 @@ class MainActivity : AppCompatActivity() {
       }
 
       val currentViewModel = activeViewModel
-      if (currentViewModel == null) {
-        OpenClawTheme {
-          StartupSurface()
-        }
-      } else {
+      if (currentViewModel != null) {
         val appearanceThemeMode by currentViewModel.appearanceThemeMode.collectAsState()
         val appearanceTextScale by currentViewModel.appearanceTextScale.collectAsState()
         OpenClawTheme(themeMode = appearanceThemeMode, textScale = appearanceTextScale) {
           RootScreen(viewModel = currentViewModel)
         }
+        SideEffect { firstScreenComposed = true }
       }
     }
   }
@@ -153,7 +148,7 @@ class MainActivity : AppCompatActivity() {
   }
 
   /**
-   * Wires MainViewModel only after Activity first draw and background prefs warm-up.
+   * Wires MainViewModel only after the first frame callback and background prefs warm-up.
    */
   private suspend fun activateViewModel(
     readyViewModel: MainViewModel,
@@ -190,6 +185,11 @@ class MainActivity : AppCompatActivity() {
       } else {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       }
+    }
+
+    collectStarted(readyViewModel.appearanceThemeMode) { mode ->
+      // The system draws the splash before the app can read this preference, so store it for next launch.
+      splashScreen.setSplashScreenTheme(splashThemeFor(mode))
     }
 
     collectStarted(readyViewModel.runtimeInitialized) { ready ->
@@ -382,22 +382,29 @@ internal class MainActivityRuntimeUiStarter {
   }
 }
 
-@Composable
-private fun StartupSurface() {
-  Surface(
-    modifier = Modifier.fillMaxSize(),
-    color = Color.Black,
-    contentColor = Color.White,
-  ) {
-    Box(
-      modifier = Modifier.fillMaxSize(),
-      contentAlignment = Alignment.Center,
-    ) {
-      Text(
-        text = "OPENCLAW",
-        fontSize = 22.sp,
-        fontWeight = FontWeight.Medium,
-      )
-    }
+internal const val SPLASH_HOLD_LIMIT_MS = 1_500L
+
+@StyleRes
+internal fun splashThemeFor(mode: AppearanceThemeMode): Int =
+  when (mode) {
+    AppearanceThemeMode.Dark -> R.style.Theme_OpenClawNode_Launch
+    AppearanceThemeMode.Light -> R.style.Theme_OpenClawNode_Launch_Light
+    AppearanceThemeMode.System -> R.style.Theme_OpenClawNode_Launch_System
   }
+
+internal fun View.holdFirstDrawUntil(
+  limitMs: Long,
+  now: () -> Long = SystemClock::uptimeMillis,
+  ready: () -> Boolean,
+) {
+  val deadline = now() + limitMs
+  viewTreeObserver.addOnPreDrawListener(
+    object : ViewTreeObserver.OnPreDrawListener {
+      override fun onPreDraw(): Boolean {
+        if (!ready() && now() < deadline) return false
+        viewTreeObserver.removeOnPreDrawListener(this)
+        return true
+      }
+    },
+  )
 }
