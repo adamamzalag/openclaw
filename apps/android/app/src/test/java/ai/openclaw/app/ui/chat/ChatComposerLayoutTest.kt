@@ -28,6 +28,8 @@ import ai.openclaw.app.chat.ChatCommandEntry
 import ai.openclaw.app.chat.ChatCommandOutbox
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatController
+import ai.openclaw.app.chat.ChatGoalStatus
+import ai.openclaw.app.chat.ChatGoalSupport
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.chat.ChatMessageCost
@@ -38,6 +40,7 @@ import ai.openclaw.app.chat.ChatOutboxStatus
 import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatQuestionStatus
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.chat.ChatSessionGoal
 import ai.openclaw.app.chat.ChatThinkingLevelOption
 import ai.openclaw.app.chat.OUTBOX_RENAME_CHANGED_ERROR
 import ai.openclaw.app.chat.OUTBOX_RENAME_UNVERIFIED_ERROR
@@ -760,6 +763,115 @@ class ChatComposerLayoutTest {
       assertEquals(JsonPrimitive("release-1"), move["expectedSessionId"])
       assertEquals(JsonPrimitive("Launch"), move["category"])
     }
+  }
+
+  @Test
+  fun goalRowAndPillFollowTheChatAndNestedBackReturnsToInfo() {
+    prefs.gatewayRegistry.upsert(GatewayRegistryEntry(stableId = AndroidScreenshotFixture.gatewayId, kind = GatewayRegistryEntryKind.MANUAL, name = "Test gateway"))
+    prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
+    val model = showChat(viewportHeight = { 640.dp })
+    val key = model.chatSessionKey.value
+
+    fun publish(
+      goal: ChatSessionGoal?,
+      sessionId: String = "release-1",
+    ) {
+      val row = ChatSessionEntry(key = key, updatedAtMs = 1, ownerAgentId = "main", sessionId = sessionId, label = "Release planning", goal = goal)
+      composeRule.runOnIdle {
+        ReflectionHelpers.callInstanceMethod<Unit>(
+          controller,
+          "publishSessions",
+          ClassParameter.from(List::class.java, listOf(row)),
+          ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+      }
+      composeRule.waitUntil { row in model.chatSessions.value }
+      composeRule.waitForIdle()
+    }
+
+    fun advertise(
+      methods: Set<String>,
+      capabilities: Set<String>,
+    ) = composeRule.runOnIdle {
+      val runtimeClass = NodeRuntime::class.java
+      runtimeClass
+        .getDeclaredMethod("replaceGatewayMethods", Set::class.java, Boolean::class.javaPrimitiveType)
+        .apply { isAccessible = true }
+        .invoke(runtime, methods, true)
+      runtimeClass
+        .getDeclaredMethod("replaceGatewayCapabilities", Set::class.java, PersonalSessionPinAccess.Verified::class.java)
+        .apply { isAccessible = true }
+        .invoke(runtime, capabilities, null)
+    }
+
+    fun infoRow(value: String) = composeRule.onNode(hasText("Goal") and hasText(value) and hasClickAction() and hasAnyAncestor(isDialog()))
+
+    fun pill(label: String) = composeRule.onNode(hasText(label) and hasClickAction() and !hasAnyAncestor(isDialog()))
+
+    composeRule.runOnIdle { runtimeScopes().value = listOf("operator.read", "operator.write") }
+    advertise(emptySet(), emptySet())
+    assertEquals(ChatGoalSupport(), model.chatGoalSupport.value)
+    publish(goal = null)
+    openChatInfo()
+    composeRule.onNodeWithText("Goal").assertDoesNotExist()
+    backFromSheet()
+
+    // This Gateway can change a goal but not start one.
+    advertise(setOf("sessions.goal.update", "sessions.goal.clear"), emptySet())
+    composeRule.waitUntil { model.chatGoalSupport.value == ChatGoalSupport(update = true, clear = true) }
+    openChatInfo()
+    infoRow("None").performScrollTo().assertIsDisplayed()
+    backFromSheet()
+
+    advertise(setOf("sessions.goal.update", "sessions.goal.clear"), setOf("session-goal-start-v1"))
+    composeRule.waitUntil { model.chatGoalSupport.value == ChatGoalSupport(update = true, clear = true, start = true) }
+    composeRule.onNodeWithText("Goal active").assertDoesNotExist()
+    openChatInfo()
+    infoRow("Set goal").performScrollTo().performClick()
+    composeRule.onNodeWithText("Chat info").assertDoesNotExist()
+    composeRule.onNodeWithTag("chat-goal-objective").assertExists()
+    backFromSheet()
+    composeRule.onNodeWithText("Chat info").assertIsDisplayed()
+    backFromSheet()
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+
+    // A goal is worth showing even where this Gateway cannot change it.
+    advertise(emptySet(), emptySet())
+    val goal = ChatSessionGoal("goal-1", "Ship the release notes and tell everyone about them", ChatGoalStatus.Active, updatedAt = 10)
+    publish(goal)
+    openChatInfo()
+    infoRow(chatGoalSummary(goal.objective)).performScrollTo().performClick()
+    composeRule.onNodeWithTag("chat-goal-objective").assertDoesNotExist()
+    composeRule.onNode(hasText(goal.objective) and hasAnyAncestor(isDialog())).assertExists()
+    backFromSheet()
+    composeRule.onNodeWithText("Chat info").assertIsDisplayed()
+    backFromSheet()
+
+    advertise(setOf("sessions.goal.update", "sessions.goal.clear"), setOf("session-goal-start-v1"))
+    pill("Goal active").assertIsDisplayed().performClick()
+    composeRule.onNodeWithTag("chat-goal-objective").assertExists()
+    composeRule.onNodeWithText("Chat info").assertDoesNotExist()
+    backFromSheet()
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+
+    publish(goal.copy(status = ChatGoalStatus.Paused, updatedAt = 11))
+    pill("Goal paused").assertIsDisplayed()
+    publish(goal = null)
+    composeRule.onNodeWithText("Goal paused").assertDoesNotExist()
+
+    // A reset keeps the chat selected, so the draft must go with the session it was written for.
+    val selection = model.chatSelectionGeneration.value
+    openChatInfo()
+    infoRow("Set goal").performScrollTo().performClick()
+    composeRule.onNodeWithTag("chat-goal-objective").performTextReplacement("Written before the reset")
+    publish(goal = null, sessionId = "release-2")
+    assertEquals(selection, model.chatSelectionGeneration.value)
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+    assertTrue(model.chatGoalMutations.value.isEmpty())
+    openChatInfo()
+    infoRow("Set goal").performScrollTo().performClick()
+    composeRule.onNodeWithTag("chat-goal-objective").assertExists()
+    composeRule.onNodeWithText("Written before the reset").assertDoesNotExist()
   }
 
   private fun openChatInfo() {

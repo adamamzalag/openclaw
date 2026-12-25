@@ -40,7 +40,28 @@ internal data class ChatInfo(
   val manage: List<SessionManagementItem>,
   val onOpenManage: (() -> Unit)?,
   val onManage: (SessionManagementAction) -> Unit,
+  /** Null when this Gateway has no Goals and the chat carries none. */
+  val goal: ChatInfoGoal? = null,
 )
+
+@Immutable
+internal data class ChatInfoGoal(
+  val objective: String?,
+  /** Without this, a chat that has no Goal reads None instead of offering to set one. */
+  val canSet: Boolean,
+  val onOpen: () -> Unit,
+)
+
+private const val GOAL_SUMMARY_MAX_CHARS = 40
+
+/** The objective's first line, short enough to sit beside its label. */
+internal fun chatGoalSummary(objective: String): String {
+  val text = objective.trim()
+  val line = text.lineSequence().first().trimEnd()
+  if (line.length <= GOAL_SUMMARY_MAX_CHARS) return if (line.length == text.length) line else line + "…"
+  val end = if (line[GOAL_SUMMARY_MAX_CHARS - 1].isHighSurrogate()) GOAL_SUMMARY_MAX_CHARS - 1 else GOAL_SUMMARY_MAX_CHARS
+  return line.take(end).trimEnd() + "…"
+}
 
 @Immutable
 internal data class ChatInfoCompact(
@@ -83,6 +104,14 @@ internal fun ChatInfoSheet(
         value = if (info.stored) info.folder ?: nativeString("None") else nativeString("Unavailable"),
         onClick = leavingFor(info.onMoveToFolder),
       )
+      info.goal?.let { goal ->
+        ClawGroupedRow(
+          title = nativeString("Goal"),
+          icon = ChatIcons.Target,
+          value = goal.objective?.let(::chatGoalSummary) ?: if (goal.canSet) nativeString("Set goal") else nativeString("None"),
+          onClick = leavingFor(goal.onOpen),
+        )
+      }
       ClawGroupedRow(title = nativeString("Context"), icon = ClawIcons.Usage, value = info.context, onClick = leavingFor(info.onOpenContext))
       info.compact?.let { compact ->
         ClawGroupedRow(

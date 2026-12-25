@@ -4,6 +4,9 @@ import ai.openclaw.app.chat.ChatActiveRunPresentation
 import ai.openclaw.app.chat.ChatCommandEntry
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatController
+import ai.openclaw.app.chat.ChatGoalAction
+import ai.openclaw.app.chat.ChatGoalMutation
+import ai.openclaw.app.chat.ChatGoalSupport
 import ai.openclaw.app.chat.ChatHistoryPaging
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatOutboxItem
@@ -88,9 +91,11 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -682,6 +687,9 @@ class MainViewModel internal constructor(
     runtimeState(initial = false) { it.sessionCompactAvailable }
   internal val chatCompactingSessions: StateFlow<Set<ChatComposerOwner>> =
     runtimeState(initial = emptySet()) { it.chat.compactingSessions }
+  internal val chatGoalSupport: StateFlow<ChatGoalSupport> = runtimeState(initial = ChatGoalSupport()) { it.chatGoalSupport }
+  internal val chatGoalMutations: StateFlow<Map<ChatComposerOwner, ChatGoalMutation>> =
+    runtimeState(initial = emptyMap()) { it.chat.goalMutations }
   val sessionCatalogState: StateFlow<SessionCatalogState> =
     runtimeState(initial = SessionCatalogState()) { it.sessionCatalogState }
   val talkSetupReadiness: StateFlow<GatewayTalkSetupReadiness> =
@@ -2081,6 +2089,17 @@ class MainViewModel internal constructor(
         }
       Toast.makeText(nodeApp, message, Toast.LENGTH_LONG).show()
     }
+  }
+
+  /** Closing the sheet stops waiting for the result, not the change itself. */
+  internal fun mutateChatGoal(
+    owner: ChatComposerOwner,
+    expectedSessionId: String,
+    action: ChatGoalAction,
+  ): Deferred<Boolean> = viewModelScope.async { ensureRuntime().chat.mutateGoal(owner, expectedSessionId, action) }
+
+  internal fun dismissChatGoalError(owner: ChatComposerOwner) {
+    runtimeRef.value?.chat?.dismissGoalError(owner)
   }
 
   internal fun forkChatAtEntry(
