@@ -7,22 +7,19 @@ import ai.openclaw.app.VoiceCaptureMode
 import ai.openclaw.app.gatewayConnectionStatusForDisplay
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.takeUtf16Safe
-import ai.openclaw.app.ui.design.ClawListPanel
+import ai.openclaw.app.ui.design.ClawGroupedCard
+import ai.openclaw.app.ui.design.ClawGroupedRow
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawStatus
 import ai.openclaw.app.ui.design.ClawStatusPill
-import ai.openclaw.app.ui.design.ClawStatusRow
 import ai.openclaw.app.ui.design.ClawTheme
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -102,8 +99,10 @@ internal fun HealthLogsSettingsScreen(
         ),
         HealthStatus(nativeString("Runs"), if (pendingRunCount > 0) nativeString("\$pendingRunCount active", pendingRunCount) else nativeString("Idle"), true),
       )
-    ClawListPanel(items = healthRows, dividerColor = ClawTheme.colors.border) { row ->
-      ClawStatusRow(title = row.title, value = row.value, healthy = row.healthy)
+    ClawGroupedCard(items = healthRows) { row ->
+      ClawGroupedRow(title = row.title, trailing = {
+        ClawStatusPill(text = row.value, status = if (row.healthy) ClawStatus.Success else ClawStatus.Warning)
+      })
     }
     SettingsRefreshControls(isConnected, logsState.refreshing, logsState.errorText, viewModel::refreshHealthLogs, label = nativeString("Refresh Logs"))
     SettingsSummaryContent(logsState, isConnected, nativeString("Connect the gateway to load recent logs.")) { summary ->
@@ -157,7 +156,7 @@ internal data class HealthStatus(
 )
 
 @Composable
-private fun GatewayLogsPanel(
+internal fun GatewayLogsPanel(
   summary: GatewayHealthLogsSummary,
   onLogClick: (GatewayLogEntry) -> Unit,
 ) {
@@ -171,7 +170,7 @@ private fun GatewayLogsPanel(
     if (summary.entries.isEmpty()) {
       SettingsMessagePanel(text = nativeString("No recent log entries."))
     } else {
-      ClawListPanel(items = summary.entries.takeLast(12), contentPadding = PaddingValues(0.dp), dividerColor = ClawTheme.colors.border) { entry ->
+      ClawGroupedCard(items = summary.entries.takeLast(12)) { entry ->
         GatewayLogRow(entry = entry, onClick = { onLogClick(entry) })
       }
     }
@@ -186,29 +185,16 @@ private fun GatewayLogRow(
   entry: GatewayLogEntry,
   onClick: () -> Unit,
 ) {
-  Row(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .clickable(onClickLabel = nativeString("Open log entry"), onClick = onClick)
-        .padding(horizontal = 10.dp, vertical = 7.dp),
-    verticalAlignment = Alignment.Top,
-    horizontalArrangement = Arrangement.spacedBy(9.dp),
-  ) {
-    Text(text = compactLogTime(entry.time), style = ClawTheme.type.caption, color = ClawTheme.colors.textSubtle, modifier = Modifier.weight(0.72f), maxLines = 1)
-    Column(modifier = Modifier.weight(2.7f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-      Text(text = entry.message, style = ClawTheme.type.caption, color = ClawTheme.colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-      entry.subsystem?.let { subsystem ->
-        Text(text = subsystem, style = ClawTheme.type.caption, color = ClawTheme.colors.textSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      }
-    }
-    ClawStatusPill(text = entry.level?.uppercase() ?: "LOG", status = logLevelStatus(entry.level))
-    Icon(
-      imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-      contentDescription = null,
-      tint = ClawTheme.colors.textSubtle,
-    )
-  }
+  ClawGroupedRow(
+    title = entry.message,
+    titleMaxLines = 2,
+    subtitle = listOfNotNull(compactLogTime(entry.time), entry.subsystem).joinToString(" · "),
+    modifier = Modifier.clickable(onClickLabel = nativeString("Open log entry"), onClick = onClick),
+    trailing = {
+      ClawStatusPill(text = entry.level?.uppercase() ?: "LOG", status = logLevelStatus(entry.level))
+      ClawIcon(icon = ClawIcons.ChevronRight, size = ClawTheme.spacing.iconChevron, contentDescription = null, tint = ClawTheme.colors.textSubtle)
+    },
+  )
 }
 
 private fun compactLogTime(value: String?): String {

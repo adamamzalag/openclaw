@@ -16,7 +16,6 @@ import ai.openclaw.app.GatewayCronJobSummary
 import ai.openclaw.app.GatewayExecApprovalNotice
 import ai.openclaw.app.GatewayExecApprovalSummary
 import ai.openclaw.app.GatewaySummaryState
-import ai.openclaw.app.GatewayTalkSetupReadiness
 import ai.openclaw.app.GatewayTalkSetupState
 import ai.openclaw.app.GatewayUsageProviderSummary
 import ai.openclaw.app.LocationMode
@@ -59,19 +58,16 @@ import ai.openclaw.app.ui.design.ClawAgentAvatar
 import ai.openclaw.app.ui.design.ClawCircleIconButton
 import ai.openclaw.app.ui.design.ClawGroupedCard
 import ai.openclaw.app.ui.design.ClawGroupedRow
+import ai.openclaw.app.ui.design.ClawGroupedSelectionRow
 import ai.openclaw.app.ui.design.ClawGroupedSwitchRow
 import ai.openclaw.app.ui.design.ClawIcon
-import ai.openclaw.app.ui.design.ClawIconBadge
 import ai.openclaw.app.ui.design.ClawIcons
-import ai.openclaw.app.ui.design.ClawListItem
-import ai.openclaw.app.ui.design.ClawListPanel
 import ai.openclaw.app.ui.design.ClawPanel
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawPrimaryButton
 import ai.openclaw.app.ui.design.ClawScaffold
 import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawSegmentedControl
-import ai.openclaw.app.ui.design.ClawSeparatedColumn
 import ai.openclaw.app.ui.design.ClawStatus
 import ai.openclaw.app.ui.design.ClawStatusPill
 import ai.openclaw.app.ui.design.ClawTextBadge
@@ -125,45 +121,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -262,7 +229,7 @@ private fun UsageSettingsScreen(
           ),
       )
       if (usageSummary.providers.isNotEmpty()) {
-        ClawListPanel(items = usageSummary.providers) { provider ->
+        ClawGroupedCard(items = usageSummary.providers) { provider ->
           UsageProviderListRow(provider = provider)
         }
       } else if (usageState.errorText == null) {
@@ -308,7 +275,7 @@ private fun CronJobsSettingsScreen(
     onBack = onBack,
     trailingAction = {
       ClawPlainIconButton(
-        icon = Icons.Default.Refresh,
+        icon = ClawIcons.Refresh,
         contentDescription = if (cronRefreshing) nativeString("Refreshing") else nativeString("Refresh"),
         onClick = viewModel::refreshCronJobs,
         enabled = isConnected && !cronRefreshing,
@@ -363,7 +330,7 @@ private fun CronJobsSettingsScreen(
       }
 
       else -> {
-        ClawListPanel(items = visibleJobs) { job ->
+        ClawGroupedCard(items = visibleJobs) { job ->
           CronJobListRow(job = job, onClick = { selectedJobId = job.id })
         }
       }
@@ -574,7 +541,7 @@ private fun AgentsSettingsScreen(
       }
 
       else -> {
-        ClawListPanel(items = agents) { agent ->
+        ClawGroupedCard(items = agents) { agent ->
           AgentListRow(agent = agent, isDefault = agent.id == defaultAgentId)
         }
       }
@@ -645,7 +612,7 @@ private fun ApprovalsSettingsScreen(
     if (pendingToolCalls.isNotEmpty()) {
       Text(text = nativeString("Thread activity"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
       Text(text = nativeString("Chat tool calls waiting in the active thread remain visible here."), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
-      ClawListPanel(items = pendingToolCalls) { toolCall ->
+      ClawGroupedCard(items = pendingToolCalls) { toolCall ->
         ApprovalListRow(toolCall = toolCall)
       }
     }
@@ -747,7 +714,7 @@ private fun VoiceSettingsScreen(
         subtitle =
           voiceWakeLastCommand?.let { command -> nativeString("Last command: \$command", command) }
             ?: nativeString("Pauses during other voice activity."),
-        icon = Icons.Default.GraphicEq,
+        icon = ClawIcons.Waveform,
         statusText = voiceWakeStatusText,
         ready = voiceWakeIsListening,
       )
@@ -775,7 +742,7 @@ private fun VoiceSettingsScreen(
             )
             if (voiceWakeAvailable && !voiceWakeWordsSaving && wakeWordDrafts.size > 1) {
               ClawPlainIconButton(
-                icon = Icons.Default.Delete,
+                icon = ClawIcons.Trash,
                 contentDescription = nativeString("Remove wake phrase"),
                 onClick = {
                   wakeWordDrafts = wakeWordDrafts.filterIndexed { draftIndex, _ -> draftIndex != index }
@@ -788,7 +755,7 @@ private fun VoiceSettingsScreen(
           text = nativeString("Add wake phrase"),
           onClick = { wakeWordDrafts = wakeWordDrafts + "" },
           enabled = voiceWakeAvailable && !voiceWakeWordsSaving && wakeWordDrafts.size < VoiceWakePreferences.maxWords,
-          icon = Icons.Default.Add,
+          icon = ClawIcons.Plus,
           modifier = Modifier.fillMaxWidth(),
         )
         ClawSecondaryButton(
@@ -802,7 +769,7 @@ private fun VoiceSettingsScreen(
         }
       }
       Text(text = nativeString("Talk Provider Setup"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
-      VoiceSetupReadinessRow(title = nativeString("Realtime Talk"), state = talkSetupReadiness.realtimeTalk, icon = Icons.Default.GraphicEq)
+      VoiceSetupReadinessRow(title = nativeString("Realtime Talk"), state = talkSetupReadiness.realtimeTalk, icon = ClawIcons.Waveform)
       Text(text = nativeString("Status chimes"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
       SettingsTogglePanel(
         rows =
@@ -833,7 +800,7 @@ private fun VoiceSettingsScreen(
           } else {
             nativeString("On-device speech recognition is unavailable.")
           },
-        icon = Icons.Default.Mic,
+        icon = ClawIcons.Mic,
         statusText = if (dictationAvailable) nativeString("Available") else nativeString("Unavailable"),
         ready = dictationAvailable,
       )
@@ -849,12 +816,12 @@ private fun VoiceSettingsScreen(
       VoiceSetupActionRow(
         title = if (speakerEnabled) nativeString("Mute speaker") else nativeString("Enable speaker"),
         subtitle = if (speakerEnabled) nativeString("Replies play aloud") else nativeString("Assistant speech muted"),
-        icon = Icons.AutoMirrored.Filled.VolumeUp,
+        icon = ClawIcons.Volume,
         statusText = if (speakerEnabled) nativeString("On") else nativeString("Muted"),
         ready = speakerEnabled,
         onClick = { viewModel.setSpeakerEnabled(!speakerEnabled) },
       )
-      ClawPrimaryButton(text = nativeString("Done"), onClick = onBack, modifier = Modifier.fillMaxWidth(), icon = Icons.Default.GraphicEq)
+      ClawPrimaryButton(text = nativeString("Done"), onClick = onBack, modifier = Modifier.fillMaxWidth(), icon = ClawIcons.Waveform)
     }
   }
 }
@@ -869,10 +836,7 @@ private fun AudioInputDevicePanel(
   val preferredAvailable = devices.any { it.key == preferredDeviceKey }
   val unavailablePreferredDevice =
     preferredDeviceKey?.takeUnless { preferredAvailable }?.let(::audioInputDeviceOptionFromKey)
-  ClawPanel(
-    modifier = Modifier.selectableGroup(),
-    verticalArrangement = Arrangement.spacedBy(4.dp),
-  ) {
+  ClawGroupedCard(modifier = Modifier.selectableGroup()) {
     AudioInputDeviceRow(
       title = nativeString("Automatic"),
       subtitle =
@@ -886,7 +850,6 @@ private fun AudioInputDevicePanel(
       onClick = { onSelect(null) },
     )
     unavailablePreferredDevice?.let { device ->
-      HorizontalDivider(color = ClawTheme.colors.border)
       AudioInputDeviceRow(
         title = device.productName.ifBlank { nativeString("Preferred microphone") },
         subtitle = nativeString("Unavailable"),
@@ -896,7 +859,6 @@ private fun AudioInputDevicePanel(
       )
     }
     devices.forEach { device ->
-      HorizontalDivider(color = ClawTheme.colors.border)
       val typeLabel = audioInputDeviceTypeLabel(device.type)
       AudioInputDeviceRow(
         title = device.productName.ifBlank { typeLabel },
@@ -917,19 +879,14 @@ private fun AudioInputDeviceRow(
   pending: Boolean,
   onClick: (() -> Unit)?,
 ) {
-  ClawListItem(
+  ClawGroupedSelectionRow(
     title = title,
     subtitle = subtitle,
-    metadata = nativeString("Next session").takeIf { pending },
-    modifier =
-      Modifier.selectable(
-        selected = selected,
-        enabled = onClick != null,
-        role = Role.RadioButton,
-        onClick = onClick ?: {},
-      ),
-    leading = { ClawIconBadge(Icons.Default.Mic) },
-    trailing = if (selected) ({ Box(Modifier.clearAndSetSemantics {}) { SettingsSelectionCheck() } }) else null,
+    value = nativeString("Next session").takeIf { pending },
+    icon = ClawIcons.Mic,
+    selected = selected,
+    enabled = onClick != null,
+    onClick = onClick ?: {},
   )
 }
 
@@ -976,29 +933,13 @@ private fun VoiceSetupActionRow(
   ready: Boolean,
   onClick: (() -> Unit)? = null,
 ) {
-  val rowModifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
-  Surface(
-    onClick = onClick ?: {},
-    enabled = onClick != null,
-    modifier = rowModifier,
-    shape = RoundedCornerShape(ClawTheme.radii.panel),
-    color = ClawTheme.colors.surface,
-    contentColor = ClawTheme.colors.text,
-    border = BorderStroke(1.dp, ClawTheme.colors.border),
-  ) {
-    ClawListItem(
+  ClawGroupedCard {
+    ClawGroupedRow(
       title = title,
       subtitle = subtitle,
-      modifier = Modifier.padding(horizontal = ClawTheme.spacing.xs),
-      leading = {
-        ClawIconBadge(
-          icon = icon,
-          size = ClawTheme.spacing.iconSlot,
-          iconSize = ClawTheme.spacing.icon,
-          color = ClawTheme.colors.canvas,
-          borderColor = ClawTheme.colors.borderStrong,
-        )
-      },
+      icon = icon,
+      modifier = Modifier.semantics(mergeDescendants = true) {},
+      onClick = onClick,
       trailing = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
           Box(
@@ -1009,7 +950,7 @@ private fun VoiceSetupActionRow(
           )
           Text(text = statusText, style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
           if (onClick != null) {
-            Icon(imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(16.dp), tint = ClawTheme.colors.textMuted)
+            ClawIcon(icon = ClawIcons.ChevronRight, contentDescription = null, size = ClawTheme.spacing.iconChevron, tint = ClawTheme.colors.textMuted)
           }
         }
       },
@@ -1035,7 +976,7 @@ private fun SettingsWaveformPanel(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
     ) {
-      Icon(imageVector = Icons.Default.PlayArrow, contentDescription = nativeString("Play audio"), modifier = Modifier.size(ClawTheme.spacing.icon), tint = ClawTheme.colors.text)
+      ClawIcon(icon = ClawIcons.Play, contentDescription = nativeString("Play audio"), size = ClawTheme.spacing.icon, tint = ClawTheme.colors.text)
       // Thinking is the preview phase: no capture runs on this screen, so the
       // synthetic swell demonstrates the animation without touching the mic.
       TalkWaveform(
@@ -1264,7 +1205,7 @@ private fun NotificationPackagePickerPanel(
   onPackageSelectionChange: (String, Boolean) -> Unit,
 ) {
   val visibleApps = apps.take(NOTIFICATION_PICKER_RESULT_LIMIT)
-  ClawPanel(verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
+  Column(verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
     Text(text = nativeString("App Filter"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
     Text(
       text = notificationPackageSelectionSummary(mode = mode, selectedCount = selectedPackages.size),
@@ -1278,71 +1219,35 @@ private fun NotificationPackagePickerPanel(
     )
     if (expanded) {
       ClawTextField(value = search, onValueChange = onSearchChange, placeholder = nativeString("Search apps"))
-      SettingsToggleListRow(
-        SettingsToggleRow(
+      ClawGroupedCard {
+        ClawGroupedSwitchRow(
           title = nativeString("Show System Apps"),
           subtitle = nativeString("Include Android and background packages."),
           icon = ClawIcons.Devices,
           checked = showSystemApps,
           onCheckedChange = onShowSystemAppsChange,
-        ),
-      )
-      if (visibleApps.isEmpty()) {
-        Text(text = nativeString("No matching apps."), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
-      } else {
-        ClawSeparatedColumn(items = visibleApps) { app ->
-          NotificationPackageAppRow(
-            app = app,
-            selected = selectedPackages.contains(app.packageName),
-            onSelectedChange = { selected -> onPackageSelectionChange(app.packageName, selected) },
-          )
-        }
-        if (apps.size > visibleApps.size) {
-          Text(
-            text = nativeString("Showing \${visibleApps.size} of \${apps.size}. Refine search for more.", visibleApps.size, apps.size),
-            style = ClawTheme.type.caption,
-            color = ClawTheme.colors.textMuted,
+        )
+        visibleApps.forEach { app ->
+          ClawGroupedSwitchRow(
+            title = app.label,
+            subtitle = app.packageName,
+            singleLine = true,
+            leading = { ClawTextBadge(text = notificationAppBadge(app.label), modifier = Modifier.clearAndSetSemantics {}) },
+            checked = selectedPackages.contains(app.packageName),
+            onCheckedChange = { selected -> onPackageSelectionChange(app.packageName, selected) },
           )
         }
       }
+      if (visibleApps.isEmpty()) {
+        Text(text = nativeString("No matching apps."), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
+      } else if (apps.size > visibleApps.size) {
+        Text(
+          text = nativeString("Showing \${visibleApps.size} of \${apps.size}. Refine search for more.", visibleApps.size, apps.size),
+          style = ClawTheme.type.caption,
+          color = ClawTheme.colors.textMuted,
+        )
+      }
     }
-  }
-}
-
-@Composable
-private fun NotificationPackageAppRow(
-  app: InstalledApp,
-  selected: Boolean,
-  onSelectedChange: (Boolean) -> Unit,
-) {
-  Row(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .heightIn(min = ClawTheme.spacing.row)
-        .toggleable(value = selected, role = Role.Switch, onValueChange = onSelectedChange)
-        .padding(vertical = 6.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
-  ) {
-    ClawTextBadge(text = notificationAppBadge(app.label), modifier = Modifier.clearAndSetSemantics {})
-    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-      Text(
-        text = app.label,
-        style = ClawTheme.type.body,
-        color = ClawTheme.colors.text,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Text(
-        text = app.packageName,
-        style = ClawTheme.type.caption,
-        color = ClawTheme.colors.textMuted,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-    Switch(checked = selected, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize())
   }
 }
 
@@ -1909,7 +1814,7 @@ private fun GatewaySettingsScreen(
     onBack = onBack,
     trailingAction = {
       ClawPlainIconButton(
-        icon = Icons.Default.QrCode2,
+        icon = ClawIcons.QrCode,
         contentDescription = nativeString("Scan QR"),
         onClick = viewModel::openGatewayAddition,
       )
@@ -1929,7 +1834,7 @@ private fun GatewaySettingsScreen(
         text = nativeString("Scan QR to Pair"),
         onClick = viewModel::openGatewayAddition,
         modifier = Modifier.fillMaxWidth(),
-        icon = Icons.Default.QrCode2,
+        icon = ClawIcons.QrCode,
       )
     }
     if (gatewayConnectionDisplay.isConnected && !operatorAdminScopeAvailable) {
@@ -1959,20 +1864,15 @@ private fun GatewaySettingsScreen(
       ClawPrimaryButton(text = nativeString("Reconnect"), onClick = viewModel::refreshGatewayConnection, modifier = Modifier.weight(1f))
       ClawSecondaryButton(text = nativeString("Disconnect"), onClick = viewModel::disconnect, modifier = Modifier.weight(1f))
     }
-    ClawPanel(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Text(text = nativeString("Gateways"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
+    ClawGroupedCard(header = nativeString("Gateways")) {
       if (pairedGateways.isEmpty()) {
-        Text(text = nativeString("No paired gateways."), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
+        ClawGroupedRow(title = nativeString("No paired gateways."))
       } else {
-        pairedGateways.forEachIndexed { index, entry ->
-          if (index > 0) HorizontalDivider(color = ClawTheme.colors.border)
-          ClawListItem(
+        pairedGateways.forEach { entry ->
+          ClawGroupedRow(
             title = entry.displayName,
             subtitle = entry.address,
-            maxLines = 2,
-            leading = {
-              ClawIconBadge(if (entry.stableId == activeGatewayStableId) Icons.Default.Check else Icons.Default.Cloud)
-            },
+            icon = if (entry.stableId == activeGatewayStableId) ClawIcons.Check else ClawIcons.Cloud,
             trailing = {
               Switch(
                 modifier = Modifier.semantics { contentDescription = entry.displayName },
@@ -1994,27 +1894,30 @@ private fun GatewaySettingsScreen(
           val origin = entry.browserOrigin()
           val browserConfigured = viewModel.usesBrowserLogin(entry.stableId, origin)
           val browserSignedIn = browserConfigured && origin in signedInBrowserOrigins
-          Text(
-            when {
-              browserSignedIn -> nativeString("Proxy authentication: Browser sign-in")
-              browserConfigured -> nativeString("Proxy authentication: Browser sign-in (signed out)")
-              viewModel.hasGatewayProxyCredentials(entry.stableId) -> nativeString("Proxy authentication: HTTP Basic")
-              else -> nativeString("Proxy authentication: None")
-            },
-            style = ClawTheme.type.caption,
-            color = ClawTheme.colors.textMuted,
-          )
-          FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = {
-              proxySaveFailure = null
-              pendingProxyStableId = entry.stableId
-            }) { Text(if (browserSignedIn) nativeString("Change login") else nativeString("Edit")) }
-            TextButton(onClick = { pendingRenameStableId = entry.stableId }) { Text(nativeString("Rename")) }
-            TextButton(onClick = { pendingForgetStableId = entry.stableId }) { Text(nativeString("Forget")) }
-          }
-          if (browserAvailable && entry.host != null && entry.port != null) {
-            val endpoint = GatewayEndpoint(entry.stableId, entry.name, entry.host, entry.port, tlsEnabled = true, contextPath = entry.contextPath)
-            BrowserSignInButton(viewModel, endpoint, signedIn = browserSignedIn) { viewModel.signInToGateway(endpoint, it) }
+          Column(Modifier.fillMaxWidth().padding(horizontal = ClawTheme.spacing.sm)) {
+            Text(
+              when {
+                browserSignedIn -> nativeString("Proxy authentication: Browser sign-in")
+                browserConfigured -> nativeString("Proxy authentication: Browser sign-in (signed out)")
+                viewModel.hasGatewayProxyCredentials(entry.stableId) -> nativeString("Proxy authentication: HTTP Basic")
+                else -> nativeString("Proxy authentication: None")
+              },
+              modifier = Modifier.padding(start = ClawTheme.spacing.iconV3 + ClawTheme.spacing.sm),
+              style = ClawTheme.type.rowCaption,
+              color = ClawTheme.colors.textMuted,
+            )
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+              TextButton(onClick = {
+                proxySaveFailure = null
+                pendingProxyStableId = entry.stableId
+              }) { Text(if (browserSignedIn) nativeString("Change login") else nativeString("Edit")) }
+              TextButton(onClick = { pendingRenameStableId = entry.stableId }) { Text(nativeString("Rename")) }
+              TextButton(onClick = { pendingForgetStableId = entry.stableId }) { Text(nativeString("Forget")) }
+            }
+            if (browserAvailable && entry.host != null && entry.port != null) {
+              val endpoint = GatewayEndpoint(entry.stableId, entry.name, entry.host, entry.port, tlsEnabled = true, contextPath = entry.contextPath)
+              BrowserSignInButton(viewModel, endpoint, signedIn = browserSignedIn) { viewModel.signInToGateway(endpoint, it) }
+            }
           }
         }
       }
@@ -2024,7 +1927,7 @@ private fun GatewaySettingsScreen(
         text = nativeString("Add Gateway"),
         onClick = viewModel::openGatewayAddition,
         modifier = Modifier.fillMaxWidth(),
-        icon = Icons.Default.QrCode2,
+        icon = ClawIcons.QrCode,
       )
     }
     Text(
@@ -2038,27 +1941,20 @@ private fun GatewaySettingsScreen(
         val discovery = viewModel.startGatewayDiscovery()
         onDispose { discovery.cancel() }
       }
-      ClawPanel(verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
+      ClawGroupedCard {
         if (discoveredGateways.isEmpty()) {
-          Text(
-            text = nativeString("No gateways found yet. Use manual setup if discovery is blocked."),
-            style = ClawTheme.type.caption,
-            color = ClawTheme.colors.textMuted,
-          )
+          ClawGroupedRow(title = nativeString("No gateways found yet. Use manual setup if discovery is blocked."))
         } else {
-          discoveredGateways.forEachIndexed { index, endpoint ->
-            if (index > 0) HorizontalDivider(color = ClawTheme.colors.border)
-            ClawListItem(
+          discoveredGateways.forEachIndexed { _, endpoint ->
+            ClawGroupedRow(
               title = pairedGateways.firstOrNull { it.stableId == endpoint.stableId }?.displayName ?: endpoint.name,
               subtitle = gatewayDiscoveredRowSubtitle(endpoint),
-              maxLines = 2,
-              leading = { ClawIconBadge(Icons.Default.Cloud) },
+              icon = ClawIcons.Cloud,
               trailing = {
                 TextButton(onClick = { viewModel.connect(endpoint) }) {
                   Text(nativeString("Connect"))
                 }
               },
-              onClick = null,
             )
           }
         }
@@ -2212,10 +2108,10 @@ private fun SettingsDisclosureButton(
   TextButton(onClick = onClick, modifier = Modifier.semantics { stateDescription = if (expanded) nativeString("Expanded") else nativeString("Collapsed") }) {
     Text(text)
     Spacer(modifier = Modifier.size(ClawTheme.spacing.xxs))
-    Icon(
-      imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+    ClawIcon(
+      icon = if (expanded) ClawIcons.ChevronUp else ClawIcons.ChevronDown,
       contentDescription = null,
-      modifier = Modifier.size(ClawTheme.spacing.icon),
+      size = ClawTheme.spacing.icon,
     )
   }
 }
@@ -2422,11 +2318,11 @@ private fun AppearanceAccentSwatch(
       contentAlignment = Alignment.Center,
     ) {
       if (selected) {
-        Icon(
-          imageVector = Icons.Default.Check,
+        ClawIcon(
+          icon = ClawIcons.Check,
           contentDescription = null,
           tint = ClawTheme.colors.canvas,
-          modifier = Modifier.size(18.dp),
+          size = 18.dp,
         )
       }
     }
@@ -2440,16 +2336,11 @@ private fun AppLanguageRow(
   systemLanguageTag: String,
   onClick: () -> Unit,
 ) {
-  ClawGroupedRow(
+  ClawGroupedSelectionRow(
     title = appLanguageTitle(language),
-    modifier = Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
     subtitle = appLanguageRowSubtitle(language = language, systemLanguageTag = systemLanguageTag),
-    trailing =
-      if (selected) {
-        { Box(Modifier.clearAndSetSemantics {}) { SettingsSelectionCheck() } }
-      } else {
-        null
-      },
+    selected = selected,
+    onClick = onClick,
   )
 }
 
@@ -2512,18 +2403,14 @@ private fun AboutSettingsScreen(
           SettingsMetric(nativeString("Gateway"), currentGatewayVersion ?: nativeString("Not connected")),
         ),
     )
-    ClawPanel(contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
-      Column {
-        AboutStatusRow(title = nativeString("Gateway"), value = serverName?.takeIf { it.isNotBlank() } ?: nativeString("Home Gateway"), healthy = isConnected)
-        HorizontalDivider(color = ClawTheme.colors.border, thickness = 1.dp)
-        AboutStatusRow(title = nativeString("Runtime"), value = currentGatewayVersion ?: nativeString("Waiting"), healthy = currentGatewayVersion != null)
-        HorizontalDivider(color = ClawTheme.colors.border, thickness = 1.dp)
-        AboutStatusRow(
-          title = nativeString("Update"),
-          value = latestVersion?.let { nativeString("v\$it available", it) } ?: nativeString("Up to date"),
-          healthy = latestVersion == null,
-        )
-      }
+    ClawGroupedCard {
+      AboutStatusRow(title = nativeString("Gateway"), value = serverName?.takeIf { it.isNotBlank() } ?: nativeString("Home Gateway"), healthy = isConnected)
+      AboutStatusRow(title = nativeString("Runtime"), value = currentGatewayVersion ?: nativeString("Waiting"), healthy = currentGatewayVersion != null)
+      AboutStatusRow(
+        title = nativeString("Update"),
+        value = latestVersion?.let { nativeString("v\$it available", it) } ?: nativeString("Up to date"),
+        healthy = latestVersion == null,
+      )
     }
     SettingsMessagePanel(text = aboutUpdateText(latestVersion = latestVersion))
     AboutLinksPanel()
@@ -2573,17 +2460,17 @@ private val aboutLinks =
 @Composable
 private fun AboutLinksPanel() {
   val uriHandler = LocalUriHandler.current
-  ClawListPanel(items = aboutLinks) { link ->
-    ClawListItem(
+  ClawGroupedCard(items = aboutLinks) { link ->
+    ClawGroupedRow(
       title = aboutLinkTitle(link.title),
       subtitle = link.subtitle,
       onClick = { uriHandler.openUri(link.url) },
       trailing = {
-        Icon(
-          imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+        ClawIcon(
+          icon = ClawIcons.ExternalLink,
           contentDescription = null,
           tint = ClawTheme.colors.textSubtle,
-          modifier = Modifier.size(16.dp),
+          size = 16.dp,
         )
       },
     )
@@ -2620,7 +2507,7 @@ private fun LicensesSettingsScreen(onBack: () -> Unit) {
           Text(text = nativeString("No license notices are packaged in this build."), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
         }
       } else {
-        ClawListPanel(items = licenses) { license ->
+        ClawGroupedCard(items = licenses) { license ->
           LicenseListRow(license = license, onClick = { selectedLicense = license })
         }
       }
@@ -2637,14 +2524,14 @@ private fun LicenseListRow(
   license: AndroidLicenseNotice,
   onClick: () -> Unit,
 ) {
-  ClawListItem(
+  ClawGroupedRow(
     title = license.title,
     onClick = onClick,
     trailing = {
-      Icon(
-        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+      ClawIcon(
+        icon = ClawIcons.ChevronRight,
         contentDescription = nativeString("Open \${license.title}", license.title),
-        modifier = Modifier.size(20.dp),
+        size = ClawTheme.spacing.iconChevron,
         tint = ClawTheme.colors.text,
       )
     },
@@ -2680,17 +2567,11 @@ private fun AboutStatusRow(
   value: String,
   healthy: Boolean,
 ) {
-  Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
-  ) {
-    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-      Text(text = title, style = ClawTheme.type.body, color = ClawTheme.colors.text, maxLines = 1)
-      Text(text = value, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-    ClawStatusPill(text = if (healthy) "OK" else nativeString("Check"), status = if (healthy) ClawStatus.Success else ClawStatus.Warning)
-  }
+  ClawGroupedRow(
+    title = title,
+    subtitle = value,
+    trailing = { ClawStatusPill(text = if (healthy) "OK" else nativeString("Check"), status = if (healthy) ClawStatus.Success else ClawStatus.Warning) },
+  )
 }
 
 private fun aboutUpdateText(latestVersion: String?): String =
@@ -2901,7 +2782,7 @@ internal fun ChatExecApprovalCard(
     ) {
       Row(Modifier.fillMaxWidth().heightIn(min = ClawTheme.spacing.touchTarget).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(command, Modifier.weight(1f), style = ClawTheme.type.body.copy(fontFamily = FontFamily.Monospace))
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = nativeString("Details"))
+        ClawIcon(ClawIcons.ChevronRight, contentDescription = nativeString("Details"), size = ClawTheme.spacing.iconChevron)
       }
     }
     decisions(false)
@@ -3073,7 +2954,7 @@ private fun ExecApprovalNotice(
           overflow = TextOverflow.Ellipsis,
         )
       }
-      ClawPlainIconButton(icon = Icons.Default.Close, contentDescription = nativeString("Dismiss approval notice"), onClick = onDismiss)
+      ClawPlainIconButton(icon = ClawIcons.Close, contentDescription = nativeString("Dismiss approval notice"), onClick = onDismiss)
     }
   }
 }
@@ -3081,10 +2962,10 @@ private fun ExecApprovalNotice(
 @Composable
 private fun ApprovalListRow(toolCall: ChatPendingToolCall) {
   val hasIssue = toolCall.isError == true
-  ClawListItem(
+  ClawGroupedRow(
     title = approvalActionName(toolCall.name),
     subtitle = approvalSubtitle(toolCall, hasIssue),
-    leading = { ClawIconBadge(icon = SettingsRoute.Approvals.icon) },
+    icon = SettingsRoute.Approvals.icon,
     trailing = { ClawStatusPill(text = if (hasIssue) nativeString("Issue") else nativeString("Review"), status = ClawStatus.Warning) },
   )
 }
@@ -3097,7 +2978,7 @@ internal fun usageRefreshVisible(
 @Composable
 private fun UsageProviderListRow(provider: GatewayUsageProviderSummary) {
   val hasIssue = provider.error != null
-  ClawListItem(
+  ClawGroupedRow(
     title = provider.displayName,
     subtitle = usageProviderSubtitle(provider),
     leading = { ClawTextBadge(text = provider.displayName.uppercaseFirstGraphemeOrNull() ?: "U") },
@@ -3110,15 +2991,15 @@ private fun CronJobListRow(
   job: GatewayCronJobSummary,
   onClick: () -> Unit,
 ) {
-  ClawListItem(
+  ClawGroupedRow(
     title = job.name,
     subtitle = cronJobSubtitle(job),
     modifier = Modifier.clickable(onClickLabel = nativeString("Open automation detail"), onClick = onClick),
-    leading = { ClawIconBadge(icon = SettingsRoute.CronJobs.icon) },
+    icon = SettingsRoute.CronJobs.icon,
     trailing = {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         ClawStatusPill(text = cronJobStatusText(job.enabled, job.lastRunStatus), status = cronJobStatus(job))
-        Icon(imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(17.dp), tint = ClawTheme.colors.textSubtle)
+        ClawIcon(icon = ClawIcons.ChevronRight, contentDescription = null, size = ClawTheme.spacing.iconChevron, tint = ClawTheme.colors.textSubtle)
       }
     },
   )
@@ -3176,36 +3057,13 @@ internal fun cronJobDeliveryStatusText(status: String?): String = status?.let(::
 @Composable
 private fun CronJobFieldsPanel(rows: List<SettingsMetric>) {
   val context = LocalContext.current
-  ClawPanel(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
-    ClawSeparatedColumn(items = rows) { row ->
-      val rowModifier =
-        Modifier
-          .fillMaxWidth()
-          .heightIn(min = 46.dp)
-          .copySettingsMetric(row, context)
-          .padding(vertical = 6.dp)
-      Row(modifier = rowModifier, horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs), verticalAlignment = Alignment.Top) {
-        Text(text = row.title, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, modifier = Modifier.weight(0.42f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Column(modifier = Modifier.weight(0.58f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-              text = row.value,
-              style = ClawTheme.type.caption,
-              color = ClawTheme.colors.text,
-              modifier = Modifier.weight(1f),
-              maxLines = 3,
-              overflow = TextOverflow.Ellipsis,
-            )
-            if (row.copyable) {
-              Icon(imageVector = Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = ClawTheme.colors.text)
-            }
-          }
-          if (row.copyable) {
-            Text(text = nativeString("Tap to copy"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
-          }
-        }
-      }
-    }
+  ClawGroupedCard(items = rows) { row ->
+    ClawGroupedRow(
+      title = row.title,
+      subtitle = row.value,
+      modifier = Modifier.copySettingsMetric(row, context),
+      trailing = if (row.copyable) ({ ClawIcon(ClawIcons.Copy, contentDescription = nativeString("Tap to copy"), size = 16.dp) }) else null,
+    )
   }
 }
 
@@ -3242,7 +3100,7 @@ private fun AgentListRow(
   agent: GatewayAgentSummary,
   isDefault: Boolean,
 ) {
-  ClawListItem(
+  ClawGroupedRow(
     title = agent.name?.takeIf { it.isNotBlank() } ?: agent.id,
     subtitle = if (isDefault) nativeString("Default assistant") else nativeString("Ready"),
     leading = {

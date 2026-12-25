@@ -2,12 +2,10 @@ package ai.openclaw.app.ui
 
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -49,12 +47,12 @@ internal fun SessionDashboardScreen(
   }
   ControlUiScreenFrame(
     title = nativeString("Dashboard"),
-    icon = Icons.Outlined.Dashboard,
+    icon = ClawIcons.Overview,
     onBack = onBack,
     headerActions = {
       if (desktopObserveAvailable && dashboardUrl != null) {
         ClawPlainIconButton(
-          icon = Icons.Outlined.DesktopWindows,
+          icon = ClawIcons.Desktop,
           contentDescription = nativeString("Open desktop"),
           onClick = { showingDesktop = true },
         )

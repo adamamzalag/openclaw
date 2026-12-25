@@ -88,6 +88,23 @@ class ClawComponentsTest {
   val composeRule = createComposeRule()
 
   @Test
+  fun plainBackButtonPaintsTheSameOutlineAsTheScaledGlyph() {
+    composeRule.setContent {
+      ClawDesignTheme {
+        Row(Modifier.background(ClawTheme.colors.surface)) {
+          ClawPlainIconButton(ClawIcons.ArrowLeft, "Back", {})
+          Box(Modifier.size(48.dp).testTag("reference"), contentAlignment = Alignment.Center) {
+            ClawIcon(ClawIcons.ArrowLeft, null, size = ClawTheme.spacing.icon, tint = ClawTheme.colors.text)
+          }
+        }
+      }
+    }
+    val reference = composeRule.onNodeWithTag("reference").captureToImage().asAndroidBitmap()
+    val button = composeRule.onNodeWithContentDescription("Back").captureToImage().asAndroidBitmap()
+    assertTrue("The 18dp back arrow keeps the shared painted stroke", reference.sameAs(button))
+  }
+
+  @Test
   fun statusRowsKeepCompleteLabelsAndValuesAtLargeFont() {
     val title = mutableStateOf("Phone Node")
     val value = mutableStateOf("Online")
@@ -762,6 +779,14 @@ class ClawComponentsTest {
     assertEquals(listOf(4, 3, 3), rows.map { it.size })
     assertEquals((1..10).map(Int::toString), rows.flatten())
   }
+}
+
+internal fun SemanticsNodeInteraction.assertEllipsizedAtLineCount(lines: Int) {
+  val layouts = mutableListOf<TextLayoutResult>()
+  assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+  val layout = layouts.single()
+  assertEquals(lines, layout.lineCount)
+  assertTrue(layout.isLineEllipsized(lines - 1))
 }
 
 internal fun SemanticsNodeInteraction.assertCompleteText(label: String) {

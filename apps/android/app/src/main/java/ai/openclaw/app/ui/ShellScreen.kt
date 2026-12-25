@@ -6,7 +6,6 @@ import ai.openclaw.app.GatewayChannelsSummary
 import ai.openclaw.app.GatewayConnectionDisplay
 import ai.openclaw.app.GatewayConnectionProblem
 import ai.openclaw.app.GatewayNodesDevicesSummary
-import ai.openclaw.app.GatewaySummaryState
 import ai.openclaw.app.HomeDestination
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.R
@@ -1056,6 +1055,7 @@ private fun SettingsShellScreen(
     viewModel.refreshExecApprovals()
   }
 
+  val channels = channelsState
   val settingsRows =
     listOf(
       SettingsRow(
@@ -1070,35 +1070,59 @@ private fun SettingsShellScreen(
         SettingsRoute.Notifications,
         chatNotificationSettings?.preferences?.enabled?.let { if (it) nativeText("On") else nativeText("Off") },
       ),
-      SettingsRow(SettingsRoute.PhoneCapabilities, nativeText("Permissions and shared capabilities")),
+      SettingsRow(SettingsRoute.PhoneCapabilities, subtitle = nativeText("Permissions and shared capabilities")),
       SettingsRow(SettingsRoute.Gateway, verbatimText(gatewaySummary(gatewayConnectionDisplay)), needsAttention = !isConnected),
       SettingsRow(
         SettingsRoute.NodesDevices,
-        if (isConnected) verbatimText(nodesDevicesSummaryText(nodesDevicesSummary)) else nativeText("Connect to manage devices"),
+        value = if (isConnected) verbatimText(nodesDevicesSummaryText(nodesDevicesSummary)) else null,
+        subtitle = if (isConnected) null else nativeText("Connect to manage devices"),
         needsAttention = isConnected && (nodesDevicesSummary.pendingDevices.isNotEmpty() || nodesDevicesSummary.hasNodeCapabilityApprovalPending()),
       ),
-      SettingsRow(
-        SettingsRoute.Channels,
-        if (isConnected) channelsState.summaryText(::channelsSummaryText) else nativeText("Connect to manage channels"),
-        needsAttention = isConnected && (channelsState.errorText != null || channelsState.summary?.channels?.any { it.error != null } == true),
-      ),
+      when {
+        !isConnected -> {
+          SettingsRow(SettingsRoute.Channels, subtitle = nativeText("Connect to manage channels"))
+        }
+
+        channels.errorText != null -> {
+          SettingsRow(SettingsRoute.Channels, subtitle = channels.errorText, needsAttention = true)
+        }
+
+        channels.summary != null -> {
+          SettingsRow(
+            SettingsRoute.Channels,
+            value = verbatimText(channelsSummaryText(channels.summary)),
+            needsAttention = channels.summary.channels.any { it.error != null },
+          )
+        }
+
+        channels.refreshing -> {
+          SettingsRow(SettingsRoute.Channels, value = nativeText("Refreshing"))
+        }
+
+        else -> {
+          SettingsRow(SettingsRoute.Channels, subtitle = nativeText("Load from gateway"))
+        }
+      },
       SettingsRow(
         SettingsRoute.ProvidersModels,
-        when {
-          !isConnected -> nativeText("Connect to manage providers")
-          readyProviderCount > 0 -> nativeText("\$readyProviderCount ready", readyProviderCount)
-          unknownProviderCount > 0 -> nativeText("Availability unknown")
-          else -> nativeText("Review readiness")
-        },
+        subtitle = if (isConnected) null else nativeText("Connect to manage providers"),
+        value =
+          when {
+            !isConnected -> null
+            readyProviderCount > 0 -> nativeText("\$readyProviderCount ready", readyProviderCount)
+            unknownProviderCount > 0 -> nativeText("Availability unknown")
+            else -> nativeText("Review readiness")
+          },
         needsAttention = isConnected && readyProviderCount == 0 && unknownProviderCount == 0,
       ),
       SettingsRow(
         SettingsRoute.Approvals,
-        if (isConnected) verbatimText(approvalsSummary(pendingApprovalsCount)) else nativeText("Connect to review approvals"),
+        value = if (isConnected) verbatimText(approvalsSummary(pendingApprovalsCount)) else null,
+        subtitle = if (isConnected) null else nativeText("Connect to review approvals"),
         needsAttention = isConnected && pendingApprovalsCount > 0,
       ),
-      SettingsRow(SettingsRoute.Health, nativeText("Diagnostics and logs")),
-      SettingsRow(SettingsRoute.About, nativeText("Version and update")),
+      SettingsRow(SettingsRoute.Health, subtitle = nativeText("Diagnostics and logs")),
+      SettingsRow(SettingsRoute.About, subtitle = nativeText("Version and update")),
     )
 
   ClawScaffold(contentPadding = PaddingValues(0.dp)) {
@@ -1139,7 +1163,7 @@ private fun SettingsShellScreen(
           )
           SettingsListRow(
             title = SettingsRoute.SystemAgent.title,
-            value = nativeText("Setup, status, and repair"),
+            subtitle = nativeText("Setup, status, and repair"),
             icon = SettingsRoute.SystemAgent.icon,
             onClick = { onRouteChange(SettingsRoute.SystemAgent) },
           )
@@ -1152,6 +1176,7 @@ private fun SettingsShellScreen(
               SettingsListRow(
                 title = row.route.title,
                 value = row.value,
+                subtitle = row.subtitle,
                 icon = row.route.icon,
                 needsAttention = row.needsAttention,
                 onClick = { onRouteChange(row.route) },
@@ -1164,7 +1189,7 @@ private fun SettingsShellScreen(
         ClawGroupedCard(header = nativeString("Account"), modifier = Modifier.padding(horizontal = 16.dp)) {
           SettingsListRow(
             title = nativeText("Sign Out"),
-            value = nativeText("Return to setup"),
+            subtitle = nativeText("Return to setup"),
             icon = ClawIcons.LogOut,
             opensRoute = false,
             onClick = viewModel::returnToGatewaySetup,
@@ -1175,7 +1200,6 @@ private fun SettingsShellScreen(
         ClawGroupedCard(header = nativeString("Licenses"), modifier = Modifier.padding(horizontal = 16.dp)) {
           SettingsListRow(
             title = SettingsRoute.Licenses.title,
-            value = null,
             icon = SettingsRoute.Licenses.icon,
             onClick = { onRouteChange(SettingsRoute.Licenses) },
           )
@@ -1208,10 +1232,6 @@ private fun cronJobsSummary(count: Int): String =
     else -> nativeString("\$count scheduled", count)
   }
 
-private fun <T> GatewaySummaryState<T>.summaryText(format: (T) -> String): NativeText =
-  errorText ?: summary?.let { verbatimText(format(it)) }
-    ?: if (refreshing) nativeText("Refreshing") else nativeText("Load from gateway")
-
 private fun nodesDevicesSummaryText(summary: GatewayNodesDevicesSummary): String {
   val online = summary.nodes.count { it.connected }
   val devices = summary.pairedDevices.size
@@ -1239,7 +1259,8 @@ internal fun channelsSummaryText(summary: GatewayChannelsSummary): String {
 
 internal data class SettingsRow(
   val route: SettingsRoute,
-  val value: NativeText?,
+  val value: NativeText? = null,
+  val subtitle: NativeText? = null,
   val needsAttention: Boolean = false,
 )
 
@@ -1257,8 +1278,9 @@ internal fun settingsSections(rows: List<SettingsRow>): List<SettingsSection> =
 @Composable
 private fun SettingsListRow(
   title: NativeText,
-  value: NativeText?,
   icon: ImageVector,
+  value: NativeText? = null,
+  subtitle: NativeText? = null,
   needsAttention: Boolean = false,
   opensRoute: Boolean = true,
   onClick: () -> Unit,
@@ -1271,7 +1293,7 @@ private fun SettingsListRow(
     icon = icon,
     modifier = Modifier.semantics { contentDescription = description },
     value = status.takeUnless { needsAttention },
-    subtitle = status.takeIf { needsAttention },
+    subtitle = subtitle?.resolveNativeTextResource() ?: status.takeIf { needsAttention },
     needsAttention = needsAttention,
     onClick = onClick,
   )

@@ -7,6 +7,7 @@ import ai.openclaw.app.GatewayNodeCapabilityApproval
 import ai.openclaw.app.GatewayNodesDevicesSummary
 import ai.openclaw.app.GatewayPairedDeviceSummary
 import ai.openclaw.app.GatewayPendingDeviceSummary
+import ai.openclaw.app.HomeDestination
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NodeApp
 import ai.openclaw.app.NodeRuntime
@@ -118,6 +119,22 @@ class OverviewLayoutTest {
     model = MainViewModel(app, prefs, SavedStateHandle())
     models.put("overview", model)
     model.enterScreenshotFixtureMode(AndroidScreenshotScene.Home)
+  }
+
+  @Test
+  fun settingsDescriptionsSitBelowTheirTitlesWhileStatusesStayTrailing() {
+    model.requestHomeDestination(HomeDestination.Settings)
+    composeRule.setContent { ShellScreen(model) }
+    composeRule.onNodeWithText("Phone Capabilities").performScrollTo()
+    capture("settings-rows")
+
+    fun bounds(label: String) = composeRule.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    val phone = bounds("Phone Capabilities")
+    val description = bounds("Permissions and shared capabilities")
+    assertEquals(phone.left, description.left, 1f)
+    assertTrue(description.top >= phone.bottom)
+    val voice = bounds("Voice")
+    assertTrue(bounds("Speaker on").left >= voice.right)
   }
 
   @Test

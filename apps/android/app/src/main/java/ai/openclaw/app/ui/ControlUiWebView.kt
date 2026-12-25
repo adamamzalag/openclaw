@@ -3,6 +3,8 @@ package ai.openclaw.app.ui
 import ai.openclaw.app.GatewayControlPage
 import ai.openclaw.app.R
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawScaffold
 import ai.openclaw.app.ui.design.ClawTheme
@@ -31,9 +33,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -94,7 +93,7 @@ internal fun ControlUiScreenFrame(
           horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
           ClawPlainIconButton(
-            icon = Icons.AutoMirrored.Filled.ArrowBack,
+            icon = ClawIcons.ArrowLeft,
             contentDescription = nativeString("Back"),
             onClick = onBack,
           )
@@ -108,7 +107,7 @@ internal fun ControlUiScreenFrame(
               overflow = TextOverflow.Ellipsis,
             )
             headerActions()
-            Icon(imageVector = icon, contentDescription = null, tint = ClawTheme.colors.textMuted)
+            ClawIcon(icon = icon, contentDescription = null, tint = ClawTheme.colors.textMuted)
           }
         }
         Box(content = content)

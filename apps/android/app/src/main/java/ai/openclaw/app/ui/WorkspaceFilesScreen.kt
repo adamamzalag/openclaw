@@ -7,6 +7,8 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.chat.ChatCodeBlock
 import ai.openclaw.app.ui.chat.rememberBase64ImageState
 import ai.openclaw.app.ui.design.ClawEmptyState
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawScaffold
 import ai.openclaw.app.ui.design.ClawTheme
@@ -31,14 +33,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -175,7 +170,7 @@ private fun WorkspaceDirectoryScreen(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          ClawPlainIconButton(icon = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = nativeString("Back"), onClick = onBack)
+          ClawPlainIconButton(icon = ClawIcons.ArrowLeft, contentDescription = nativeString("Back"), onClick = onBack)
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
               text = if (path.isEmpty()) nativeString("Files") else path.substringAfterLast('/'),
@@ -198,7 +193,7 @@ private fun WorkspaceDirectoryScreen(
             }
           } else if (isConnected) {
             ClawPlainIconButton(
-              icon = Icons.Outlined.Refresh,
+              icon = ClawIcons.Refresh,
               contentDescription = nativeString("Refresh"),
               onClick = {
                 if (!(loading || loadingMore)) {
@@ -288,11 +283,11 @@ private fun WorkspaceEntryRow(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Icon(
-      imageVector = if (entry.isDirectory) Icons.Outlined.Folder else Icons.Outlined.Description,
+    ClawIcon(
+      icon = if (entry.isDirectory) ClawIcons.Folder else ClawIcons.File,
       contentDescription = null,
       tint = if (entry.isDirectory) ClawTheme.colors.primary else ClawTheme.colors.textMuted,
-      modifier = Modifier.size(20.dp),
+      size = ClawTheme.spacing.iconV3,
     )
     Column(modifier = Modifier.weight(1f)) {
       Text(text = entry.name, style = ClawTheme.type.body.copy(lineBreak = androidx.compose.ui.text.style.LineBreak.Heading), color = ClawTheme.colors.text)
@@ -351,7 +346,7 @@ private fun WorkspaceFilePreview(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        ClawPlainIconButton(icon = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = nativeString("Back"), onClick = onBack)
+        ClawPlainIconButton(icon = ClawIcons.ArrowLeft, contentDescription = nativeString("Back"), onClick = onBack)
         Text(
           text = path.substringAfterLast('/'),
           style = ClawTheme.type.display.copy(lineHeight = 24.sp, lineBreak = androidx.compose.ui.text.style.LineBreak.Heading),
@@ -361,7 +356,7 @@ private fun WorkspaceFilePreview(
         )
         file?.let { loaded ->
           ClawPlainIconButton(
-            icon = Icons.Outlined.Share,
+            icon = ClawIcons.Share,
             contentDescription = nativeString("Share file"),
             onClick = { shareWorkspaceFile(context, loaded) },
           )

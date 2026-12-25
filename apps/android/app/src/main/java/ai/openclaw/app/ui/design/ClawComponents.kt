@@ -34,7 +34,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -154,7 +153,7 @@ internal fun ClawPrimaryButton(
       )
       Spacer(modifier = Modifier.width(8.dp))
     } else if (icon != null) {
-      Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp))
+      ClawIcon(icon = icon, contentDescription = null, size = 16.dp)
       Spacer(modifier = Modifier.width(6.dp))
     }
     Text(text = text, style = ClawTheme.type.label)
@@ -184,7 +183,7 @@ internal fun ClawSecondaryButton(
       horizontalArrangement = Arrangement.Center,
     ) {
       if (icon != null) {
-        Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp))
+        ClawIcon(icon = icon, contentDescription = null, size = 16.dp)
         Spacer(modifier = Modifier.width(6.dp))
       }
       Text(text = text, style = ClawTheme.type.label)
@@ -211,10 +210,10 @@ internal fun ClawIconButton(
           ).border(width = 1.dp, color = ClawTheme.colors.border, shape = CircleShape),
       contentAlignment = Alignment.Center,
     ) {
-      Icon(
-        imageVector = icon,
+      ClawIcon(
+        icon = icon,
         contentDescription = contentDescription,
-        modifier = Modifier.size(ClawTheme.spacing.icon),
+        size = ClawTheme.spacing.icon,
         tint = if (enabled) ClawTheme.colors.text else ClawTheme.colors.textSubtle,
       )
     }
@@ -230,10 +229,10 @@ internal fun ClawPlainIconButton(
   enabled: Boolean = true,
 ) {
   ClawIconTouchTarget(onClick = onClick, enabled = enabled, modifier = modifier) {
-    Icon(
-      imageVector = icon,
+    ClawIcon(
+      icon = icon,
       contentDescription = contentDescription,
-      modifier = Modifier.size(ClawTheme.spacing.icon),
+      size = ClawTheme.spacing.icon,
       tint = if (enabled) ClawTheme.colors.text else ClawTheme.colors.textSubtle,
     )
   }
@@ -428,7 +427,7 @@ internal fun ClawIconBadge(
     contentColor = ClawTheme.colors.text,
   ) {
     Box(contentAlignment = Alignment.Center) {
-      Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(iconSize), tint = ClawTheme.colors.text)
+      ClawIcon(icon = icon, contentDescription = null, size = iconSize, tint = ClawTheme.colors.text)
     }
   }
 }

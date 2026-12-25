@@ -11,9 +11,10 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.resolveNativeTextResource
 import ai.openclaw.app.isClawHubSkillInstalled
 import ai.openclaw.app.isClawHubSkillOperationActive
+import ai.openclaw.app.ui.design.ClawGroupedCard
+import ai.openclaw.app.ui.design.ClawGroupedRow
 import ai.openclaw.app.ui.design.ClawIconButton
-import ai.openclaw.app.ui.design.ClawListItem
-import ai.openclaw.app.ui.design.ClawListPanel
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPanel
 import ai.openclaw.app.ui.design.ClawPill
 import ai.openclaw.app.ui.design.ClawSecondaryButton
@@ -42,8 +43,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -322,7 +321,7 @@ private fun InstalledSkillsPane(
     }
 
     else -> {
-      ClawListPanel(items = visibleSkills) { skill ->
+      ClawGroupedCard(items = visibleSkills) { skill ->
         SkillListRow(
           skill = skill,
           canManageSkills = canManageSkills,
@@ -401,7 +400,7 @@ private fun SkillListRow(
   onClick: () -> Unit,
   onSkillEnabledChange: (String, Boolean) -> Unit,
 ) {
-  ClawListItem(
+  ClawGroupedRow(
     title = skill.name,
     subtitle = skillSubtitle(skill),
     modifier = Modifier.clickable(onClickLabel = nativeString("Open skill detail"), onClick = onClick),
@@ -459,7 +458,7 @@ private fun ClawHubSkillSearchPanel(
         modifier = Modifier.weight(1f),
       )
       ClawIconButton(
-        icon = Icons.Default.Search,
+        icon = ClawIcons.Search,
         contentDescription = if (state.searching) nativeString("Searching") else nativeString("Search"),
         onClick = onSearch,
         enabled = isConnected && methodsAvailable && !state.searching,
@@ -474,7 +473,7 @@ private fun ClawHubSkillSearchPanel(
     )
   }
   if (state.results.isNotEmpty()) {
-    ClawListPanel(items = state.results) { skill ->
+    ClawGroupedCard(items = state.results) { skill ->
       val installed = isClawHubSkillInstalled(installedSkills, skill)
       val subtitleParts =
         listOfNotNull(
@@ -484,7 +483,7 @@ private fun ClawHubSkillSearchPanel(
           // An install-only row never opens a review dialog, so the warning has to show here.
           nativeString("Not scanned by ClawHub").takeIf { skill.isUnscannedSource },
         )
-      ClawListItem(
+      ClawGroupedRow(
         title = skill.displayName,
         subtitle = subtitleParts.joinToString(" · "),
         leading = { ClawTextBadge(text = badgeInitials(skill.displayName, fallback = "S")) },
