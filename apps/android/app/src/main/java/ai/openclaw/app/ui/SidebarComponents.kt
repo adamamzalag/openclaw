@@ -1,12 +1,23 @@
 package ai.openclaw.app.ui
 
-import ai.openclaw.app.R
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.isSessionRunActive
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawCircleIconButton
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
+import ai.openclaw.app.ui.design.ClawMotion
+import ai.openclaw.app.ui.design.ClawSessionRowState
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.captionColorOn
+import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.rememberClawMotionSpec
+import ai.openclaw.app.ui.design.rowBackground
 import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.design.sessionColorStripe
+import ai.openclaw.app.ui.design.statusColorOn
+import ai.openclaw.app.ui.design.tabularNumerals
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -25,20 +36,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.HourglassEmpty
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -59,8 +58,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -72,6 +71,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
@@ -90,19 +90,14 @@ internal fun SidebarSearchField(
     singleLine = true,
     label = { Text(nativeString("Search sessions")) },
     leadingIcon = {
-      Icon(
-        imageVector = Icons.Default.Search,
+      ClawIcon(
+        icon = ClawIcons.Search,
         contentDescription = null,
       )
     },
     trailingIcon = {
       if (query.isNotEmpty()) {
-        IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(48.dp)) {
-          Icon(
-            imageVector = Icons.Default.Close,
-            contentDescription = nativeString("Clear session search"),
-          )
-        }
+        ClawCircleIconButton(ClawIcons.Close, nativeString("Clear session search"), { onQueryChange("") })
       }
     },
     colors =
@@ -112,7 +107,7 @@ internal fun SidebarSearchField(
         focusedContainerColor = palette.elevated,
         unfocusedContainerColor = palette.elevated,
         cursorColor = palette.text,
-        focusedBorderColor = ClawTheme.colors.primary,
+        focusedBorderColor = palette.text,
         unfocusedBorderColor = palette.hairline,
         focusedLabelColor = palette.text,
         unfocusedLabelColor = palette.muted,
@@ -132,7 +127,7 @@ internal fun SidebarSectionTitle(
 ) {
   Text(
     text = label,
-    style = ClawTheme.type.caption.copy(fontWeight = FontWeight.SemiBold),
+    style = ClawTheme.type.sectionQuiet,
     color = palette.muted,
     modifier = modifier.semantics { heading() }.padding(horizontal = 12.dp, vertical = 6.dp),
     maxLines = 1,
@@ -143,12 +138,19 @@ internal fun SidebarSectionTitle(
 internal fun SidebarDisclosureIcon(
   expanded: Boolean,
   palette: SidebarPalette,
+  description: String? = null,
 ) {
-  Icon(
-    imageVector = if (expanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-    contentDescription = null,
+  val sign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
+  val rotation by animateFloatAsState(
+    targetValue = if (expanded) sign * 90f else 0f,
+    animationSpec = rememberClawMotionSpec(ClawMotion.ExpandDurationMs),
+  )
+  ClawIcon(
+    icon = ClawIcons.ChevronRight,
+    contentDescription = description,
     tint = palette.muted,
-    modifier = Modifier.size(18.dp),
+    size = ClawTheme.spacing.iconChevron,
+    modifier = Modifier.graphicsLayer { rotationZ = rotation },
   )
 }
 
@@ -173,10 +175,10 @@ internal fun SidebarCollapsibleHeader(
       modifier
         .fillMaxWidth()
         .heightIn(min = 48.dp)
-        .clip(RoundedCornerShape(10.dp))
+        .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
         .clickable(role = Role.Button, onClick = onClick)
         .semantics { stateDescription = listOfNotNull(expansionState, activityState).joinToString(", ") }
-        .padding(horizontal = 8.dp),
+        .padding(start = 12.dp, end = if (trailingContent == null) 12.dp else 0.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
@@ -184,15 +186,15 @@ internal fun SidebarCollapsibleHeader(
     iconContent?.invoke()
     Text(
       text = label,
-      style = ClawTheme.type.body,
-      color = palette.text,
-      modifier = Modifier.weight(1f),
+      style = if (countLabel == null) ClawTheme.type.sectionQuiet else ClawTheme.type.row,
+      color = if (countLabel == null) palette.muted else palette.text,
+      modifier = Modifier.weight(1f).semantics { heading() },
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )
     attention?.let { SidebarAttentionIndicator(it, palette) }
     hiddenActivity?.let { SidebarSessionActivityIndicator(activity = it, palette = palette) }
-    countLabel?.let { Text(text = it, style = ClawTheme.type.caption, color = palette.muted, maxLines = 1) }
+    countLabel?.let { Text(text = it, style = ClawTheme.type.rowCaption.tabularNumerals(), color = palette.muted, maxLines = 1) }
     trailingContent?.invoke()
   }
 }
@@ -213,7 +215,7 @@ internal fun SidebarActionRow(
       modifier = Modifier.weight(1f),
       maxLines = 1,
     )
-    Icon(imageVector = icon, contentDescription = null, tint = palette.muted, modifier = Modifier.size(18.dp))
+    ClawIcon(icon, contentDescription = null, tint = palette.muted, size = ClawTheme.spacing.iconChevron)
   }
 }
 
@@ -243,42 +245,18 @@ internal fun SidebarNavigationRow(
     onDragActiveChange = onDragActiveChange,
     commitOnRelease = false,
   ) { visualDragging, dragModifier ->
-    NavigationDrawerItem(
-      label = {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = destination.localizedLabel(),
-            style = ClawTheme.type.body,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-          )
-          if (pinned == true) {
-            Icon(
-              painter = painterResource(R.drawable.ic_web_check),
-              contentDescription = nativeString("Pinned"),
-              tint = palette.text,
-              modifier = Modifier.size(18.dp),
-            )
-          }
-        }
-      },
-      selected = selected,
-      onClick = onClick,
-      icon = {
-        Icon(
-          imageVector = destination.icon,
-          contentDescription = null,
-          modifier = Modifier.size(20.dp),
-        )
-      },
-      badge = badge,
+    Row(
       modifier =
         Modifier
           .fillMaxWidth()
-          .heightIn(min = 48.dp)
+          .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
+          .background(
+            when {
+              selected -> palette.selection
+              visualDragging -> palette.elevated
+              else -> Color.Transparent
+            },
+          ).selectable(selected = selected, role = Role.Button, onClick = onClick)
           .semantics {
             if (pinStateDescription != null) stateDescription = pinStateDescription
             customActions =
@@ -286,18 +264,25 @@ internal fun SidebarNavigationRow(
                 if (canMoveUp) add(CustomAccessibilityAction(moveUpLabel) { currentOnMove?.invoke(-1) == true })
                 if (canMoveDown) add(CustomAccessibilityAction(moveDownLabel) { currentOnMove?.invoke(1) == true })
               }
-          }.then(dragModifier),
-      shape = RoundedCornerShape(10.dp),
-      colors =
-        NavigationDrawerItemDefaults.colors(
-          selectedContainerColor = palette.selection,
-          unselectedContainerColor = if (visualDragging) palette.elevated else Color.Transparent,
-          selectedIconColor = palette.text,
-          unselectedIconColor = palette.text,
-          selectedTextColor = palette.text,
-          unselectedTextColor = palette.text,
-        ),
-    )
+          }.then(dragModifier)
+          .heightIn(min = ClawTheme.spacing.row)
+          .padding(horizontal = ClawTheme.spacing.xs),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
+    ) {
+      ClawIcon(destination.icon, contentDescription = null, tint = palette.muted)
+      Text(
+        text = destination.localizedLabel(),
+        style = ClawTheme.type.row,
+        color = palette.text,
+        fontWeight = if (selected) FontWeight.SemiBold else null,
+        modifier = Modifier.weight(1f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      if (pinned == true) ClawIcon(ClawIcons.Check, nativeString("Pinned"), tint = palette.text)
+      badge?.invoke()
+    }
   }
 }
 
@@ -307,14 +292,14 @@ internal fun SidebarAttentionCount(count: Int) {
   val description = nativeString("Needs you: \${count}", count)
   Text(
     text = count.toString(),
-    style = ClawTheme.type.captionSmall,
-    color = ClawTheme.colors.primaryText,
+    style = ClawTheme.type.sectionQuiet.tabularNumerals(),
+    color = ClawTheme.colors.text,
     textAlign = TextAlign.Center,
     maxLines = 1,
     modifier =
       Modifier
         .clip(CircleShape)
-        .background(ClawTheme.colors.primary)
+        .background(ClawTheme.colors.fill)
         .widthIn(min = 20.dp)
         .padding(horizontal = 6.dp, vertical = 2.dp)
         .testTag("sidebar-attention-count")
@@ -367,19 +352,20 @@ internal fun SidebarSessionActivityIndicator(
     SidebarSessionActivity.Failed,
     -> {
       val failed = activity == SidebarSessionActivity.Failed
-      Icon(
-        imageVector = if (failed) Icons.Default.ErrorOutline else Icons.Default.HourglassEmpty,
+      ClawIcon(
+        icon = if (failed) ClawIcons.AlertCircle else ClawIcons.Clock,
         contentDescription = if (failed) nativeString("Run failed") else nativeString("Queued"),
-        modifier = Modifier.size(if (failed) 16.dp else 15.dp),
-        tint = if (failed) ClawTheme.colors.danger else palette.muted,
+        size = 16.dp,
+        tint = palette.muted,
       )
     }
 
     SidebarSessionActivity.Running -> {
       CircularProgressIndicator(
         modifier = Modifier.size(15.dp).clearAndSetSemantics { stateDescription = nativeString("Working") },
-        color = ClawTheme.colors.primary,
-        strokeWidth = 2.dp,
+        color = palette.muted,
+        strokeWidth = 1.67.dp,
+        trackColor = Color.Transparent,
       )
     }
 
@@ -389,7 +375,7 @@ internal fun SidebarSessionActivityIndicator(
           Modifier
             .size(7.dp)
             .clip(CircleShape)
-            .background(ClawTheme.colors.primary)
+            .background(ClawTheme.colors.accent)
             .clearAndSetSemantics { stateDescription = nativeString("Needs attention") },
       )
     }
@@ -427,66 +413,97 @@ internal fun SidebarSessionRow(
       hasActiveRun = session.hasActiveRun,
       unread = session.unread == true,
     )
-  val subtitle =
-    attention?.status ?: sessionListSubtitle(
-      session,
-      fallback = if (activity == SidebarSessionActivity.Failed) sidebarSessionActivityLabel(activity) else sessionSourceLabel(session.key),
-      activeRunLabel = nativeString("Working"),
-    )
-  val sessionStateDescription =
-    listOfNotNull(
-      attention?.status,
-      activity?.let { sidebarSessionActivityLabel(it) },
-      nativeString("Unread").takeIf { session.unread == true && activity != SidebarSessionActivity.Unread },
-      nativeString("Selected").takeIf { selected },
-    ).joinToString(", ").ifEmpty { null }
+  val row = sidebarRowState(sessionPresentationTitle(session) { session.key }, session, activity, attention, selected)
   SidebarRowSurface(
     selected = selected,
-    stateDescription = sessionStateDescription,
+    stateDescription = row.unseenStatus,
     palette = palette,
     stripeColor = ClawTheme.colors.sessionColor(session.color),
     onClick = onClick,
     dragKey = session.key,
     onDragCommit = onDragCommit,
     onDragActiveChange = onDragActiveChange,
-    contentPadding = PaddingValues(start = 12.dp + sidebarChildIndent * depth, end = if (trailingAction == null) 12.dp else 4.dp, top = 8.dp, bottom = 8.dp),
+    contentPadding = PaddingValues(start = 12.dp + sidebarChildIndent * depth, end = if (trailingAction == null) 12.dp else 4.dp),
     trailingAction = trailingAction,
   ) {
-    Column(modifier = Modifier.weight(1f)) {
+    SidebarSessionContent(row, palette, activity, attention, session.pinned == true)
+    children?.let { SidebarSessionChildrenToggle(it, palette) }
+  }
+}
+
+internal fun sidebarRowState(
+  title: String,
+  session: ChatSessionEntry?,
+  activity: SidebarSessionActivity?,
+  attention: SidebarAttention?,
+  selected: Boolean,
+): ClawSessionRowState {
+  val declared = session?.agentStatus?.takeIf { it.attention != null && it.expiresAt > System.currentTimeMillis() && it.note.isNotBlank() }
+  val working = activity == SidebarSessionActivity.Queued || activity == SidebarSessionActivity.Running
+  return ClawSessionRowState(
+    title = title,
+    selected = selected,
+    working =
+      if (working) {
+        val label = sidebarSessionActivityLabel(checkNotNull(activity))
+        session?.let { sessionListSubtitle(it, fallback = label, activeRunLabel = label) } ?: label
+      } else {
+        null
+      },
+    failure = if (activity == SidebarSessionActivity.Failed) sidebarSessionActivityLabel(activity) else null,
+    attention = attention?.status ?: declared?.note,
+    channel = session?.let { sessionSourceLabel(it.key) }?.takeUnless { it == nativeString("Cron") },
+    unread = if (session?.unread == true) nativeString("Unread") else null,
+  )
+}
+
+@Composable
+internal fun RowScope.SidebarSessionContent(
+  state: ClawSessionRowState,
+  palette: SidebarPalette,
+  activity: SidebarSessionActivity?,
+  attention: SidebarAttention?,
+  pinned: Boolean,
+  enabled: Boolean = true,
+) {
+  val colors = ClawTheme.colors
+  val background = colors.rowBackground(palette.background, state.selected)
+  val caption = colors.captionColorOn(background)
+  val detail = state.detail
+  Column(
+    modifier = Modifier.weight(1f).heightIn(min = if (detail == null) ClawTheme.spacing.row else 56.dp).padding(vertical = 6.dp),
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Text(
+      text = state.title,
+      style = ClawTheme.type.row,
+      fontWeight = if (state.selected || state.unread != null) FontWeight.SemiBold else null,
+      color = if (enabled) palette.text else caption,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+    if (detail != null) {
       Text(
-        text = sessionPresentationTitle(session) { session.key },
-        style = ClawTheme.type.body,
-        color = palette.text,
+        text = detail,
+        style = ClawTheme.type.rowCaption,
+        fontWeight = if (state.attention != null || state.failure != null) FontWeight.SemiBold else null,
+        color =
+          when {
+            state.attention != null -> colors.statusColorOn(colors.warning, background)
+            state.failure != null -> colors.statusColorOn(colors.danger, background)
+            else -> caption
+          },
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
-      if (subtitle.isNotBlank()) {
-        Text(
-          text = subtitle,
-          style = ClawTheme.type.caption,
-          color = palette.muted,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
     }
-    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
-      if (attention != null) {
-        SidebarAttentionIndicator(attention, palette)
-      } else if (activity != null) {
-        SidebarSessionActivityIndicator(activity = activity, palette = palette)
-      }
-    }
-    if (session.pinned == true) {
-      Icon(
-        imageVector = Icons.Default.PushPin,
-        contentDescription = nativeString("Pinned"),
-        modifier = Modifier.size(13.dp),
-        tint = palette.muted,
-      )
-    }
-    children?.let { SidebarSessionChildrenToggle(it, palette) }
   }
+  when {
+    attention != null -> SidebarAttentionIndicator(attention, palette)
+    activity != null -> SidebarSessionActivityIndicator(activity, palette)
+    state.attention != null -> ClawIcon(ClawIcons.AlertCircle, null, size = 16.dp, tint = colors.warning)
+  }
+  if (pinned) ClawIcon(ClawIcons.Pin, nativeString("Pinned"), size = 16.dp, tint = caption)
 }
 
 @Composable
@@ -499,8 +516,9 @@ private fun SidebarSessionChildrenToggle(
     modifier =
       Modifier
         .heightIn(min = 48.dp)
-        .clip(RoundedCornerShape(10.dp))
+        .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
         .clickable(role = Role.Button, onClick = children.onToggle)
+        .widthIn(min = ClawTheme.spacing.touchTarget)
         .testTag("sidebar-session-children-toggle")
         .padding(horizontal = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -509,17 +527,11 @@ private fun SidebarSessionChildrenToggle(
     if (!children.expanded) {
       children.collapsedActivity?.let { SidebarSessionActivityIndicator(activity = it, palette = palette) }
     }
-    Text(text = children.count.toString(), style = ClawTheme.type.caption, color = palette.muted)
-    Icon(
-      imageVector = if (children.expanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-      contentDescription =
-        if (children.expanded) {
-          nativeString("Collapse child sessions")
-        } else {
-          nativeString("Expand child sessions")
-        },
-      tint = palette.muted,
-      modifier = Modifier.size(18.dp),
+    Text(text = children.count.toString(), style = ClawTheme.type.rowCaption.tabularNumerals(), color = palette.muted)
+    SidebarDisclosureIcon(
+      children.expanded,
+      palette,
+      if (children.expanded) nativeString("Collapse child sessions") else nativeString("Expand child sessions"),
     )
   }
 }
@@ -551,7 +563,7 @@ internal fun SidebarRowSurface(
         Modifier
           .fillMaxWidth()
           .heightIn(min = 48.dp)
-          .clip(RoundedCornerShape(10.dp))
+          .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
           .background(
             if (selected == true) {
               palette.selection
@@ -663,7 +675,7 @@ private fun SidebarRowDrag(
     content(visualDragging, dragModifier)
     if (visualDragging) {
       HorizontalDivider(
-        color = ClawTheme.colors.primary,
+        color = ClawTheme.colors.textMuted,
         thickness = 2.dp,
         modifier = Modifier.align(if (dragOffset < 0f) Alignment.TopCenter else Alignment.BottomCenter),
       )

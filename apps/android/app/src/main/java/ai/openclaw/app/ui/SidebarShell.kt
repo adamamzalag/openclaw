@@ -1,16 +1,21 @@
 package ai.openclaw.app.ui
 
+import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.drawerScrim
+import ai.openclaw.app.ui.design.hairlineOn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.recalculateWindowInsets
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.runtime.Composable
@@ -21,6 +26,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -79,6 +90,18 @@ internal fun sidebarPaneBounds(
   return panes
 }
 
+@Suppress("DEPRECATION")
+internal suspend fun DrawerState.moveSidebar(
+  target: DrawerValue,
+  animationsEnabled: Boolean,
+) {
+  if (animationsEnabled) {
+    animateTo(target, ClawMotion.spec(ClawMotion.DrawerDurationMs, animationsEnabled))
+  } else {
+    snapTo(target)
+  }
+}
+
 @Composable
 internal fun SidebarNavigationShell(
   drawerState: DrawerState,
@@ -100,7 +123,12 @@ internal fun SidebarNavigationShell(
           bottom = (sidebarBand?.let { constraints.maxHeight - it.bottom } ?: 0).toDp(),
         )
       }
+    val surface = MaterialTheme.colorScheme.surfaceContainer
+    val radius = ClawTheme.radii.sheetV3
+    val line = ClawTheme.colors.hairlineOn(surface)
+    val drawerWidth = minOf(maxWidth * 0.84f, 360.dp)
     ModalNavigationDrawer(
+      scrimColor = ClawTheme.colors.drawerScrim,
       drawerState = drawerState,
       gesturesEnabled = sidebarPanes == null && gesturesEnabled,
       drawerContent = {
@@ -108,13 +136,11 @@ internal fun SidebarNavigationShell(
         key(drawerState) {
           ModalDrawerSheet(
             drawerState = drawerState,
-            drawerContainerColor = ClawTheme.colors.canvas,
+            drawerContainerColor = surface,
+            drawerShape = RoundedCornerShape(topEnd = radius, bottomEnd = radius),
             modifier =
               Modifier
-                .widthIn(max = 360.dp)
-                .fillMaxWidth()
-                // Material's spring can pass its open anchor. Keep content at that anchor;
-                // its surface stretch alone does not pin the inverse-scaled child content.
+                .width(drawerWidth)
                 .offset {
                   val overshoot =
                     drawerState.currentOffset
@@ -133,7 +159,21 @@ internal fun SidebarNavigationShell(
                 // Consume only the stationary band's vertical displacement. Recalculating
                 // insets on the sliding sheet turns its offset into changing content padding.
                 .consumeWindowInsets(bandInsets)
-                .testTag("sidebar-drawer"),
+                .drawWithContent {
+                  drawContent()
+                  val stroke = 1.dp.toPx()
+                  val rtl = layoutDirection == LayoutDirection.Rtl
+                  val corner = radius.toPx()
+                  clipRect(left = if (rtl) 0f else size.width - corner, right = if (rtl) corner else size.width) {
+                    drawRoundRect(
+                      color = line,
+                      topLeft = Offset(stroke / 2, stroke / 2),
+                      size = Size(size.width - stroke, size.height - stroke),
+                      cornerRadius = CornerRadius(corner - stroke / 2),
+                      style = Stroke(stroke),
+                    )
+                  }
+                }.testTag("sidebar-drawer"),
           ) {
             // The closed empty sheet retains real measured anchors in permanent mode.
             if (sidebarPanes == null) sidebar()

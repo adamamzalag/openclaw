@@ -11,16 +11,13 @@ import ai.openclaw.app.chat.ChatSessionPatch
 import ai.openclaw.app.chat.SessionSnooze
 import ai.openclaw.app.chatNotificationSessionKey
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawCircleIconButton
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,7 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -409,18 +405,12 @@ internal fun SessionActionsButton(
 ) {
   val menu = (state.surface as? SessionManagementSurface.Menu)?.takeIf { it.anchor == anchor }
   Box {
-    IconButton(
+    ClawCircleIconButton(
+      icon = ClawIcons.MoreHorizontal,
+      contentDescription = nativeString("Actions for \$title", title),
       onClick = { state.openMenu(session, anchor) },
       enabled = enabled,
-      modifier = Modifier.size(48.dp),
-    ) {
-      Icon(
-        imageVector = Icons.Default.MoreHoriz,
-        contentDescription = nativeString("Actions for \$title", title),
-        tint = palette.muted,
-        modifier = Modifier.size(20.dp),
-      )
-    }
+    )
     if (menu != null) {
       AppDropdownMenu(expanded = true, onDismissRequest = state::closeMenu, containerColor = palette.elevated) {
         SessionManagementMenuItems(state, menu.target)

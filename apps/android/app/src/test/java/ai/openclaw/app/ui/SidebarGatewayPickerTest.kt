@@ -399,6 +399,9 @@ class SidebarGatewayPickerTest {
     val beta = savedGateway("Research")
     focus(alpha)
     showSidebarAndComposer(showComposer = false)
+    composeRule.onNodeWithText("ws://127.0.0.1:${alpha.port}").assertDoesNotExist()
+    composeRule.onNodeWithText("Research").assertDoesNotExist()
+    composeRule.onNodeWithContentDescription("Research", substring = true).assertIsDisplayed().assertIsEnabled()
     capture("sheet-footer")
     openPicker()
     capture("sheet-picker", popup = true)
@@ -603,7 +606,12 @@ class SidebarGatewayPickerTest {
       .forEach { prefs.gatewayRegistry.remove(it.stableId) }
     showSidebarAndComposer()
     capture("empty-registry")
-    composeRule.onNodeWithText("Add Gateway").assertIsDisplayed().performClick()
+    composeRule.onNodeWithText("Add Gateway").assertDoesNotExist()
+    composeRule
+      .onNodeWithContentDescription("Add Gateway")
+      .assertIsDisplayed()
+      .assertIsEnabled()
+      .performClick()
     composeRule.runOnIdle {
       assertNull(model.requestedSettingsRoute.value)
       assertTrue(model.gatewayAdditionRequest.value != null)
@@ -885,7 +893,8 @@ class SidebarGatewayPickerTest {
     gatewayItem(alpha).assertIsSelected()
     gatewayItem(beta).assertIsNotSelected()
     composeRule.runOnIdle { prefs.gatewayRegistry.remove(alpha.stableId) }
-    composeRule.onNodeWithText("Gateways").assertIsDisplayed()
+    composeRule.onNodeWithText("Gateways").assertDoesNotExist()
+    composeRule.onNodeWithContentDescription("Gateways", substring = true).assertIsDisplayed()
     // Removing the focused registration must not select the remaining saved entry.
     composeRule.runOnIdle {
       assertEquals(alpha.stableId, runtime.gatewayConnectionHandoff.value.focusedStableId)

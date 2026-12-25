@@ -4,7 +4,6 @@ import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.GatewayConnectionDisplay
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.PersonalSessionPinAccess
-import ai.openclaw.app.R
 import ai.openclaw.app.SessionCatalog
 import ai.openclaw.app.SessionCatalogEntry
 import ai.openclaw.app.SessionCatalogState
@@ -21,15 +20,26 @@ import ai.openclaw.app.i18n.resolveNativeText
 import ai.openclaw.app.operatorScopesAllowSessionWrite
 import ai.openclaw.app.operatorScopesAllowWrite
 import ai.openclaw.app.sanitizeSidebarPageOrder
+import ai.openclaw.app.ui.design.ClawCircleIconButton
 import ai.openclaw.app.ui.design.ClawColors
+import ai.openclaw.app.ui.design.ClawDot
+import ai.openclaw.app.ui.design.ClawFilterChoice
+import ai.openclaw.app.ui.design.ClawFilterGroup
+import ai.openclaw.app.ui.design.ClawFilterSheet
+import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
-import ai.openclaw.app.ui.design.ClawPrimaryButton
+import ai.openclaw.app.ui.design.ClawSecondaryButton
+import ai.openclaw.app.ui.design.ClawSheetReset
+import ai.openclaw.app.ui.design.ClawStatusDot
 import ai.openclaw.app.ui.design.ClawTheme
-import ai.openclaw.app.ui.design.OpenClawMascot
 import ai.openclaw.app.ui.design.ProviderBrandIcon
-import ai.openclaw.app.ui.sessions.Choices
-import ai.openclaw.app.ui.sessions.NewFolderButton
-import ai.openclaw.app.ui.sessions.SessionFilterButton
+import ai.openclaw.app.ui.design.captionColorOn
+import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.hairlineOn
+import ai.openclaw.app.ui.design.hairlineStrongOn
+import ai.openclaw.app.ui.design.isDark
+import ai.openclaw.app.ui.design.rememberClawSheetController
+import ai.openclaw.app.ui.design.tabularNumerals
 import ai.openclaw.app.ui.sessions.SessionFolderMenu
 import ai.openclaw.app.ui.sessions.SessionViewOptions
 import ai.openclaw.app.ui.sessions.sessionFolderActions
@@ -46,14 +56,19 @@ import ai.openclaw.app.ui.sidebar.sidebarRecentFirstSections
 import ai.openclaw.app.ui.sidebar.sidebarSectionWindow
 import ai.openclaw.app.ui.sidebar.sidebarSessionPresentation
 import ai.openclaw.app.ui.sidebar.withDescendants
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,24 +79,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -105,13 +109,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -363,20 +367,22 @@ internal data class SidebarPalette(
   val hairline: Color,
 )
 
-internal fun sidebarPalette(colors: ClawColors): SidebarPalette =
-  SidebarPalette(
-    background = colors.canvas,
+internal fun sidebarPalette(colors: ClawColors): SidebarPalette {
+  val surface = if (colors.isDark) colors.surface else colors.canvas
+  return SidebarPalette(
+    background = surface,
     elevated = colors.surfaceRaised,
-    selection = colors.accentSoft,
+    selection = colors.fill,
     text = colors.text,
-    muted = colors.textMuted,
-    hairline = colors.border,
+    muted = colors.captionColorOn(surface),
+    hairline = colors.hairlineOn(surface),
   )
+}
 
 private fun Modifier.sidebarSelection(
   current: Boolean,
   palette: SidebarPalette,
-): Modifier = if (current) background(palette.selection).semantics { selected = true } else this
+): Modifier = if (current) clip(RoundedCornerShape(ClawTheme.radii.rowHighlight)).background(palette.selection).semantics { selected = true } else this
 
 @Composable
 internal fun OpenClawSidebar(
@@ -455,6 +461,7 @@ internal fun OpenClawSidebar(
   var expandedParentKeys by rememberSaveable(gatewayStableId, selectedAgentId) { mutableStateOf(emptyList<String>()) }
   var collapsedParentKeys by rememberSaveable(gatewayStableId, selectedAgentId) { mutableStateOf(emptyList<String>()) }
   var expandedCatalogIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
+  var foldersExpanded by rememberSaveable { mutableStateOf(true) }
   var pinnedExpanded by rememberSaveable { mutableStateOf(true) }
   var draggingSession by remember(showCloseButton) { mutableStateOf(false) }
   val rememberedRecentExpanded by viewModel.sidebarRecentExpanded.collectAsState()
@@ -708,12 +715,12 @@ internal fun OpenClawSidebar(
     val window = sidebarSectionWindow(entries, visibleLimits[token] ?: SIDEBAR_SESSION_PAGE_SIZE, activeRootKey)
     SessionRows(section = "folder:$token", window.rows, SidebarSessionDragSource.Recent, selectedKey = selectedKey)
     if (window.canShowMore) {
-      SidebarActionRow(nativeString("Show more"), Icons.Default.KeyboardArrowDown, palette, onClick = {
+      SidebarActionRow(nativeString("Show more"), ClawIcons.ChevronDown, palette, onClick = {
         visibleLimits[token] = (visibleLimits[token] ?: SIDEBAR_SESSION_PAGE_SIZE) + SIDEBAR_SESSION_PAGE_SIZE
       })
     }
     if (window.canShowLess) {
-      SidebarActionRow(nativeString("Show less"), Icons.Default.KeyboardArrowUp, palette, onClick = {
+      SidebarActionRow(nativeString("Show less"), ClawIcons.ArrowUp, palette, onClick = {
         visibleLimits[token] = SIDEBAR_SESSION_PAGE_SIZE
       })
     }
@@ -737,7 +744,7 @@ internal fun OpenClawSidebar(
       recentRows.isEmpty() -> {
         Text(
           nativeString("No recent sessions"),
-          style = ClawTheme.type.caption,
+          style = ClawTheme.type.rowCaption.tabularNumerals(),
           color = palette.muted,
           modifier = Modifier.padding(horizontal = 40.dp, vertical = 10.dp),
         )
@@ -746,7 +753,7 @@ internal fun OpenClawSidebar(
       recentFirst -> {
         SessionRows(section = "recent", recentFirstWindow.rows, SidebarSessionDragSource.Recent)
         if (recentFirstWindow.canShowMore || rosterHasMore) {
-          SidebarActionRow(nativeString("View all threads"), Icons.AutoMirrored.Filled.KeyboardArrowRight, palette, onClick = {
+          SidebarActionRow(nativeString("View all threads"), ClawIcons.ChevronRight, palette, onClick = {
             onSelectDestination(SidebarDestination.Threads)
           })
         }
@@ -760,9 +767,24 @@ internal fun OpenClawSidebar(
 
   @Composable
   fun FoldersHeading() {
-    Row(modifier = Modifier.fillMaxWidth().padding(top = ClawTheme.spacing.xxs), verticalAlignment = Alignment.CenterVertically) {
-      SidebarSectionTitle(if (folders.local) nativeString("Folders on this device") else nativeString("Folders"), palette, Modifier.weight(1f))
-      NewFolderButton(folders)
+    val label = if (folders.local) nativeString("Folders on this device") else nativeString("Folders")
+    val create: @Composable () -> Unit = {
+      ClawCircleIconButton(ClawIcons.Plus, nativeString("New folder"), folders.create)
+    }
+    if (recentFirst) {
+      SidebarCollapsibleHeader(
+        label = label,
+        expanded = foldersExpanded,
+        palette = palette,
+        modifier = Modifier.padding(top = ClawTheme.spacing.xxs).sidebarSelection(!foldersExpanded && selectedCatalogEntry != null, palette),
+        onClick = { foldersExpanded = !foldersExpanded },
+        trailingContent = create,
+      )
+    } else {
+      Row(modifier = Modifier.fillMaxWidth().padding(top = ClawTheme.spacing.xxs), verticalAlignment = Alignment.CenterVertically) {
+        SidebarSectionTitle(label, palette, Modifier.weight(1f))
+        create()
+      }
     }
   }
 
@@ -788,7 +810,7 @@ internal fun OpenClawSidebar(
       trailingContent = trailingContent,
       hiddenActivity = recentPresentation.collapsedSectionChildActivity(hidden),
       // The roster is paged, so an unfinished count says so.
-      countLabel = if (recentFirst) entries.size.toString() + (if (rosterHasMore) "+" else "") else null,
+      countLabel = entries.size.toString() + (if (rosterHasMore) "+" else ""),
       onClick = { toggledFolders = toggleSidebarExpansion(toggledFolders, token) },
     )
     if (expanded) sectionRows(token, entries, selectedSessionKey.takeUnless { recentFirst })
@@ -848,13 +870,12 @@ internal fun OpenClawSidebar(
         .fillMaxSize()
         .background(palette.background)
         .windowInsetsPadding(WindowInsets.safeDrawing)
-        .padding(horizontal = 14.dp, vertical = 10.dp),
+        .padding(horizontal = ClawTheme.spacing.xxs),
   ) {
     // The compact search field is opt-in from the header, matching the web sidebar.
     Row(
-      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+      modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       if (agentPicker.selected != null) {
         AgentPicker(
@@ -863,51 +884,29 @@ internal fun OpenClawSidebar(
           modifier = Modifier.weight(1f),
         )
       } else {
-        OpenClawMascot(modifier = Modifier.size(28.dp))
+        ClawIcon(ClawIcons.OpenClaw, contentDescription = null, tint = palette.muted)
         Text(
           text = "OpenClaw",
-          modifier = Modifier.weight(1f),
-          style = ClawTheme.type.title,
+          modifier = Modifier.weight(1f).padding(start = 4.dp),
+          style = ClawTheme.type.row,
+          fontWeight = FontWeight.SemiBold,
+          overflow = TextOverflow.Ellipsis,
           color = palette.text,
           maxLines = 1,
         )
       }
-      IconButton(
+      ClawCircleIconButton(
+        icon = ClawIcons.Search,
+        contentDescription = nativeString(if (searchVisible) "Hide search" else "Search sessions"),
         onClick = {
           if (searchVisible) query = ""
           searchVisible = !searchVisible
         },
-        modifier = Modifier.size(48.dp).testTag("sidebar-search-toggle"),
-      ) {
-        Icon(
-          imageVector = Icons.Default.Search,
-          contentDescription = nativeString(if (searchVisible) "Hide search" else "Search sessions"),
-          tint = palette.text,
-          modifier = Modifier.size(20.dp),
-        )
-      }
-      SessionFilterButton(options, viewModel::setSessionViewOptions) {
-        if (layoutApplies) {
-          Choices(
-            nativeString("Sidebar layout"),
-            layoutMode,
-            listOf(
-              SidebarLayoutMode.RecentFirst to nativeString("Recent first"),
-              SidebarLayoutMode.ByFolder to nativeString("By folder"),
-            ),
-            viewModel::setSidebarLayoutMode,
-          )
-        }
-      }
+        modifier = Modifier.testTag("sidebar-search-toggle"),
+      )
+      SidebarFilterButton(options, viewModel::setSessionViewOptions, layoutMode.takeIf { layoutApplies }, viewModel::setSidebarLayoutMode, palette)
       if (showCloseButton) {
-        IconButton(onClick = onClose, modifier = Modifier.size(48.dp).testTag("sidebar-close")) {
-          Icon(
-            imageVector = Icons.Default.Close,
-            contentDescription = nativeString("Hide Sidebar"),
-            tint = palette.text,
-            modifier = Modifier.size(20.dp),
-          )
-        }
+        ClawCircleIconButton(ClawIcons.Close, nativeString("Hide Sidebar"), onClose, Modifier.testTag("sidebar-close"))
       }
     }
     if (searchVisible) {
@@ -937,12 +936,12 @@ internal fun OpenClawSidebar(
           if (searchResults.isEmpty()) {
             Text(
               text = if (searchState.loading) nativeString("Searching threads") else nativeString("No matching threads"),
-              style = ClawTheme.type.caption,
+              style = ClawTheme.type.rowCaption.tabularNumerals(),
               color = palette.muted,
               modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
             )
             if (options.modified && !searchState.loading) {
-              ClawPrimaryButton(text = nativeString("Reset filters"), onClick = {
+              ClawSecondaryButton(text = nativeString("Reset filters"), onClick = {
                 query = ""
                 viewModel.setSessionViewOptions(SessionViewOptions())
               })
@@ -1027,7 +1026,7 @@ internal fun OpenClawSidebar(
                 palette,
               )
             }
-            ClawPrimaryButton(text = nativeString("Reset filters"), onClick = { viewModel.setSessionViewOptions(SessionViewOptions()) })
+            ClawSecondaryButton(text = nativeString("Reset filters"), onClick = { viewModel.setSessionViewOptions(SessionViewOptions()) })
           } else if (!options.folders) {
             SessionRows(section = "all", searchResults, dragSource = null, nested = false)
           } else {
@@ -1051,7 +1050,13 @@ internal fun OpenClawSidebar(
               RecentSection()
               FoldersHeading()
             }
-            for (token in if (recentFirst) sidebarRecentFirstSections(sectionOrder) else sectionOrder) {
+            for (token in if (!recentFirst) {
+              sectionOrder
+            } else if (foldersExpanded) {
+              sidebarRecentFirstSections(sectionOrder)
+            } else {
+              emptyList()
+            }) {
               when {
                 token.startsWith("catalog:") -> {
                   val section = catalogSections.firstOrNull { it.catalog.id == token.removePrefix("catalog:") }
@@ -1065,7 +1070,7 @@ internal fun OpenClawSidebar(
                         expanded = section.expanded,
                         palette = palette,
                         iconContent = {
-                          ProviderBrandIcon(provider = catalog.id, size = 18.dp)
+                          ProviderBrandIcon(provider = catalog.id, size = ClawTheme.spacing.iconV3)
                         },
                         trailingContent =
                           if (
@@ -1073,18 +1078,12 @@ internal fun OpenClawSidebar(
                             catalogState.continuingEntryId == null
                           ) {
                             {
-                              IconButton(
+                              ClawCircleIconButton(
+                                icon = ClawIcons.Plus,
+                                contentDescription = nativeString("New session"),
                                 onClick = { onCreateCatalogSession(catalog.id) },
                                 enabled = !sessionCreating,
-                                modifier = Modifier.size(40.dp),
-                              ) {
-                                Icon(
-                                  imageVector = Icons.Default.Add,
-                                  contentDescription = nativeString("New session"),
-                                  tint = palette.text,
-                                  modifier = Modifier.size(18.dp),
-                                )
-                              }
+                              )
                             }
                           } else {
                             null
@@ -1126,7 +1125,7 @@ internal fun OpenClawSidebar(
                 token.startsWith("category:") -> {
                   val group = groupsByName[token.removePrefix("category:")] ?: continue
                   FolderSection(token, group.name, group.entries, trailingContent = { SessionFolderMenu(group.name, folders) }) {
-                    Icon(Icons.Outlined.Folder, contentDescription = null, tint = palette.muted, modifier = Modifier.size(ClawTheme.spacing.icon))
+                    ClawIcon(ClawIcons.Folder, contentDescription = null, tint = palette.muted)
                   }
                 }
 
@@ -1150,7 +1149,7 @@ internal fun OpenClawSidebar(
             }
             SidebarActionRow(
               label = nativeString(if (rosterLoadingMore) "Loading" else "Load more sessions"),
-              icon = Icons.Default.KeyboardArrowDown,
+              icon = ClawIcons.ChevronDown,
               palette = palette,
               onClick = { if (!rosterLoadingMore) scope.launch { viewModel.loadMoreChatSessions() } },
             )
@@ -1160,11 +1159,10 @@ internal fun OpenClawSidebar(
         searchState.continuation?.let { continuation ->
           if (continuation.partial) SidebarCatalogStatus(nativeString("Sorting loaded threads only"), palette)
           continuation.errorText()?.let { SidebarCatalogStatus(it, palette) }
-          SidebarActionRow(continuation.actionLabel(), Icons.Default.KeyboardArrowDown, palette, onClick = continuation.onLoad)
+          SidebarActionRow(continuation.actionLabel(), ClawIcons.ChevronDown, palette, onClick = continuation.onLoad)
         }
       }
     }
-    HorizontalDivider(color = palette.hairline)
     SidebarFooter(
       palette = palette,
       settingsSelected = activeDestination == SidebarDestination.Settings,
@@ -1202,7 +1200,7 @@ private fun SidebarMorePagesRow(
   val expansionState = if (expanded) nativeString("Expanded") else nativeString("Collapsed")
   val activityState = hiddenActivity?.let { sidebarSessionActivityLabel(it) }
   Row(
-    modifier = Modifier.fillMaxWidth(),
+    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(ClawTheme.radii.rowHighlight)).background(if (selected) palette.selection else Color.Transparent),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Row(
@@ -1210,20 +1208,22 @@ private fun SidebarMorePagesRow(
         Modifier
           .weight(1f)
           .heightIn(min = ClawTheme.spacing.row)
-          .clip(RoundedCornerShape(ClawTheme.radii.control))
-          .sidebarSelection(selected, palette)
+          .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
           .clickable(role = Role.Button, onClick = onToggleExpanded)
-          .semantics { stateDescription = listOfNotNull(expansionState, activityState).joinToString(", ") }
-          .testTag("sidebar-more-pages")
+          .semantics {
+            this.selected = selected
+            stateDescription = listOfNotNull(expansionState, activityState).joinToString(", ")
+          }.testTag("sidebar-more-pages")
           // Aligns with the icon and label of the page rows above.
-          .padding(start = ClawTheme.spacing.sm, end = ClawTheme.spacing.xxs),
+          .padding(start = ClawTheme.spacing.xs, end = ClawTheme.spacing.xxs),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
     ) {
-      Icon(Icons.Default.MoreHoriz, contentDescription = null, tint = palette.text, modifier = Modifier.size(20.dp))
+      ClawIcon(ClawIcons.MoreHorizontal, contentDescription = null, tint = palette.muted)
       Text(
         text = nativeString("More…"),
-        style = ClawTheme.type.body,
+        style = ClawTheme.type.row,
+        fontWeight = if (selected) FontWeight.SemiBold else null,
         color = palette.text,
         modifier = Modifier.weight(1f),
         maxLines = 1,
@@ -1233,18 +1233,12 @@ private fun SidebarMorePagesRow(
     }
 
     Box {
-      IconButton(
+      ClawCircleIconButton(
+        icon = ClawIcons.Pencil,
+        contentDescription = nativeString("Edit pinned items"),
         onClick = { onEditingChange(true) },
-        modifier = Modifier.size(ClawTheme.spacing.touchTarget).testTag("sidebar-pages-menu"),
-      ) {
-        Icon(
-          painter = painterResource(R.drawable.ic_web_pen_line),
-          contentDescription = nativeString("Edit pinned items"),
-          tint = palette.muted,
-          modifier = Modifier.size(ClawTheme.spacing.icon),
-        )
-      }
-
+        modifier = Modifier.testTag("sidebar-pages-menu"),
+      )
       AppDropdownMenu(
         expanded = editing,
         onDismissRequest = { onEditingChange(false) },
@@ -1280,14 +1274,6 @@ private fun SidebarMorePagesRow(
         HorizontalDivider(color = palette.hairline)
         DropdownMenuItem(
           text = { Text(nativeString("Reset pinned items"), maxLines = 1) },
-          leadingIcon = {
-            Icon(
-              painter = painterResource(R.drawable.ic_web_refresh),
-              contentDescription = null,
-              tint = palette.text,
-              modifier = Modifier.size(18.dp),
-            )
-          },
           onClick = onReset,
         )
       }
@@ -1295,7 +1281,118 @@ private fun SidebarMorePagesRow(
   }
 }
 
-/** Gateway status, Settings and New chat. New chat takes its own line when the label would squeeze the status. */
+@Composable
+private fun SidebarFilterButton(
+  options: SessionViewOptions,
+  change: (SessionViewOptions) -> Unit,
+  layout: SidebarLayoutMode?,
+  changeLayout: (SidebarLayoutMode) -> Unit,
+  palette: SidebarPalette,
+) {
+  val sheet = rememberClawSheetController()
+  ClawCircleIconButton(
+    icon = ClawIcons.FilterLines,
+    contentDescription = if (options.modified) nativeString("Filter and sort, filters applied") else nativeString("Filter and sort"),
+    onClick = { sheet.open() },
+    dot = if (options.modified) ClawDot.Applied else null,
+    dotRing = palette.background,
+  )
+  if (!sheet.isOpen) return
+
+  fun status(
+    value: SessionFilter,
+    label: String,
+  ) = ClawFilterChoice(label, options.status == value) { change(options.copy(status = value)) }
+  ClawFilterSheet(
+    controller = sheet,
+    title = nativeString("Filter and sort"),
+    doneLabel = nativeString("Done"),
+    reset = if (options.modified) ClawSheetReset(nativeString("Reset")) { change(SessionViewOptions()) } else null,
+    groups =
+      listOfNotNull(
+        ClawFilterGroup(
+          nativeString("Status"),
+          listOf(
+            status(SessionFilter.Recent, nativeString("Active")),
+            status(SessionFilter.Current, nativeString("Current")),
+            status(SessionFilter.Snoozed, nativeString("Snoozed")),
+            status(SessionFilter.Automations, nativeString("Automations")),
+            status(SessionFilter.Archived, nativeString("Archived")),
+          ),
+        ),
+        ClawFilterGroup(
+          nativeString("Sort"),
+          listOf(
+            ClawFilterChoice(nativeString("Last updated (newest)"), options.newest) { change(options.copy(newest = true)) },
+            ClawFilterChoice(nativeString("Oldest first"), !options.newest) { change(options.copy(newest = false)) },
+          ),
+        ),
+        ClawFilterGroup(
+          nativeString("Group by"),
+          listOf(
+            ClawFilterChoice(nativeString("Folders"), options.folders) { change(options.copy(folders = true)) },
+            ClawFilterChoice(nativeString("None"), !options.folders) { change(options.copy(folders = false)) },
+          ),
+        ),
+        layout?.let {
+          ClawFilterGroup(
+            nativeString("Sidebar layout"),
+            listOf(
+              ClawFilterChoice(nativeString("Recent first"), layout == SidebarLayoutMode.RecentFirst) { changeLayout(SidebarLayoutMode.RecentFirst) },
+              ClawFilterChoice(nativeString("By folder"), layout == SidebarLayoutMode.ByFolder) { changeLayout(SidebarLayoutMode.ByFolder) },
+            ),
+          )
+        },
+      ),
+  )
+}
+
+@Composable
+internal fun SidebarDockButton(
+  icon: ImageVector,
+  description: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  selected: Boolean = false,
+  dot: Color? = null,
+) {
+  val colors = ClawTheme.colors
+  val interactions = remember { MutableInteractionSource() }
+  Box(
+    modifier =
+      modifier
+        .size(ClawTheme.spacing.touchTarget)
+        .clickable(interactionSource = interactions, indication = null, role = Role.Button, onClick = onClick)
+        .semantics { if (selected) this.selected = true },
+    contentAlignment = Alignment.Center,
+  ) {
+    Box(
+      modifier =
+        Modifier
+          .size(ClawTheme.spacing.dock)
+          .clip(CircleShape)
+          .background(if (selected) colors.fill else colors.surfaceRaised)
+          .border(1.dp, colors.hairlineStrongOn(colors.surfaceRaised), CircleShape)
+          .indication(interactions, LocalIndication.current),
+      contentAlignment = Alignment.Center,
+    ) {
+      ClawIcon(icon, description, tint = colors.text)
+    }
+    if (dot != null) {
+      ClawStatusDot(
+        color = dot,
+        size = 7.dp,
+        modifier =
+          Modifier
+            .align(Alignment.BottomEnd)
+            .padding(3.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+            .padding(2.dp),
+      )
+    }
+  }
+}
+
 @Composable
 private fun SidebarFooter(
   palette: SidebarPalette,
@@ -1305,48 +1402,56 @@ private fun SidebarFooter(
   onNewChat: () -> Unit,
   gatewayControl: @Composable () -> Unit,
 ) {
+  val interactions = remember { MutableInteractionSource() }
+  val colors = ClawTheme.colors
   val label = nativeString("New chat")
-  val textMeasurer = rememberTextMeasurer()
-  val density = LocalDensity.current
+  val labelStyle = ClawTheme.type.label.copy(fontSize = 15.sp)
+  val width = rememberTextMeasurer().measure(label, labelStyle, softWrap = false).size.width
 
   @Composable
   fun NewChatButton(modifier: Modifier) {
-    ClawPrimaryButton(
-      text = label,
-      icon = Icons.Default.Add,
-      onClick = onNewChat,
-      enabled = !creating,
-      loading = creating,
+    Box(
       modifier =
-        modifier.testTag("sidebar-new-chat").semantics {
-          if (creating) stateDescription = nativeString("Loading")
-        },
-    )
-  }
-  BoxWithConstraints(Modifier.fillMaxWidth()) {
-    val labelWidth = textMeasurer.measure(label, ClawTheme.type.label, softWrap = false).size.width
-    val inline =
-      with(density) {
-        // Settings, then the button's icon, gaps and padding around its label.
-        constraints.maxWidth - labelWidth - (ClawTheme.spacing.touchTarget + 50.dp).roundToPx() >= 150.sp.roundToPx()
-      }
-    Column {
-      if (!inline) NewChatButton(Modifier.fillMaxWidth().padding(top = ClawTheme.spacing.xxs))
-      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { gatewayControl() }
-        IconButton(
-          onClick = onOpenSettings,
-          modifier = Modifier.size(ClawTheme.spacing.touchTarget).sidebarSelection(settingsSelected, palette),
-        ) {
-          Icon(
-            imageVector = SettingsRoute.Home.icon,
-            contentDescription = nativeString("Settings"),
-            tint = palette.text,
-            modifier = Modifier.size(20.dp),
-          )
+        modifier
+          .heightIn(min = ClawTheme.spacing.touchTarget)
+          .testTag("sidebar-new-chat")
+          .clickable(interactionSource = interactions, indication = null, enabled = !creating, role = Role.Button, onClick = onNewChat)
+          .semantics { if (creating) stateDescription = nativeString("Loading") },
+      contentAlignment = Alignment.Center,
+    ) {
+      Row(
+        modifier =
+          Modifier
+            .heightIn(min = ClawTheme.spacing.dock)
+            .clip(CircleShape)
+            .background(colors.fill)
+            .border(1.dp, colors.hairlineStrongOn(palette.background), CircleShape)
+            .indication(interactions, LocalIndication.current)
+            .padding(start = 14.dp, end = 18.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        if (creating) {
+          CircularProgressIndicator(modifier = Modifier.size(20.dp), color = palette.text, strokeWidth = 1.67.dp, trackColor = Color.Transparent)
+        } else {
+          ClawIcon(ClawIcons.Plus, null, tint = palette.text)
         }
-        if (inline) NewChatButton(Modifier)
+        Text(label, style = labelStyle, color = palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
       }
+    }
+  }
+  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp)) {
+    val inline = width + with(LocalDensity.current) { (ClawTheme.spacing.touchTarget * 2 + 68.dp).roundToPx() } <= constraints.maxWidth
+    Column {
+      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        SidebarDockButton(ClawIcons.Settings, nativeString("Settings"), onOpenSettings, selected = settingsSelected)
+        gatewayControl()
+        if (inline) {
+          Spacer(Modifier.weight(1f))
+          NewChatButton(Modifier)
+        }
+      }
+      if (!inline) NewChatButton(Modifier.align(Alignment.End))
     }
   }
 }
@@ -1388,6 +1493,7 @@ private fun SidebarSessionCatalog(
           modifier =
             Modifier
               .fillMaxWidth()
+              .heightIn(min = ClawTheme.spacing.touchTarget)
               .sidebarSelection(!hostExpanded && host.workspaces.any { selectedEntry in it.sessions }, palette)
               .clickable(role = Role.Button) { onToggleHost(host.stableId) }
               .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 6.dp)
@@ -1398,30 +1504,30 @@ private fun SidebarSessionCatalog(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           SidebarDisclosureIcon(hostExpanded, palette)
-          Icon(
-            imageVector = Icons.Outlined.DesktopWindows,
+          ClawIcon(
+            icon = ClawIcons.Desktop,
             contentDescription = null,
             tint = palette.muted,
-            modifier = Modifier.size(16.dp),
+            size = 16.dp,
           )
           Text(
             text = host.label,
-            style = ClawTheme.type.caption,
+            style = ClawTheme.type.rowCaption.tabularNumerals(),
             color = palette.muted,
             modifier = Modifier.weight(1f),
             maxLines = 1,
           )
           if (!host.errorText.isNullOrBlank()) {
-            Icon(
-              imageVector = Icons.Outlined.ErrorOutline,
+            ClawIcon(
+              icon = ClawIcons.AlertCircle,
               contentDescription = nativeString("Host error"),
-              tint = ClawTheme.colors.danger,
-              modifier = Modifier.size(16.dp),
+              tint = palette.muted,
+              size = 16.dp,
             )
           } else {
             Text(
               text = if (host.connected) host.workspaces.sumOf { it.sessions.size }.toString() else nativeString("Offline"),
-              style = ClawTheme.type.caption,
+              style = ClawTheme.type.rowCaption.tabularNumerals(),
               color = palette.muted,
               maxLines = 1,
             )
@@ -1439,6 +1545,7 @@ private fun SidebarSessionCatalog(
               modifier =
                 Modifier
                   .fillMaxWidth()
+                  .heightIn(min = ClawTheme.spacing.touchTarget)
                   .sidebarSelection(!expanded && selectedEntry in workspace.sessions, palette)
                   .clickable(role = Role.Button) { onToggleWorkspace(workspace.stableId) }
                   .padding(start = 24.dp, end = 12.dp, top = 7.dp, bottom = 7.dp)
@@ -1449,11 +1556,11 @@ private fun SidebarSessionCatalog(
               horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
               SidebarDisclosureIcon(expanded, palette)
-              Icon(
-                imageVector = Icons.Outlined.Folder,
+              ClawIcon(
+                icon = ClawIcons.Folder,
                 contentDescription = null,
                 tint = palette.muted,
-                modifier = Modifier.size(16.dp),
+                size = 16.dp,
               )
               Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1465,7 +1572,7 @@ private fun SidebarSessionCatalog(
                 workspace.path?.takeIf { it != workspace.label }?.let { path ->
                   Text(
                     text = path,
-                    style = ClawTheme.type.caption,
+                    style = ClawTheme.type.rowCaption.tabularNumerals(),
                     color = palette.muted,
                     maxLines = 1,
                   )
@@ -1473,7 +1580,7 @@ private fun SidebarSessionCatalog(
               }
               Text(
                 text = workspace.sessions.size.toString(),
-                style = ClawTheme.type.caption,
+                style = ClawTheme.type.rowCaption.tabularNumerals(),
                 color = palette.muted,
                 maxLines = 1,
               )
@@ -1508,7 +1615,7 @@ private fun SidebarSessionCatalog(
         } else {
           SidebarActionRow(
             label = nativeString("Load more"),
-            icon = Icons.Default.KeyboardArrowDown,
+            icon = ClawIcons.ChevronDown,
             palette = palette,
             onClick = { onLoadMore(catalog.id) },
           )
@@ -1562,9 +1669,10 @@ private fun SidebarCatalogSessionRow(
       unread = liveSession?.unread == true,
       continuing = continuing,
     )
+  val row = sidebarRowState(title, liveSession, activity, attention, selected)
   SidebarRowSurface(
     selected = selected,
-    stateDescription = attention?.status,
+    stateDescription = listOfNotNull(row.unseenStatus, session.gitBranch).joinToString(", ").ifEmpty { null },
     palette = palette,
     enabled = enabled && selectionEnabled,
     onClick = onClick,
@@ -1578,30 +1686,10 @@ private fun SidebarCatalogSessionRow(
         }
       },
     onDragActiveChange = onDragActiveChange,
-    contentPadding = PaddingValues(start = 48.dp, end = if (trailingAction == null) 12.dp else 4.dp, top = 8.dp, bottom = 8.dp),
+    contentPadding = PaddingValues(start = 48.dp, end = if (trailingAction == null) 12.dp else 4.dp),
     trailingAction = trailingAction,
   ) {
-    Column(modifier = Modifier.weight(1f)) {
-      Text(
-        text = title,
-        style = ClawTheme.type.body,
-        color = if (enabled) palette.text else palette.muted,
-        maxLines = 1,
-      )
-      val detail =
-        listOfNotNull(
-          nativeString("Pinned").takeIf { pinned },
-          session.gitBranch,
-        ).joinToString(" \u00b7 ")
-      if (detail.isNotEmpty()) {
-        Text(text = detail, style = ClawTheme.type.caption, color = palette.muted, maxLines = 1)
-      }
-    }
-    if (attention != null) {
-      SidebarAttentionIndicator(attention, palette)
-    } else {
-      activity?.let { SidebarSessionActivityIndicator(activity = it, palette = palette) }
-    }
+    SidebarSessionContent(row, palette, activity, attention, pinned, enabled)
   }
 }
 
@@ -1620,9 +1708,9 @@ private fun SidebarCatalogStatus(
       CircularProgressIndicator(
         modifier = Modifier.size(14.dp),
         color = palette.text,
-        strokeWidth = 2.dp,
+        strokeWidth = 1.67.dp,
       )
     }
-    Text(text = text, style = ClawTheme.type.caption, color = palette.muted)
+    Text(text = text, style = ClawTheme.type.rowCaption.tabularNumerals(), color = palette.muted)
   }
 }

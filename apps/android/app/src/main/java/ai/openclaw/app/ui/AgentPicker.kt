@@ -3,23 +3,22 @@ package ai.openclaw.app.ui
 import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.selectableAgents
 import ai.openclaw.app.ui.design.ClawAgentAvatar
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.agentAvatarSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,32 +74,33 @@ internal fun AgentPicker(
   val label = agentPickerLabel(state) ?: return
   var expanded by remember { mutableStateOf(false) }
 
-  Box(modifier = modifier) {
+  BoxWithConstraints(modifier = modifier) {
+    val compact = maxWidth < 140.dp
     Surface(
       onClick = { expanded = true },
-      modifier = Modifier.widthIn(max = 160.dp).heightIn(min = ClawTheme.spacing.touchTarget),
-      shape = RoundedCornerShape(ClawTheme.radii.pill),
+      modifier = Modifier.fillMaxWidth().heightIn(min = ClawTheme.spacing.touchTarget),
+      shape = RoundedCornerShape(ClawTheme.radii.rowHighlight),
       color = ClawTheme.colors.surfaceRaised.copy(alpha = 0f),
       contentColor = ClawTheme.colors.text,
       border = null,
     ) {
       Row(
-        modifier = Modifier.padding(horizontal = 5.dp, vertical = 7.dp),
+        modifier = Modifier.padding(start = if (compact) 2.dp else 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
       ) {
-        state.selected?.let { selected -> AgentPickerAvatar(agent = selected, size = 22) }
+        state.selected?.let { selected -> AgentPickerAvatar(agent = selected, size = if (compact) 24 else 30) }
         Text(
           text = label,
           modifier = Modifier.weight(1f),
-          style = ClawTheme.type.caption,
+          style = ClawTheme.type.title,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
-        Icon(
-          imageVector = Icons.Default.KeyboardArrowDown,
+        ClawIcon(
+          icon = ClawIcons.ChevronDown,
           contentDescription = null,
-          modifier = Modifier.size(15.dp),
+          size = 16.dp,
         )
       }
     }
@@ -123,7 +123,7 @@ internal fun AgentPicker(
           leadingIcon = { AgentPickerAvatar(agent = agent, size = 24) },
           trailingIcon = {
             if (agent.id == selectedAgentId) {
-              Icon(imageVector = Icons.Default.Check, contentDescription = null)
+              ClawIcon(icon = ClawIcons.Check, contentDescription = null)
             }
           },
           onClick = {

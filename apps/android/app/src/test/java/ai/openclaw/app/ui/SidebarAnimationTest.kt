@@ -12,16 +12,20 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
@@ -43,12 +47,18 @@ class SidebarAnimationTest {
   @get:Rule val composeRule = createComposeRule()
 
   @Test
-  fun ltrOpeningKeepsContentRigidAndStopsAtWindowEdge() = verifyOpening(LayoutDirection.Ltr)
+  fun ltrOpeningKeepsContentRigidAndStopsAtWindowEdge() = verifyOpening(LayoutDirection.Ltr, 400, 336, dark = true)
 
   @Test
-  fun rtlOpeningKeepsContentRigidAndStopsAtWindowEdge() = verifyOpening(LayoutDirection.Rtl)
+  @Config(qualifiers = "w600dp-h800dp-xhdpi")
+  fun rtlOpeningKeepsContentRigidAndStopsAtWindowEdge() = verifyOpening(LayoutDirection.Rtl, 600, 360, dark = false)
 
-  private fun verifyOpening(direction: LayoutDirection) {
+  private fun verifyOpening(
+    direction: LayoutDirection,
+    windowDp: Int,
+    drawerDp: Int,
+    dark: Boolean,
+  ) {
     lateinit var state: DrawerState
     lateinit var scope: CoroutineScope
     var background = Color.Unspecified
@@ -58,12 +68,12 @@ class SidebarAnimationTest {
     var contentX = 0f
     composeRule.setContent {
       CompositionLocalProvider(LocalLayoutDirection provides direction) {
-        ClawDesignTheme {
+        ClawDesignTheme(dark = dark) {
           val drawer = rememberDrawerState(DrawerValue.Closed)
           val coroutineScope = rememberCoroutineScope()
-          background = ClawTheme.colors.canvas
-          expectedWidth = with(LocalDensity.current) { 360.dp.roundToPx() }
-          rootWidth = with(LocalDensity.current) { 400.dp.roundToPx() }
+          background = if (dark) ClawTheme.colors.surface else ClawTheme.colors.canvas
+          expectedWidth = with(LocalDensity.current) { drawerDp.dp.roundToPx() }
+          rootWidth = with(LocalDensity.current) { windowDp.dp.roundToPx() }
           SideEffect {
             state = drawer
             scope = coroutineScope
@@ -85,9 +95,9 @@ class SidebarAnimationTest {
     }
     composeRule.waitForIdle()
     composeRule.mainClock.autoAdvance = false
-    composeRule.runOnIdle { scope.launch { state.open() } }
-    var sawOvershoot = false
-    repeat(45) {
+    composeRule.runOnIdle { scope.launch { state.moveSidebar(DrawerValue.Open, animationsEnabled = true) } }
+    var previous = state.currentOffset
+    repeat(23) {
       composeRule.mainClock.advanceTimeByFrame()
       composeRule.waitForIdle()
       if (state.currentOffset < 0f && state.currentOffset > -expectedWidth) {
@@ -96,12 +106,29 @@ class SidebarAnimationTest {
       val visibleOffset = state.currentOffset.roundToInt().coerceAtMost(0)
       val expectedX = if (direction == LayoutDirection.Ltr) visibleOffset else rootWidth - expectedWidth - visibleOffset
       assertEquals("Content must translate rigidly and never pass its open anchor", expectedX.toFloat(), contentX, 1f)
-      if (state.currentOffset > 0f) {
-        sawOvershoot = true
-        val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
-        assertEquals("Window edge must retain sidebar background at offset ${state.currentOffset}", background.toArgb(), bitmap.getPixel(if (direction == LayoutDirection.Ltr) 0 else bitmap.width - 1, bitmap.height / 2))
-      }
+      assertTrue("No bounce at the open anchor", state.currentOffset in previous..0f)
+      previous = state.currentOffset
     }
-    assertTrue("Exercise the real opening spring overshoot", sawOvershoot)
+    assertTrue(state.isOpen)
+    assertEquals(expectedWidth, contentWidth)
+    val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
+    val start = if (direction == LayoutDirection.Ltr) 0 else bitmap.width - 1
+    val end = bitmap.width - 1 - start
+    assertEquals(background.toArgb(), bitmap.getPixel(start, bitmap.height / 2))
+    val expectedScrim = if (dark) Color(0x8005070B) else Color(0x52101014)
+    val actual = Color(bitmap.getPixel(end, bitmap.height / 2))
+    val expected = expectedScrim.compositeOver(Color.Magenta)
+    assertEquals(expected.red, actual.red, 0.01f)
+    assertEquals(expected.green, actual.green, 0.01f)
+    assertEquals(expected.blue, actual.blue, 0.01f)
+    composeRule.mainClock.autoAdvance = true
+    composeRule.onRoot().performTouchInput { click(Offset(if (end == 0) 12f else end - 12f, center.y)) }
+    composeRule.runOnIdle { assertTrue(state.isClosed) }
+    composeRule.mainClock.autoAdvance = false
+    composeRule.runOnIdle { scope.launch { state.moveSidebar(DrawerValue.Open, animationsEnabled = false) } }
+    composeRule.runOnIdle {
+      assertTrue(state.isOpen)
+      assertEquals(0f, state.currentOffset, 0f)
+    }
   }
 }

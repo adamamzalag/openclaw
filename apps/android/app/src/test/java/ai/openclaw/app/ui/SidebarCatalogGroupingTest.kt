@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -532,7 +533,8 @@ class SidebarCatalogGroupingTest {
       composeRule.onNodeWithText("Codex").performScrollTo().performClick()
       composeRule.onNodeWithText("Native title").performScrollTo().assertIsDisplayed()
       composeRule.onNodeWithText("notLoaded", substring = true).assertDoesNotExist()
-      composeRule.onNodeWithText("topic/native").assertIsDisplayed()
+      composeRule.onNodeWithText("topic/native").assertDoesNotExist()
+      composeRule.onNodeWithText("Native title").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "topic/native"))
 
       composeRule.runOnIdle {
         liveSessions.value = liveSessions.value.map { it.copy(label = "Renamed in OpenClaw") }

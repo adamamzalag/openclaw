@@ -10,6 +10,8 @@ import ai.openclaw.app.ui.AppDropdownMenu
 import ai.openclaw.app.ui.SessionDeleteDialog
 import ai.openclaw.app.ui.SessionMenuItem
 import ai.openclaw.app.ui.SessionTextDialog
+import ai.openclaw.app.ui.design.ClawCircleIconButton
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawTheme
 import androidx.compose.foundation.combinedClickable
@@ -224,7 +226,12 @@ internal fun SessionFolderMenu(
       ) { Text(name, style = ClawTheme.type.section, color = ClawTheme.colors.textMuted) }
     }
     Box {
-      ClawPlainIconButton(icon = Icons.Default.MoreHoriz, contentDescription = nativeString("Folder actions: \$name", name), onClick = { show(false) })
+      val label = nativeString("Folder actions: \$name", name)
+      if (showTitle) {
+        ClawPlainIconButton(icon = Icons.Default.MoreHoriz, contentDescription = label, onClick = { show(false) })
+      } else {
+        ClawCircleIconButton(ClawIcons.MoreHorizontal, label, { show(false) })
+      }
       AppDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
         SessionMenuItem(nativeString("New chat in folder")) {
           open = false

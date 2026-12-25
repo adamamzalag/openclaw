@@ -27,6 +27,7 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -35,11 +36,13 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -431,7 +434,11 @@ class SidebarNavigationAccessibilityTest {
     val folder = composeRule.onNodeWithText("Work").performScrollTo()
     folder.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed")).assert(hasText("16"))
     capture("recent-first-folders")
-    folder.performClick()
+    val folders = composeRule.onNodeWithText("Folders").performScrollTo()
+    folders.performClick()
+    folder.assertDoesNotExist()
+    folders.performClick()
+    folder.performScrollTo().performClick()
     // The folder repeats the open chat, but only Recent marks it.
     assertEquals(1, composeRule.onAllNodes(hasText("Filed 1") and isSelected()).fetchSemanticsNodes().size)
     assertEquals(2, composeRule.onAllNodesWithText("Filed 1").fetchSemanticsNodes().size)
@@ -499,13 +506,28 @@ class SidebarNavigationAccessibilityTest {
   }
 
   @Test
-  fun footerNewChatKeepsAFullTouchTargetBesideOrAboveTheGateway() {
+  fun footerControlsKeepFullTargetsAndMatchTheNeutralSelection() {
     showSidebar(modalDrawer = true)
     val button = composeRule.onNodeWithTag("sidebar-new-chat").assertIsDisplayed().assert(hasText("New chat"))
     val bounds = button.fetchSemanticsNode().boundsInRoot
     assertTrue("New chat touch target", bounds.height >= 48f && bounds.width >= 48f)
-    composeRule.onNodeWithTag("sidebar-gateway-control").assertIsDisplayed()
-    composeRule.onNodeWithContentDescription("Settings").assertIsDisplayed()
+    val gateway = composeRule.onNodeWithTag("sidebar-gateway-control").assertIsDisplayed()
+    gateway.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Offline"))
+    val settings = composeRule.onNodeWithContentDescription("Settings").assertIsDisplayed()
+    for (control in listOf(gateway, settings)) {
+      control.assertHasClickAction().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+    }
+    val home =
+      composeRule
+        .onNodeWithText("Home")
+        .assertIsSelected()
+        .captureToImage()
+        .toPixelMap()
+    val pill = button.captureToImage().toPixelMap()
+    val plain = composeRule.onNodeWithText("Threads").captureToImage().toPixelMap()
+    assertTrue(home[home.width / 2, 4] != plain[plain.width / 2, 4])
+    assertEquals(home[home.width / 2, 4], pill[pill.width / 2, 5])
+    assertEquals(plain[plain.width / 2, 4], pill[pill.width / 2, 0])
     button.performClick()
     composeRule.runOnIdle { assertEquals(1, newChats) }
   }

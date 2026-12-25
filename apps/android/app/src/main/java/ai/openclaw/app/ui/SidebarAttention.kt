@@ -6,6 +6,8 @@ import ai.openclaw.app.chat.ChatQuestionStatus
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.resolveNativeText
 import ai.openclaw.app.takeUtf16Safe
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,10 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Text
@@ -179,7 +177,7 @@ internal fun SidebarAttentionIndicator(
               }
             },
       ) {
-        Icon(if (attention.first.kind == SidebarAttentionKind.Question) Icons.AutoMirrored.Outlined.HelpOutline else Icons.Outlined.Shield, contentDescription = null, tint = ClawTheme.colors.primary, modifier = Modifier.size(17.dp))
+        ClawIcon(if (attention.first.kind == SidebarAttentionKind.Question) ClawIcons.AlertCircle else ClawIcons.Approvals, contentDescription = null, tint = ClawTheme.colors.warning, size = 16.dp)
       }
     }
     if (showingDetails) {

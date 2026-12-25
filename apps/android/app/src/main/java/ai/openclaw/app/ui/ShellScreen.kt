@@ -157,11 +157,12 @@ fun ShellScreen(
       val sidebarDrawerState = key(permanentSidebar) { rememberDrawerState(initialValue = DrawerValue.Closed) }
       var sidebarRowDragging by remember(sidebarDrawerState) { mutableStateOf(false) }
       val drawerScope = key(sidebarDrawerState) { rememberCoroutineScope() }
+      val drawerAnimationsEnabled = rememberSystemAnimationsEnabled()
       val openSidebar: () -> Unit = {
-        if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.open() }
+        if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.moveSidebar(DrawerValue.Open, drawerAnimationsEnabled) }
       }
       val closeSidebar: () -> Unit = {
-        if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.close() }
+        if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.moveSidebar(DrawerValue.Closed, drawerAnimationsEnabled) }
       }
       val openChat: () -> Unit = {
         nav.selectTab(Tab.Chat)

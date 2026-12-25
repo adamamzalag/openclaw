@@ -4,6 +4,8 @@ import ai.openclaw.app.AppearanceThemeFamily
 import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.ui.design.clawColorsForTheme
+import ai.openclaw.app.ui.design.contrastRatio
+import ai.openclaw.app.ui.design.withPaintedStroke
 import ai.openclaw.app.ui.sidebar.attentionRows
 import ai.openclaw.app.ui.sidebar.childrenExpanded
 import ai.openclaw.app.ui.sidebar.collapsedChildActivity
@@ -13,6 +15,8 @@ import ai.openclaw.app.ui.sidebar.sidebarRecentSessions
 import ai.openclaw.app.ui.sidebar.sidebarSectionWindow
 import ai.openclaw.app.ui.sidebar.sidebarSessionPresentation
 import ai.openclaw.app.ui.sidebar.withDescendants
+import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -32,12 +36,24 @@ class SidebarShellLogicTest {
           )
         val palette = sidebarPalette(colors)
 
-        assertEquals(colors.canvas, palette.background)
+        assertEquals(if (dark) colors.surface else colors.canvas, palette.background)
         assertEquals(colors.surfaceRaised, palette.elevated)
-        assertEquals(colors.accentSoft, palette.selection)
+        assertEquals(colors.text.copy(alpha = if (dark) 0.07f else 0.06f), palette.selection)
         assertEquals(colors.text, palette.text)
-        assertEquals(colors.textMuted, palette.muted)
-        assertEquals(colors.border, palette.hairline)
+        assertTrue(contrastRatio(palette.muted, palette.background) >= 4.5f)
+        assertTrue(contrastRatio(palette.hairline, palette.background) >= contrastRatio(colors.border, palette.background))
+      }
+    }
+  }
+
+  @Test
+  fun drawerNavigationIconsUseUniformOutlineStrokes() {
+    for (destination in SidebarDestination.entries) {
+      val paths = destination.icon.withPaintedStroke(20.dp).root
+      assertTrue(paths.size > 0)
+      for (path in paths) {
+        assertTrue(path is VectorPath && path.fill == null && path.stroke != null)
+        assertEquals(1.67f, (path as VectorPath).strokeLineWidth * 20f / 24f, 0.01f)
       }
     }
   }
