@@ -52,6 +52,7 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -199,33 +200,40 @@ internal fun SessionsScreen(
         .mapValues { (_, requests) -> summarizeSidebarAttention(requests, activeGatewayStableId) }
     }
 
-  fun attentionStatus(session: ChatSessionEntry): String? = attentionBySession[sidebarAttentionSessionKey(session.key, session.ownerAgentId ?: chatOwnerAgentId ?: defaultAgentId)]?.status
+  fun attentionStatus(
+    session: ChatSessionEntry,
+    attention: Map<String, SidebarAttention?>,
+  ): String? = attention[sidebarAttentionSessionKey(session.key, session.ownerAgentId ?: chatOwnerAgentId ?: defaultAgentId)]?.status
 
   val listState = rememberLazyListState()
   var touchingList by remember { mutableStateOf(false) }
   val holdArrangement = touchingList || listState.isScrollInProgress
   // A plain holder: remembering what was shown must not itself recompose the list. Another owner, another view or folding a family starts over.
-  val shownSections =
-    remember(activeGatewayStableId, gatewayCatalogRevision, chatOwnerAgentId ?: defaultAgentId, options, searchState.query, collapsedSessionKeys) { arrayOfNulls<List<SessionTreeSection>>(1) }
+  val lastShown =
+    remember(activeGatewayStableId, gatewayCatalogRevision, chatOwnerAgentId ?: defaultAgentId, options, searchState.query, collapsedSessionKeys) { arrayOfNulls<ShownThreads>(1) }
   val showEmptyFolders = filter == SessionFilter.Recent && searchState.query.isEmpty()
-  val sections =
-    buildSessionTreeSections(
-      entries = visibleSessions,
-      knownGroups = if (showEmptyFolders) folders.names else folders.names.filter { name -> visibleSessions.any { it.category?.trim() == name } },
-      groupByFolders = options.folders,
-      catalogOrder = true,
-      collapsedSessionKeys = collapsedSessionKeys,
-      currentSessionKey = chatSessionKey,
-      nowMs = sessionStatusNowMs,
-      needsInput = { attentionStatus(it) != null },
-      triage =
-        if (filter == SessionFilter.Recent) {
-          ThreadTriage(recentFirst = options.newest, held = shownSections[0].takeIf { holdArrangement })
-        } else {
-          null
-        },
-    )
-  SideEffect { shownSections[0] = sections }
+  val shown =
+    lastShown[0]?.takeIf { holdArrangement && filter == SessionFilter.Recent && it.sections.isNotEmpty() }
+      ?: ShownThreads(
+        sections =
+          buildSessionTreeSections(
+            entries = visibleSessions,
+            knownGroups = if (showEmptyFolders) folders.names else folders.names.filter { name -> visibleSessions.any { it.category?.trim() == name } },
+            groupByFolders = options.folders,
+            catalogOrder = true,
+            collapsedSessionKeys = collapsedSessionKeys,
+            currentSessionKey = chatSessionKey,
+            nowMs = sessionStatusNowMs,
+            needsInput = { attentionStatus(it, attentionBySession) != null },
+            triage = if (filter == SessionFilter.Recent) ThreadTriage(recentFirst = options.newest) else null,
+          ),
+        attention = attentionBySession,
+        currentSessionKey = chatSessionKey,
+        nowMs = sessionStatusNowMs,
+        localFolders = folders.local,
+      )
+  val sections = shown.sections
+  SideEffect { lastShown[0] = shown }
   LaunchedEffect(activeGatewayStableId) {
     renameSessionTarget = renameSessionTarget?.takeIf { it.matchesGateway(activeGatewayStableId) }
     deleteSessionTarget = deleteSessionTarget?.takeIf { it.matchesGateway(activeGatewayStableId) }
@@ -291,7 +299,10 @@ internal fun SessionsScreen(
           modifier = Modifier.padding(start = ClawTheme.spacing.sm, end = ClawTheme.spacing.sm, bottom = ClawTheme.spacing.xxs),
         )
       }
-      Box(Modifier.weight(1f).fillMaxWidth()) {
+      BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        val dockSpace = with(LocalDensity.current) { dockHeight.toDp() }
+        // A floor, not a height: in a short window an empty state keeps its own height and the list scrolls to its action.
+        val emptyMinHeight = (maxHeight - dockSpace).coerceAtLeast(0.dp) * 0.56f
         LazyColumn(
           state = listState,
           modifier =
@@ -302,7 +313,7 @@ internal fun SessionsScreen(
               }
             },
           // The dock floats over the list, so the last row can always scroll clear of it.
-          contentPadding = PaddingValues(bottom = with(LocalDensity.current) { dockHeight.toDp() }),
+          contentPadding = PaddingValues(bottom = dockSpace),
         ) {
           // Keeps a list at rest pinned to its top; otherwise the first row holds its place and "Needs you" arrives above the screen.
           item(key = "top") { Spacer(Modifier.height(ClawTheme.spacing.xxxs)) }
@@ -323,7 +334,7 @@ internal fun SessionsScreen(
           if (sections.isEmpty() && emptyMode != SessionEmptyMode.Incomplete) {
             item {
               Box(
-                modifier = Modifier.fillParentMaxHeight(0.56f).fillMaxWidth().padding(horizontal = ClawTheme.spacing.sm),
+                modifier = Modifier.fillMaxWidth().heightIn(min = emptyMinHeight).padding(horizontal = ClawTheme.spacing.sm, vertical = ClawTheme.spacing.xs),
                 contentAlignment = Alignment.Center,
               ) {
                 when (emptyMode) {
@@ -377,7 +388,7 @@ internal fun SessionsScreen(
                 item(key = "section:${section.isCategory}:$title") {
                   if (section.isCategory) {
                     Column(Modifier.padding(start = threadTextInset, end = ClawTheme.spacing.xxxs)) {
-                      if (folders.local && section === firstFolder) {
+                      if (shown.localFolders && section === firstFolder) {
                         ThreadListNote(nativeString("Folders on this device"), Modifier.padding(top = ClawTheme.spacing.xs), inset = 0.dp)
                       }
                       SessionFolderMenu(title, folders, showTitle = true)
@@ -396,11 +407,11 @@ internal fun SessionsScreen(
                 val session = treeEntry.session
                 SessionRow(
                   entry = treeEntry,
-                  currentSessionKey = chatSessionKey,
+                  currentSessionKey = shown.currentSessionKey,
                   filter = filter,
-                  nowMs = sessionStatusNowMs,
+                  nowMs = shown.nowMs,
                   compact = compactLayout,
-                  attentionStatus = attentionStatus(session),
+                  attentionStatus = attentionStatus(session, shown.attention),
                   pinAccess = if (isConnected) pinAccess else PersonalSessionPinAccess.ReadOnly,
                   expanded = session.key !in collapsedSessionKeys,
                   onToggleExpanded = {
@@ -712,6 +723,18 @@ private fun SessionRow(
 
 private enum class SessionRowSubmenu { Color, Snooze }
 
+/**
+ * Everything that decides what the list shows and how tall each row is. A touched list keeps the last one whole:
+ * a row that gains or loses its second line would move every row below it under the finger.
+ */
+private class ShownThreads(
+  val sections: List<SessionTreeSection>,
+  val attention: Map<String, SidebarAttention?>,
+  val currentSessionKey: String,
+  val nowMs: Long,
+  val localFolders: Boolean,
+)
+
 /** Where [ClawSessionRow] starts its text, so headings and notes line up with it. */
 private val threadTextInset = 20.dp
 
@@ -762,10 +785,8 @@ internal fun sessionRowState(
       hidden.hasRunning -> nativeString("Working")
       else -> null
     }
-  val quiet =
-    agentStatus?.note
-      ?: nativeString("Current thread").takeIf { hidden.containsCurrent }
-      ?: sessionSourceLabel(session.key)
+  val containsCurrent = nativeString("Current thread").takeIf { hidden.containsCurrent }
+  val quiet = agentStatus?.note ?: containsCurrent ?: sessionSourceLabel(session.key)
   return ClawSessionRowState(
     title = sessionPresentationTitle(session) { nativeString("Main thread") },
     time = if (wake != null) null else (session.lastActivityAt ?: session.updatedAtMs)?.let { relativeSessionTime(it, nowMs) } ?: nativeString("now"),
@@ -775,6 +796,7 @@ internal fun sessionRowState(
     failure = failure?.let(::line),
     channel = wake ?: quiet.takeIf { !compact },
     unread = nativeString("Unread").takeIf { session.unread == true || hidden.hasUnread },
+    containsCurrent = containsCurrent,
   )
 }
 

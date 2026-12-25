@@ -49,6 +49,8 @@ internal data class ClawSessionRowState(
   val failure: String? = null,
   val channel: String? = null,
   val unread: String? = null,
+  /** Says the open thread is folded inside this row. It has its own mark, so no layout or other status can hide it. */
+  val containsCurrent: String? = null,
 ) {
   val slot: ClawSessionSlot?
     get() =
@@ -65,7 +67,7 @@ internal data class ClawSessionRowState(
 
   val unseenStatus: String?
     get() =
-      listOfNotNull(attention, failure, working, unread)
+      listOfNotNull(attention, failure, containsCurrent, working, unread)
         .filter { it != detail }
         .joinToString(", ")
         .ifEmpty { null }
@@ -146,6 +148,10 @@ internal fun ClawSessionRow(
           overflow = TextOverflow.Ellipsis,
         )
       }
+    }
+    if (state.containsCurrent != null) {
+      // The row's state description, or its second line, already says this.
+      ClawIcon(ClawIcons.Chat, contentDescription = null, modifier = Modifier.testTag("claw-session-contains-current"), size = 16.dp, tint = colors.text)
     }
     if (state.time != null) {
       Text(

@@ -1,24 +1,11 @@
 package ai.openclaw.app.ui
 
-import ai.openclaw.app.AndroidScreenshotFixture
-import ai.openclaw.app.AndroidScreenshotScene
-import ai.openclaw.app.MainViewModel
-import ai.openclaw.app.NodeApp
-import ai.openclaw.app.NodeRuntime
-import ai.openclaw.app.NodeRuntimeMode
-import ai.openclaw.app.SecurePrefs
-import ai.openclaw.app.bindNodeRuntimeTestFixture
 import ai.openclaw.app.chat.ChatController
-import ai.openclaw.app.closeNodeRuntimeTestFixture
-import ai.openclaw.app.i18n.NativeStringResources
-import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.sessions.SessionViewOptions
-import android.content.Context
-import android.provider.Settings
 import android.view.inspector.WindowInspector
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.TouchInjectionScope
@@ -33,8 +20,6 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -42,31 +27,26 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
-import androidx.core.os.LocaleListCompat
-import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.ViewModelStore
+import androidx.compose.ui.text.TextLayoutResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w1000dp-h1000dp-mdpi")
-class SessionsLayoutAccessibilityTest {
-  @get:Rule
-  val composeRule = createComposeRule()
-
+class SessionsLayoutAccessibilityTest : ThreadsScreenTestBase() {
   @Test
   fun layoutAndSortLiveInTheFilterSheetAndStayIndependentAcrossRestoration() =
     withThreads { restoration, model, _ ->
@@ -290,6 +270,11 @@ class SessionsLayoutAccessibilityTest {
         composeRule.onNodeWithText("No threads yet").assertIsDisplayed()
         row.assertDoesNotExist()
       }
+      // An empty list has nothing to hold still, so a thread arriving under a touch shows at once.
+      composeRule.onRoot().performTouchInput { down(Offset(centerX, height - 20f)) }
+      publish("$snoozed,$last")
+      composeRule.onNodeWithText("Last chat").assertIsDisplayed()
+      composeRule.onRoot().performTouchInput { cancel() }
     }
 
   @Test
@@ -358,28 +343,121 @@ class SessionsLayoutAccessibilityTest {
       composeRule.onNodeWithText("Oddly keyed chat").assertIsDisplayed()
     }
 
-  /** Answers the roster read with the given rows, which must include the open chat, and waits for exactly those. */
-  private fun rosterPublisher(
-    model: MainViewModel,
-    runtime: NodeRuntime,
-  ): (String) -> Unit {
-    val controller = ReflectionHelpers.getField<ChatController>(runtime, "chat")
-    val original = ReflectionHelpers.getField<suspend (String, String?) -> String>(controller, "requestGateway")
-    val rows = AtomicReference("")
-    val request: suspend (String, String?) -> String = { method, params -> if (method == "sessions.list") """{"sessions":[${rows.get()}]}""" else original(method, params) }
-    ReflectionHelpers.setField(controller, "requestGateway", request)
-    return { next ->
-      rows.set(next)
-      val expected = Regex("\"key\":\"([^\"]+)\"").findAll(next).map { it.groupValues[1] }.toSet()
-      composeRule.runOnIdle { model.refreshChatSessions(limit = 200) }
-      composeRule.waitUntil {
-        composeRule.runOnIdle {
-          model.chatSessions.value
-            .map { it.key }
-            .toSet() == expected
-        }
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun rowsThatGrowAboveTheFingerWaitForRelease() = verifyGrowingRowsWaitForRelease(fontScale = 1f)
+
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun rowsThatGrowAboveTheFingerWaitForReleaseAtTwiceTheTextSize() = verifyGrowingRowsWaitForRelease(fontScale = 2f)
+
+  private fun verifyGrowingRowsWaitForRelease(fontScale: Float) {
+    var opened = 0
+    withThreads(onOpenChat = { opened++ }, fontScale = fontScale) { _, model, runtime ->
+      fun roster(
+        starting: String = "",
+        failing: String = "",
+      ) = """{"key":"agent:main:starting","agentId":"main","label":"Starting chat","updatedAt":9$starting},
+          {"key":"agent:main:failing","agentId":"main","label":"Failing chat","updatedAt":8$failing},
+          {"key":"agent:main:asking","agentId":"main","label":"Asking chat","updatedAt":7},
+          {"key":"agent:main:touched","agentId":"main","label":"Touched chat","updatedAt":6},
+          {"key":"agent:main:node-screenshot","agentId":"main","label":"Below chat","updatedAt":5}"""
+
+      fun bounds(label: String) = composeRule.onNode(hasText(label) and hasClickAction()).fetchSemanticsNode().boundsInRoot
+      val labels = listOf("Starting chat", "Failing chat", "Asking chat", "Touched chat", "Below chat")
+      val publish = rosterPublisher(model, runtime)
+      publish(roster())
+      val shown = labels.map(::bounds)
+      assertEquals(shown.sortedBy { it.top }, shown)
+
+      composeRule.onNode(hasText("Touched chat") and hasClickAction()).performTouchInput { down(center) }
+      publish(roster(starting = ""","status":"running","hasActiveRun":true""", failing = ""","status":"failed","unread":true"""))
+      assertEquals("A new run or failure must not move the touched row", shown, labels.map(::bounds))
+      askIn(runtime, "agent:main:asking")
+      assertEquals("A new question must not move the touched row", shown, labels.map(::bounds))
+      for (update in listOf("Working", "Failed", "Waiting for answer", "Needs you")) composeRule.onNodeWithText(update).assertDoesNotExist()
+
+      composeRule.onNode(hasText("Touched chat") and hasClickAction()).performTouchInput { cancel() }
+      composeRule.onNodeWithText("Needs you").assertIsDisplayed()
+      for ((label, update) in listOf("Starting chat" to "Working", "Failing chat" to "Failed", "Asking chat" to "Waiting for answer")) {
+        composeRule.onNode(hasText(label) and hasText(update) and hasClickAction()).assertIsDisplayed()
+        assertTrue("$label gains its second line on release", bounds(label).height > shown.first().height)
+      }
+      val settled = listOf("Failing chat", "Asking chat", "Starting chat", "Touched chat", "Below chat").map { bounds(it).top }
+      assertEquals(settled.sorted(), settled)
+
+      // A tap that spans an update still opens the row it landed on.
+      composeRule.onNode(hasText("Touched chat") and hasClickAction()).performTouchInput { down(center) }
+      publish(roster())
+      composeRule.onNode(hasText("Touched chat") and hasClickAction()).performTouchInput { up() }
+      composeRule.runOnIdle {
+        assertEquals(1, opened)
+        assertEquals("agent:main:touched", model.chatSessionKey.value)
       }
     }
+  }
+
+  @Test
+  @Config(sdk = [34], qualifiers = "w640dp-h360dp-mdpi")
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun retryStaysWholeAndReachableInAShortWindowWithLargeText() =
+    withThreads(fontScale = 2f) { _, model, runtime ->
+      val controller = ReflectionHelpers.getField<ChatController>(runtime, "chat")
+      val original = ReflectionHelpers.getField<suspend (String, String, String?) -> String>(controller, "requestGatewayForGateway")
+      val offline = AtomicBoolean(true)
+      val request: suspend (String, String, String?) -> String = { gateway, method, params ->
+        when {
+          method != "sessions.list" || params?.contains("\"archived\":true") != true -> original(gateway, method, params)
+          offline.get() -> error("offline")
+          else -> """{"sessions":[{"key":"agent:main:old","agentId":"main","label":"Recovered chat","updatedAt":1,"archived":true}]}"""
+        }
+      }
+      ReflectionHelpers.setField(controller, "requestGatewayForGateway", request)
+      composeRule.runOnIdle { model.setSessionViewOptions(SessionViewOptions(status = SessionFilter.Archived)) }
+      composeRule.waitUntil(5_000) { composeRule.onAllNodesWithText("Threads unavailable").fetchSemanticsNodes().isNotEmpty() }
+
+      offline.set(false)
+      useRecoveryAction("Retry", explanation = listOf("Threads unavailable", "Check the Gateway connection and try again."))
+      composeRule.waitUntil(5_000) { composeRule.onAllNodesWithText("Recovered chat").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+  @Test
+  @Config(sdk = [34], qualifiers = "w640dp-h360dp-mdpi")
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun resetFiltersStaysWholeAndReachableInAShortWindowWithLargeText() =
+    withThreads(fontScale = 2f) { _, model, _ ->
+      composeRule.runOnIdle { model.setSessionViewOptions(SessionViewOptions(status = SessionFilter.Snoozed)) }
+      useRecoveryAction("Reset filters", explanation = listOf("No snoozed threads", "Snoozed threads will show up here."))
+      composeRule.runOnIdle { assertEquals(SessionViewOptions(), model.sessionViewOptions.value) }
+    }
+
+  /** Scrolls to an empty state's action as a person would, checks nothing in the panel is cut off, then taps it. */
+  private fun useRecoveryAction(
+    label: String,
+    explanation: List<String>,
+  ) {
+    for (text in explanation + label) {
+      val layouts = mutableListOf<TextLayoutResult>()
+      composeRule.onNodeWithText(text, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+      assertFalse("$text is cut off", layouts.single().didOverflowHeight)
+      assertEquals(
+        2f,
+        layouts
+          .single()
+          .layoutInput.density.fontScale,
+        0f,
+      )
+    }
+    composeRule.onNode(hasScrollToNodeAction()).performTouchInput { repeat(3) { swipeUp() } }
+    composeRule.waitForIdle()
+    val action = composeRule.onNode(hasText(label) and hasClickAction()).assertIsDisplayed()
+    val node = action.fetchSemanticsNode()
+    val visible = node.boundsInRoot
+    assertTrue("$label target is ${node.size}", node.size.width >= 48 && node.size.height >= 48)
+    assertEquals("$label is fully inside the window", node.size.height.toFloat(), visible.height, 0.5f)
+    val newChat = composeRule.onNodeWithTag("threads-new-chat").fetchSemanticsNode().boundsInRoot
+    assertTrue("$label ends at ${visible.bottom}, New chat starts at ${newChat.top}", visible.bottom <= newChat.top)
+    action.performClick()
   }
 
   private fun left(title: String): Float =
@@ -387,51 +465,4 @@ class SessionsLayoutAccessibilityTest {
       .onNodeWithText(title, useUnmergedTree = true)
       .fetchSemanticsNode()
       .boundsInRoot.left
-
-  private fun withThreads(
-    showSidebarButton: Boolean = false,
-    onOpenChat: () -> Unit = {},
-    verify: (StateRestorationTester, MainViewModel, NodeRuntime) -> Unit,
-  ) {
-    val app = RuntimeEnvironment.getApplication() as NodeApp
-    val previousRuntime = app.peekRuntime()
-    val previousScale = Settings.Global.getString(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
-    val prefs = SecurePrefs(app, app.getSharedPreferences("layout-state-${UUID.randomUUID()}", Context.MODE_PRIVATE))
-    AndroidScreenshotFixture.configure(AndroidScreenshotScene.Home)
-    val runtime = NodeRuntime(app, prefs, NodeRuntimeMode.ScreenshotFixture)
-    val models = ViewModelStore()
-    val mounted = mutableStateOf(true)
-    NativeStringResources.install(app)
-    NativeStringResources.setApplicationLocales(LocaleListCompat.forLanguageTags("en"))
-    try {
-      Settings.Global.putFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
-      bindNodeRuntimeTestFixture(app, runtime)
-      val model = MainViewModel(app, prefs, SavedStateHandle())
-      models.put("layout-state", model)
-      model.enterScreenshotFixtureMode(AndroidScreenshotScene.Home)
-      val restoration = StateRestorationTester(composeRule)
-      restoration.setContent {
-        if (mounted.value) {
-          ClawDesignTheme {
-            SessionsScreen(model, showSidebarButton = showSidebarButton, onOpenSidebar = {}, onOpenChat = onOpenChat)
-          }
-        }
-      }
-      verify(restoration, model, runtime)
-    } finally {
-      try {
-        composeRule.runOnIdle { mounted.value = false }
-      } finally {
-        models.clear()
-        try {
-          closeNodeRuntimeTestFixture(runtime)
-        } finally {
-          bindNodeRuntimeTestFixture(app, previousRuntime)
-          Settings.Global.putString(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, previousScale)
-          NativeStringResources.setApplicationLocales(LocaleListCompat.getEmptyLocaleList())
-          AndroidScreenshotFixture.configure(AndroidScreenshotScene.Home)
-        }
-      }
-    }
-  }
 }

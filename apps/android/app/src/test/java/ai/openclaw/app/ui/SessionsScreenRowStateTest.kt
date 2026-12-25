@@ -52,12 +52,20 @@ class SessionsScreenRowStateTest {
 
   @Test
   fun aCollapsedParentSpeaksForTheChildrenItHides() {
-    val hidden = SessionDescendantState(hasRunning = true, hasUnread = true, hasFailure = true, hasAttention = true)
-    val collapsed = state(session(), hidden, hasChildren = true, expanded = false)
-    assertEquals("Needs attention", collapsed.detail)
-    assertEquals("Thread failed, Working, Unread", collapsed.unseenStatus)
-    assertNull(state(session(), hidden, hasChildren = true, expanded = true).slot)
-    assertEquals("Current thread", state(session(), SessionDescendantState(containsCurrent = true), hasChildren = true, expanded = false).detail)
+    val hidden = SessionDescendantState(containsCurrent = true, hasRunning = true, hasUnread = true, hasFailure = true, hasAttention = true)
+    val current = SessionDescendantState(containsCurrent = true)
+    for (compact in listOf(false, true)) {
+      val collapsed = state(session(), hidden, hasChildren = true, expanded = false, compact = compact)
+      assertEquals("Needs attention", collapsed.detail)
+      assertEquals("Thread failed, Current thread, Working, Unread", collapsed.unseenStatus)
+      assertEquals("Current thread", collapsed.containsCurrent)
+      val expanded = state(session(), hidden, hasChildren = true, expanded = true, compact = compact)
+      assertEquals(listOf(null, null, null, null), listOf(expanded.detail, expanded.unseenStatus, expanded.containsCurrent, expanded.slot))
+      // With nothing else to report it is said once: on the second line, or for TalkBack alone when Compact has none.
+      val quiet = state(session(), current, hasChildren = true, expanded = false, compact = compact)
+      assertEquals("Current thread", quiet.containsCurrent)
+      assertEquals("Current thread".takeIf { !compact } to "Current thread".takeIf { compact }, quiet.detail to quiet.unseenStatus)
+    }
     // A running child that has not loaded has no row of its own.
     assertEquals(ClawSessionSlot.Working, state(session(), SessionDescendantState(hasRunning = true)).slot)
   }
