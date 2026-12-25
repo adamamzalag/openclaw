@@ -12,6 +12,7 @@ import ai.openclaw.app.ui.design.ClawGroupedCard
 import ai.openclaw.app.ui.design.ClawGroupedRow
 import ai.openclaw.app.ui.design.ClawGroupedSelectionRow
 import ai.openclaw.app.ui.design.ClawGroupedSwitchRow
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTextField
 import ai.openclaw.app.ui.design.ClawTheme
 import android.content.Context
@@ -141,6 +142,7 @@ private fun ChatNotificationDeliveryPanel(
     ClawGroupedSwitchRow(
       title = nativeString("Compact notification previews"),
       subtitle = nativeString("Show a short plain-text brief instead of raw reply text."),
+      icon = ClawIcons.Sparkles,
       checked = preferences.compactPreviewsEnabled,
       enabled = preferences.enabled,
       onCheckedChange = { checked -> edit { it.copy(compactPreviewsEnabled = checked) } },

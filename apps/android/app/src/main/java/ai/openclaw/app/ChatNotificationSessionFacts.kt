@@ -27,7 +27,11 @@ internal data class NotificationSession(
   val lastRunId: String? = null,
   val startedAt: Long? = null,
   val lastReadAt: Long? = null,
+  val activityBrief: String? = null,
+  val worker: Boolean = false,
 ) {
+  fun briefFor(runId: String): String? = activityBrief?.takeIf { lastRunId == runId && unread == true }
+
   val isRead: Boolean get() = unread == false && markedUnreadAt == null
 
   /** A command reply, which has no run of its own, looks the same as a missed newer run, so both count. */
@@ -90,7 +94,8 @@ internal class NotificationConnection(
     try {
       withTimeoutOrNull(3_000) {
         val silenceWorkers = replyPreferences?.helperWorkerAlertsEnabled == false
-        val result = lookupPages(owner, silenceWorkers, involvingMe = true)
+        val includeBrief = replyPreferences?.compactPreviewsEnabled == true && lease.supportsMethod("sessions.activitySummary.ensure")
+        val result = lookupPages(owner, silenceWorkers, involvingMe = true, includeBrief = includeBrief)
         if (result == NotificationSessionLookup.ConfirmedHiddenOrExcluded && silenceWorkers && replyPreferences.sessionScope == ChatNotificationSessionScope.All) {
           lookupPages(owner, silenceWorkers = true, involvingMe = false)
         } else {
@@ -106,6 +111,7 @@ internal class NotificationConnection(
     owner: ChatComposerOwner,
     silenceWorkers: Boolean,
     involvingMe: Boolean,
+    includeBrief: Boolean = false,
   ): NotificationSessionLookup {
     if (isIncognitoChatSessionKey(owner.sessionKey)) return NotificationSessionLookup.Incognito
     if (owner.gatewayStableId != lease.endpointStableId || !owner.routingVerified) return NotificationSessionLookup.AgentMismatch
@@ -121,6 +127,7 @@ internal class NotificationConnection(
           put("limit", 100)
           put("offset", offset)
           put("involvingMe", involvingMe)
+          if (includeBrief) put("includeActivitySummary", true)
         }
       val response = lease.request("sessions.list", params.toString(), 3_000)
       if (!isCurrent()) return NotificationSessionLookup.Unavailable
@@ -231,7 +238,21 @@ private fun JsonObject.sessionSnapshot(owner: ChatComposerOwner): NotificationSe
     lastRunId = nonBlankString("lastRunId"),
     startedAt = number("startedAt")?.longOrNull,
     lastReadAt = number("lastReadAt")?.longOrNull,
+    activityBrief = notificationActivityBrief(),
+    worker = isWorker(),
   )
+}
+
+private fun JsonObject.notificationActivityBrief(): String? {
+  val recap = get("activitySummary").asObjectOrNull() ?: return null
+  if (recap["state"] != JsonPrimitive("current") || get("unread") != JsonPrimitive(true)) return null
+  if (get("hiddenFromInvolvingMe") != JsonPrimitive(false) || ("incognito" in this && get("incognito") != JsonPrimitive(false))) return null
+  if (get("status") != JsonPrimitive("done") || get("hasActiveRun") == JsonPrimitive(true)) return null
+  if (get("lastRunId").asJsonStringOrNull().isNullOrBlank()) return null
+  val ended = number("endedAt")?.longOrNull ?: return null
+  val updated = recap.number("updatedAt")?.longOrNull ?: return null
+  if (ended <= 0 || updated < ended) return null
+  return recap["text"].asJsonStringOrNull()?.let(NotificationBriefFormatter::activityBrief)
 }
 
 private fun JsonObject.notificationRunSummary(): NotificationRunSummary? {

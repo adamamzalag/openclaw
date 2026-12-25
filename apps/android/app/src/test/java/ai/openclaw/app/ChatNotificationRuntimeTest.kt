@@ -504,6 +504,43 @@ class ChatNotificationRuntimeTest {
     }
 
   @Test
+  fun onlyFreshMatchingRecapsReplaceCompactReplyText() =
+    withRuntime {
+      connect(setOf("agents.list", "users.self", "sessions.list", "sessions.activitySummary.ensure"))
+      awaitViewer("adam")
+      val answer = respond
+      var recap = ""
+      respond = { request ->
+        if (request.isFactsLookup() && request.params["includeActivitySummary"] == JsonPrimitive(true)) {
+          """{"sessions":[{"key":"agent:main:adam","agentId":"main","sessionId":"s","hiddenFromInvolvingMe":false,"unread":true,"status":"done","endedAt":40,$recap}]}"""
+        } else {
+          answer(request)
+        }
+      }
+      val cases =
+        listOf(
+          """{"state":"current","updatedAt":41,"text":"Review ready"}""",
+          """{"state":"stale","updatedAt":41,"text":"Old"}""",
+          """{"state":"updating","updatedAt":41,"text":"Pending"}""",
+          """{"state":"unavailable","updatedAt":41,"text":"Failed"}""",
+          """{"state":"current","updatedAt":39,"text":"Too early"}""",
+          """{"state":"current","updatedAt":41,"text":"\u0001 \t"}""",
+          """{"state":"current","updatedAt":41,"text":42}""",
+          "null",
+        )
+      cases.forEachIndexed { index, summary ->
+        recap = """"lastRunId":"run-**Reply $index**","activitySummary":$summary"""
+        finishReply("agent:main:adam", "**Reply $index**")
+        awaitReplyQueue()
+        assertEquals(listOf(if (index == 0) "Review ready" else "Reply $index"), postedReplies())
+      }
+      recap = """"lastRunId":"older","activitySummary":${cases.first()}"""
+      finishReply("agent:main:adam", "**Latest**")
+      awaitReplyQueue()
+      assertEquals(listOf("Latest"), postedReplies())
+    }
+
+  @Test
   fun disconnectFallbackStaysSilentWhenChatIsMutedDuringFactsLookup() =
     withRuntime {
       connect()
