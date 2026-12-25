@@ -367,12 +367,6 @@ internal object ClawIcons {
 
   val Reply: ImageVector by outline("Reply", "M20 18v-2a4 4 0 0 0-4-4H4M9 17l-5-5 5-5", autoMirror = true)
 
-  val Share: ImageVector by outline("Share", "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13")
-
-  val Refresh: ImageVector by outline("RotateCw", "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5")
-
-  val History: ImageVector by outline("History", "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2")
-
   val Fork: ImageVector by outline(
     "GitBranch",
     "M6 3v12M18 9a9 9 0 0 1-9 9",

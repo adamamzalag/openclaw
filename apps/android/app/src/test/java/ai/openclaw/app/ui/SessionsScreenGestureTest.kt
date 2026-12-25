@@ -373,6 +373,7 @@ class SessionsScreenGestureTest {
   }
 
   private fun showSidebar() {
+    prefs.setSidebarRecentExpanded(false)
     render(scale = 0f) {
       val sessions by model.chatSessions.collectAsState()
       OpenClawSidebar(
