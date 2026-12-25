@@ -15,7 +15,7 @@ import ai.openclaw.app.ui.design.hairlineOn
 import ai.openclaw.app.ui.design.rememberClawSheetController
 import ai.openclaw.app.ui.design.rowBackground
 import ai.openclaw.app.ui.design.selection
-import ai.openclaw.app.ui.design.selectionMarker
+import ai.openclaw.app.ui.design.selectionMarkerOn
 import ai.openclaw.app.ui.design.sessionColorStripe
 import ai.openclaw.app.ui.design.sheetScrim
 import androidx.compose.foundation.background
@@ -236,6 +236,7 @@ private fun GatewayPickerSheet(
               items(visible, key = GatewayRegistryEntry::stableId) { entry ->
                 val selected = entry.stableId == focusedStableId
                 val background = colors.rowBackground(colors.surfaceRaised, selected)
+                val marker = colors.selectionMarkerOn(background)
                 val caption = colors.captionColorOn(background)
                 Row(
                   modifier =
@@ -244,7 +245,7 @@ private fun GatewayPickerSheet(
                       .fillMaxWidth()
                       .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
                       .background(if (selected) colors.selection else Color.Transparent)
-                      .sessionColorStripe(colors.selectionMarker.takeIf { selected })
+                      .sessionColorStripe(marker.takeIf { selected })
                       .selectable(selected = selected, enabled = selectionEnabled, role = Role.RadioButton) { onSelect(entry.stableId) }
                       .semantics { if (selected) stateDescription = gatewayStatusLabel(connection) }
                       .heightIn(min = 64.dp)
@@ -260,7 +261,7 @@ private fun GatewayPickerSheet(
                       GatewayStatus(connection, caption)
                     }
                   }
-                  if (selected) ClawIcon(ClawIcons.Check, contentDescription = null, tint = colors.selectionMarker)
+                  if (selected) ClawIcon(ClawIcons.Check, contentDescription = null, tint = marker)
                 }
               }
               if (scrollControls) item(key = "manage") { manage() }

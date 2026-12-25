@@ -41,7 +41,7 @@ import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawSheetController
 import ai.openclaw.app.ui.design.rowBackground
 import ai.openclaw.app.ui.design.selection
-import ai.openclaw.app.ui.design.selectionMarker
+import ai.openclaw.app.ui.design.selectionMarkerOn
 import ai.openclaw.app.ui.design.sessionColorStripe
 import ai.openclaw.app.ui.design.sessionRowNeedsDivider
 import ai.openclaw.app.ui.design.tabularNumerals
@@ -390,7 +390,7 @@ internal fun sidebarPalette(colors: ClawColors): SidebarPalette {
     text = colors.text,
     muted = colors.captionColorOn(surface),
     selectedMuted = colors.captionColorOn(selected),
-    selectionMarker = colors.selectionMarker,
+    selectionMarker = colors.selectionMarkerOn(surface, selected),
     selectedInk = colors.accentInkOn(selected),
     hairline = colors.hairlineOn(surface),
   )

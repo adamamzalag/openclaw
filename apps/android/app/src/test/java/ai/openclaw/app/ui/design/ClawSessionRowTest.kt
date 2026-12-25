@@ -1,6 +1,7 @@
 package ai.openclaw.app.ui.design
 
 import ai.openclaw.app.AppearanceThemeFamily
+import ai.openclaw.app.appearanceAccentPalette
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.mutableStateOf
@@ -235,6 +236,29 @@ class ClawSessionRowTest {
     assertEquals(listOf("Pin", "Archive"), actions.map { it.label })
     composeRule.runOnIdle { actions.forEach { assertTrue(it.action()) } }
     assertEquals(listOf("open", "menu", "pin", "archive"), events)
+  }
+
+  @Test
+  fun selectionMarkerKeepsContrastAcrossPalettesAndCustomAccents() {
+    val accents = listOf<Long?>(null, 0xFFFFC233L, 0xFFFFFFFFL, 0xFF000000L) + appearanceAccentPalette
+    for (family in AppearanceThemeFamily.entries) {
+      for (dark in listOf(false, true)) {
+        for (accent in accents) {
+          val colors = clawColorsForTheme(dark = dark, family = family, accentArgb = accent)
+          for (surface in listOf(colors.canvas, colors.surface, colors.surfaceRaised)) {
+            val selectedBg = colors.rowBackground(surface, selected = true)
+            val marker = colors.selectionMarkerOn(surface, selectedBg)
+            for (bg in listOf(surface, selectedBg)) {
+              val ratio = contrastRatio(marker, bg)
+              assertTrue("${family.rawValue} dark=$dark accent=$accent marker is $ratio:1", ratio >= 3f)
+            }
+            if (contrastRatio(colors.selectionMarker, surface) >= 3f && contrastRatio(colors.selectionMarker, selectedBg) >= 3f) {
+              assertEquals(colors.selectionMarker, marker)
+            }
+          }
+        }
+      }
+    }
   }
 
   private fun show(vararg states: ClawSessionRowState) {

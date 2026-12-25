@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -133,6 +134,7 @@ internal fun ClawSessionRow(
 ) {
   val colors = ClawTheme.colors
   val background = colors.rowBackground(surface, state.selected)
+  val marker = colors.selectionMarkerOn(background)
   val caption = colors.captionColorOn(background)
   val detail = state.detail
   Row(
@@ -143,10 +145,10 @@ internal fun ClawSessionRow(
         .padding(horizontal = edgeInset)
         .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
         .background(if (state.selected) colors.selection else Color.Transparent)
-        .sessionColorStripe(stripeColor ?: colors.selectionMarker.takeIf { state.selected })
+        .sessionColorStripe(stripeColor ?: marker.takeIf { state.selected })
         .combinedClickable(
           interactionSource = null,
-          indication = ripple(color = colors.selectionMarker),
+          indication = ripple(color = marker),
           role = Role.Button,
           onLongClickLabel = longClickLabel,
           onLongClick = onLongClick,
@@ -199,7 +201,7 @@ internal fun ClawSessionRow(
       ClawIcon(ClawIcons.Chat, contentDescription = null, modifier = Modifier.testTag("claw-session-contains-current"), size = 16.dp, tint = colors.text)
     }
     // Status sits before the time, so every time ends on the row's edge.
-    state.slot?.let { SessionSlot(it) }
+    state.slot?.let { SessionSlot(it, marker) }
     if (state.time != null) {
       Text(
         text = state.time,
@@ -211,8 +213,22 @@ internal fun ClawSessionRow(
   }
 }
 
+/** Keeps accent markers (selection bar, working spinner, unread dot) at >= 3:1 against the supplied row background(s). */
+internal fun ClawColors.selectionMarkerOn(
+  background: Color,
+  secondaryBackground: Color? = null,
+): Color {
+  val tones = sequenceOf(selectionMarker, accentBorder) + (1..9).asSequence().map { step -> lerp(selectionMarker, text, step / 10f) }
+  return tones.firstOrNull { tone ->
+    contrastRatio(tone, background) >= 3f && (secondaryBackground == null || contrastRatio(tone, secondaryBackground) >= 3f)
+  } ?: text
+}
+
 @Composable
-private fun SessionSlot(slot: ClawSessionSlot) {
+private fun SessionSlot(
+  slot: ClawSessionSlot,
+  marker: Color,
+) {
   val colors = ClawTheme.colors
   Box(
     modifier = Modifier.size(16.dp).clearAndSetSemantics { },
@@ -223,7 +239,7 @@ private fun SessionSlot(slot: ClawSessionSlot) {
       ClawSessionSlot.Working -> {
         CircularProgressIndicator(
           modifier = tag.size(14.dp),
-          color = colors.selectionMarker,
+          color = marker,
           strokeWidth = 1.67.dp,
           trackColor = Color.Transparent,
         )
@@ -238,7 +254,7 @@ private fun SessionSlot(slot: ClawSessionSlot) {
       }
 
       ClawSessionSlot.Unread -> {
-        ClawStatusDot(colors.accent, modifier = tag)
+        ClawStatusDot(marker, modifier = tag)
       }
     }
   }

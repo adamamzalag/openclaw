@@ -419,7 +419,7 @@ internal fun SidebarSessionActivityIndicator(
           Modifier
             .size(8.dp)
             .clip(CircleShape)
-            .background(ClawTheme.colors.accent)
+            .background(palette.selectionMarker)
             .clearAndSetSemantics { stateDescription = nativeString("Needs attention") },
       )
     }
