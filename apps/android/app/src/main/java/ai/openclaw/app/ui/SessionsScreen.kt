@@ -291,9 +291,6 @@ internal fun SessionsScreen(
         )
         ClawCircleIconButton(icon = ClawIcons.FolderPlus, contentDescription = nativeString("New folder"), onClick = folders.create)
         SessionFilterButton(options, viewModel::setSessionViewOptions) {
-          Choices(nativeString("Search threads"), searchVisible, listOf(false to nativeString("Off"), true to nativeString("On"))) {
-            if (it) searchVisible = true else closeSearch()
-          }
           Choices(
             nativeString("Layout"),
             compactLayout,

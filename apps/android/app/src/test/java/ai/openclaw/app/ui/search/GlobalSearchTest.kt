@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -44,12 +45,13 @@ class GlobalSearchTest {
 
   private fun render(
     scale: Float = 1f,
+    threads: List<ChatSessionEntry> = listOf(chat, chat.copy(key = "old", label = "Release archive", archived = true)),
     search: suspend (String, Long, String) -> SessionSearchResult = { _, _, _ -> SessionSearchResult() },
   ) {
     ui.setContent {
       DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(scale)) {
         ClawDesignTheme {
-          GlobalSearch(listOf(chat, chat.copy(key = "old", label = "Release archive", archived = true)), gateway.value, revision.value, true, false, "Ready", search, {}, {}, { key, agent -> opened = key to agent })
+          GlobalSearch(threads, gateway.value, revision.value, true, false, "Ready", search, {}, {}, { key, agent -> opened = key to agent })
         }
       }
     }
@@ -92,6 +94,47 @@ class GlobalSearchTest {
     chip("All").performScrollTo().performClick()
     ui.onNodeWithText("Release notes").assertIsDisplayed()
     ui.onNodeWithText("release message").assertIsDisplayed()
+  }
+
+  @Test
+  fun threadRowsAddASecondLineOnlyForRealInformation() {
+    val plain = chat.copy(key = "agent:main:plain", label = "Release plain")
+    render(
+      threads =
+        listOf(
+          plain,
+          plain.copy(key = "agent:main:filed", label = "Release filed", category = "Work"),
+          plain.copy(key = "agent:main:discord:channel:1", label = "Release channel"),
+          plain.copy(key = "agent:main:slack:channel:1", label = "Release both", category = "Launch"),
+          plain.copy(key = "agent:main:busy", label = "Release busy", category = "Work", status = "running", hasActiveRun = true),
+        ),
+    ) { _, _, _ -> SessionSearchResult(listOf(SessionSearchHit(plain.copy(key = "agent:main:old", displayName = "Release old", archived = true), "the release shipped"))) }
+
+    fun lines(title: String) =
+      ui
+        .onNode(hasText(title) and hasClickAction())
+        .fetchSemanticsNode()
+        .config[SemanticsProperties.Text]
+        .map { it.text }
+
+    fun assertRows() {
+      assertEquals(listOf("Release plain"), lines("Release plain"))
+      assertEquals(listOf("Release filed", "Work"), lines("Release filed"))
+      assertEquals(listOf("Release channel", "Discord"), lines("Release channel"))
+      assertEquals(listOf("Release both", "Launch · Slack"), lines("Release both"))
+      assertEquals(listOf("Release busy", "Assistant working"), lines("Release busy"))
+      ui.onNode(hasText("OpenClaw thread", substring = true), useUnmergedTree = true).assertDoesNotExist()
+      ui.onNode(hasText("OpenClaw"), useUnmergedTree = true).assertDoesNotExist()
+    }
+    assertRows()
+    chip("Threads").performClick()
+    type("release")
+    ui.mainClock.advanceTimeBy(400)
+    assertRows()
+    chip("Messages").performClick()
+    ui.mainClock.advanceTimeBy(400)
+    assertEquals(listOf("Release old", "the release shipped", "Archived"), lines("Release old"))
+    ui.onNode(hasText("OpenClaw thread", substring = true), useUnmergedTree = true).assertDoesNotExist()
   }
 
   @Test

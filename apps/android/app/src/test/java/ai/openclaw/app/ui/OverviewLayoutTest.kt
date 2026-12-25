@@ -32,7 +32,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -264,6 +266,11 @@ class OverviewLayoutTest {
     composeRule.onNodeWithTag("search-results").assertIsDisplayed()
     composeRule.onNodeWithContentDescription("Close search").performClick()
     composeRule.onNodeWithText("All threads").performScrollTo().performClick()
+    // The header owns search, so the filter sheet does not repeat it.
+    composeRule.onNode(hasContentDescription("Filter and sort") and !hasAnyAncestor(hasTestTag("sidebar-drawer"))).performClick()
+    composeRule.onNodeWithText("Group by").assertIsDisplayed()
+    for (gone in listOf("Search threads", "Off", "On")) composeRule.onNodeWithText(gone).assertDoesNotExist()
+    composeRule.onNodeWithText("Done").performClick()
     composeRule.onNodeWithTag("threads-search-toggle").assertIsDisplayed().performClick()
     composeRule.onNodeWithTag("search-results").assertIsDisplayed()
   }

@@ -256,7 +256,7 @@ private fun RowScope.Control(
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    Box(Modifier.size(60.dp).background(if (selected == true) colors.text else colors.fill, CircleShape), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(60.dp).background(if (selected == true) colors.text else colors.fill, CircleShape).testTag("talk-control-circle"), contentAlignment = Alignment.Center) {
       ClawIcon(icon, null, size = 24.dp, tint = if (selected == true) colors.canvas else colors.text)
     }
     Text(label, style = ClawTheme.type.rowCaption, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)

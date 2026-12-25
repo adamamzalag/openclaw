@@ -1,15 +1,21 @@
 package ai.openclaw.app.ui.talk
 
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.design.clawColorsForTheme
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -17,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -24,6 +31,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "en-rUS-w360dp-h800dp-mdpi")
@@ -65,6 +73,59 @@ class TalkFullScreenTest {
         assertEquals(1, layout.lineCount)
         assertTrue(label, !layout.isLineEllipsized(0))
       }
+    }
+  }
+
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun everyControlRendersAtItsSizeWithoutOverlap() = verifyLayout()
+
+  @Test
+  @Config(qualifiers = "en-rUS-w412dp-h915dp-mdpi")
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun everyControlRendersAtItsSizeWithoutOverlapOnALargePhone() = verifyLayout()
+
+  private fun verifyLayout() {
+    val dark = mutableStateOf(true)
+    val words = "The drawer and Threads changes are in. Next I will check search on the phone."
+    ui.setContent {
+      ClawDesignTheme(dark = dark.value) {
+        TalkFullScreen("Android v3 Visual Redesign", SystemClock.elapsedRealtime() - 134_000, TalkState.Speaking, words, true, {}, {}, {}, {}, {})
+      }
+    }
+    for (mode in listOf(true, false)) {
+      ui.runOnIdle { dark.value = mode }
+      val screen = ui.onNodeWithTag("talk-full-screen").fetchSemanticsNode().boundsInRoot
+      val parts =
+        mapOf(
+          "title" to ui.onNodeWithText("Android v3 Visual Redesign"),
+          "time" to ui.onNodeWithTag("talk-time"),
+          "Show chat" to ui.onNodeWithText("Show chat").assertHasClickAction(),
+          "waveform" to ui.onNode(hasTestTag("talk-wave") or hasTestTag("talk-wave-static")),
+          "state" to ui.onNodeWithText("Speaking"),
+          "last words" to ui.onNodeWithText(words),
+          "Mute" to ui.onNodeWithText("Mute").assertHasClickAction(),
+          "Speaker" to ui.onNodeWithText("Speaker").assertHasClickAction().assertIsOn(),
+          "Camera" to ui.onNodeWithText("Camera").assertHasClickAction(),
+          "End" to ui.onNodeWithContentDescription("End Talk").assertHasClickAction(),
+        ).mapValues { (name, node) ->
+          val bounds = node.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+          assertEquals("$name must stay on screen", bounds, screen.intersect(bounds))
+          bounds
+        }
+      val entries = parts.entries.toList()
+      entries.forEachIndexed { index, (name, bounds) ->
+        for ((other, otherBounds) in entries.drop(index + 1)) assertFalse("$name overlaps $other", bounds.overlaps(otherBounds))
+      }
+      val circles = ui.onAllNodesWithTag("talk-control-circle", useUnmergedTree = true).fetchSemanticsNodes()
+      assertEquals(List(3) { 60 to 60 }, circles.map { it.size.width to it.size.height })
+      assertEquals("The circles share one line", 1, circles.map { it.boundsInRoot.top }.distinct().size)
+      val end = parts.getValue("End")
+      assertEquals(60f, end.height, 0.01f)
+      assertTrue("End is a wide pill: $end", end.width >= 84f)
+      assertTrue("Show chat keeps a full target", parts.getValue("Show chat").height >= 48f)
+      val pill = ui.onNodeWithContentDescription("End Talk").captureToImage().toPixelMap()
+      assertEquals(clawColorsForTheme(dark = mode, accentArgb = null).primary, pill[pill.width / 2, 4])
     }
   }
 
