@@ -570,16 +570,14 @@ class SidebarNavigationAccessibilityTest {
     for (group in listOf("Status", "Sort", "Group by")) composeRule.onNodeWithText(group).assertExists()
     for (gone in listOf("Search sessions", "Off", "On", "Sidebar layout", "Recent first", "By folder")) composeRule.onNodeWithText(gone).assertDoesNotExist()
     composeRule.onNodeWithText("Done").performScrollTo().performClick()
-    // An arrangement chosen before the sheet stopped offering it still applies.
+    // A retired ByFolder preference saved by an older version must not trap phone users out of Recent first.
     composeRule.runOnIdle { model.setSidebarLayoutMode(SidebarLayoutMode.ByFolder) }
-    // Recent stays as the person last left it, whichever layout shows it.
     composeRule.onNodeWithText("Recent").performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+    composeRule.onNodeWithText("Folders").performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithText("Work").performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
     composeRule.onNodeWithContentDescription("New folder").assertExists()
     composeRule.onNodeWithContentDescription("Folder actions: Work").assertExists()
-    capture("by-folder")
     composeRule.runOnIdle {
-      assertEquals(SidebarLayoutMode.ByFolder, newPrefs().sidebarLayoutMode.value)
       assertEquals(savedOrder, model.sessionGroupCatalog.value)
     }
   }

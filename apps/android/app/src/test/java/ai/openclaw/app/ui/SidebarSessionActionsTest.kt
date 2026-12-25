@@ -16,7 +16,6 @@ import ai.openclaw.app.SessionCatalog
 import ai.openclaw.app.SessionCatalogEntry
 import ai.openclaw.app.SessionCatalogHost
 import ai.openclaw.app.SessionCatalogState
-import ai.openclaw.app.SidebarLayoutMode
 import ai.openclaw.app.chat.ChatCacheScope
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.closeNodeRuntimeTestFixture
@@ -99,6 +98,7 @@ class SidebarSessionActionsTest {
   private val models = ViewModelStore()
   private val mounted = mutableStateOf(true)
   private val visible = mutableStateOf(true)
+  private val modalDrawer = mutableStateOf(false)
   private val release = ChatSessionEntry(key = "agent:main:dashboard:release", displayName = "Release planning", updatedAtMs = 50, lastActivityAt = 50, sessionId = "release-1", ownerAgentId = "main")
   private val notes = ChatSessionEntry(key = "agent:main:dashboard:notes", displayName = "Product notes", updatedAtMs = 40, lastActivityAt = 40, sessionId = "notes-1", ownerAgentId = "main")
   private val sessions = mutableStateOf(listOf(release, notes))
@@ -176,7 +176,7 @@ class SidebarSessionActionsTest {
               activeDestination = SidebarDestination.Home,
               connection = GatewayConnectionDisplay(true, "Connected", null),
               visible = visible.value,
-              showCloseButton = false,
+              showCloseButton = modalDrawer.value,
               onClose = {},
               onDragActiveChange = { drags += it },
               onNewSession = {},
@@ -290,9 +290,11 @@ class SidebarSessionActionsTest {
   fun aSessionListedInRecentAndItsFolderOpensOnlyTheTappedMenu() {
     val child = ChatSessionEntry(key = "agent:main:subagent:changelog", displayName = "Draft changelog", updatedAtMs = 90, sessionId = "changelog-1", ownerAgentId = "main", parentSessionKey = release.key)
     composeRule.runOnIdle {
-      prefs.setSidebarLayoutMode(SidebarLayoutMode.RecentFirst)
+      mounted.value = false
+      modalDrawer.value = true
       sessions.value = listOf(release.copy(category = "Work"), child, notes)
     }
+    composeRule.runOnIdle { mounted.value = true }
     composeRule.onNodeWithText("Work").performScrollTo().performClick()
     composeRule.onAllNodesWithTag("sidebar-session-children-toggle")[0].performScrollTo().performClick()
     for ((title, session) in listOf("Release planning" to release, "Draft changelog" to child)) {

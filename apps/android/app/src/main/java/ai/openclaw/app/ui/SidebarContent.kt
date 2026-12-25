@@ -463,10 +463,8 @@ internal fun OpenClawSidebar(
     if (restoreSearchFocus) searchFocus.requestFocus()
   }
   var morePagesExpanded by rememberSaveable { mutableStateOf(false) }
-  val storedLayoutMode by viewModel.sidebarLayoutMode.collectAsState()
   // Folding or resizing moves this sidebar between drawer and pane; an unchosen default must not reorganize it.
-  val initialLayoutMode = rememberSaveable { defaultSidebarLayoutMode(modalDrawer = showCloseButton) }
-  val layoutMode = storedLayoutMode ?: initialLayoutMode
+  val layoutMode = rememberSaveable { defaultSidebarLayoutMode(modalDrawer = showCloseButton) }
   // The quick switcher only arranges everyday chats; a filtered or ungrouped view lists its own matches.
   val layoutApplies = active && options.folders
   val recentFirst = layoutApplies && layoutMode == SidebarLayoutMode.RecentFirst
