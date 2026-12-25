@@ -17,6 +17,7 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ClawTypography
+import ai.openclaw.app.ui.design.assertCompleteText
 import android.content.Context
 import android.graphics.Bitmap
 import android.provider.Settings
@@ -36,6 +37,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -523,6 +525,54 @@ class ScreenTypographyLayoutTest {
   }
 
   @Test
+  @Config(qualifiers = "w320dp-h800dp-mdpi")
+  fun settingsAutomationHeadingWrapsAtDefaultScale() {
+    val title = "Daily wholesale follow-up report"
+    show(fontScale = 1f) { SettingsDetailFrame(route = SettingsRoute.CronJobs, title = title, subtitle = "", onBack = {}) {} }
+    capture("automation-heading")
+    composeRule.onNodeWithText(title, useUnmergedTree = true).assertCompleteText(title)
+  }
+
+  @Test
+  @Config(qualifiers = "w320dp-h800dp-mdpi")
+  fun settingsPhoneHeadingWrapsAtIntermediateScale() {
+    show(fontScale = 1.3f) { SettingsDetailScreen(model, SettingsRoute.PhoneCapabilities, onBack = {}) }
+    capture("phone-heading")
+    composeRule.onNodeWithText("Phone Capabilities", useUnmergedTree = true).assertCompleteText("Phone Capabilities")
+  }
+
+  @Test
+  @Config(qualifiers = "w320dp-h800dp-mdpi")
+  fun settingsHomeHeadingWrapsInGermanAtDoubleScale() {
+    NativeStringResources.install(app)
+    try {
+      NativeStringResources.setApplicationLocales(LocaleListCompat.forLanguageTags("de"))
+      model.requestHomeDestination(HomeDestination.Settings)
+      show(fontScale = 2f) { ShellScreen(model) }
+      capture("settings-heading-de")
+      settingsHeading("Einstellungen").assertCompleteText("Einstellungen")
+    } finally {
+      NativeStringResources.setApplicationLocales(LocaleListCompat.getEmptyLocaleList())
+    }
+  }
+
+  @Test
+  fun settingsNotificationsReflectChatAlertsNotForwarding() {
+    assertFalse(prefs.notificationForwardingEnabled.value)
+    model.requestHomeDestination(HomeDestination.Settings)
+    show { ShellScreen(model) }
+    val row = composeRule.onNodeWithContentDescription("Open Notifications")
+    capture("notification-summary")
+    row.assertTextEquals("Notifications", "On")
+    composeRule.runOnIdle {
+      runtime.updateChatNotificationPreferences(requireNotNull(runtime.chatNotificationSettings.value).scope) { it.copy(enabled = false) }
+    }
+    row.assertTextEquals("Notifications", "Off")
+    composeRule.runOnIdle { runtime.disconnect() }
+    row.assertTextEquals("Notifications")
+  }
+
+  @Test
   fun detailPageKeepsPageHeadingDistinctFromFormControls() {
     show { SettingsDetailScreen(model, SettingsRoute.Profile, onBack = {}) }
     capture("profile-detail-dark")
@@ -607,6 +657,13 @@ class ScreenTypographyLayoutTest {
     assertEquals("Phone content must have a 16dp trailing gutter", 344f, bounds.right.value, 1f)
   }
 
+  // The closed sidebar retains its own Settings label; select the actual page scroll viewport.
+  private fun settingsHeading(text: String): SemanticsNodeInteraction =
+    composeRule.onNode(
+      hasText(text) and hasAnyAncestor(hasScrollAction() and hasAnyDescendant(hasTestTag("sidebar-open-settings"))),
+      useUnmergedTree = true,
+    )
+
   private fun assertTextStyle(
     text: String,
     expected: TextStyle,
@@ -614,11 +671,7 @@ class ScreenTypographyLayoutTest {
   ): TextLayoutResult {
     val node =
       if (text == "Settings") {
-        // The closed sidebar retains its own Settings label; select the actual page scroll viewport.
-        composeRule.onNode(
-          hasText(text) and hasAnyAncestor(hasScrollAction() and hasAnyDescendant(hasTestTag("sidebar-open-settings"))),
-          useUnmergedTree = true,
-        )
+        settingsHeading(text)
       } else {
         composeRule.onNodeWithText(text, useUnmergedTree = true)
       }

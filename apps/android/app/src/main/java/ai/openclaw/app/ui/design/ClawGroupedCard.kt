@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
@@ -75,13 +76,17 @@ internal fun ClawGroupedRow(
   subtitle: String? = null,
   icon: ImageVector? = null,
   value: String? = null,
+  needsAttention: Boolean = false,
   enabled: Boolean = true,
   onClick: (() -> Unit)? = null,
   trailing: (@Composable () -> Unit)? = null,
 ) {
+  val colors = ClawTheme.colors
+  val statusColor = if (needsAttention) colors.statusColorOn(colors.warning, colors.surface) else colors.captionColor
   GroupedRowFrame(
     title = title,
     subtitle = subtitle,
+    subtitleColor = statusColor,
     icon = icon,
     enabled = enabled,
     interaction = if (onClick == null) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick),
@@ -97,7 +102,7 @@ internal fun ClawGroupedRow(
             text = value,
             modifier = Modifier.weight(1f, fill = false),
             style = ClawTheme.type.body.tabularNumerals(),
-            color = ClawTheme.colors.captionColor,
+            color = statusColor,
           )
         }
         if (trailing != null) {
@@ -141,6 +146,7 @@ internal fun ClawGroupedSwitchRow(
 private fun GroupedRowFrame(
   title: String,
   subtitle: String?,
+  subtitleColor: Color = ClawTheme.colors.captionColor,
   icon: ImageVector?,
   enabled: Boolean,
   interaction: Modifier,
@@ -180,7 +186,7 @@ private fun GroupedRowFrame(
       Column(modifier = Modifier.weight(1f)) {
         Text(text = title, style = ClawTheme.type.row, color = colors.text)
         if (subtitle != null) {
-          Text(text = subtitle, style = ClawTheme.type.rowCaption, color = colors.captionColor)
+          Text(text = subtitle, style = ClawTheme.type.rowCaption, color = subtitleColor)
         }
       }
       CompositionLocalProvider(LocalContentColor provides colors.text, content = trailing)

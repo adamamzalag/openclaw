@@ -56,7 +56,13 @@ import ai.openclaw.app.setAppLanguage
 import ai.openclaw.app.ui.chat.isOnDeviceDictationAvailable
 import ai.openclaw.app.ui.chat.questionCountdown
 import ai.openclaw.app.ui.design.ClawAgentAvatar
+import ai.openclaw.app.ui.design.ClawCircleIconButton
+import ai.openclaw.app.ui.design.ClawGroupedCard
+import ai.openclaw.app.ui.design.ClawGroupedRow
+import ai.openclaw.app.ui.design.ClawGroupedSwitchRow
+import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIconBadge
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawListItem
 import ai.openclaw.app.ui.design.ClawListPanel
 import ai.openclaw.app.ui.design.ClawPanel
@@ -71,11 +77,13 @@ import ai.openclaw.app.ui.design.ClawStatusPill
 import ai.openclaw.app.ui.design.ClawTextBadge
 import ai.openclaw.app.ui.design.ClawTextField
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.ClawTopBar
 import ai.openclaw.app.ui.design.OpenClawMascot
 import ai.openclaw.app.ui.design.TalkWaveform
 import ai.openclaw.app.ui.design.TalkWaveformPhase
 import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.badgeInitials
+import ai.openclaw.app.ui.design.captionColor
 import ai.openclaw.app.uppercaseFirstGraphemeOrNull
 import ai.openclaw.app.voice.AudioInputDeviceOption
 import ai.openclaw.app.voice.TalkChime
@@ -180,6 +188,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -726,7 +735,7 @@ private fun VoiceSettingsScreen(
                 } else {
                   nativeString("On-device speech recognition is unavailable.")
                 },
-              icon = Icons.Default.Mic,
+              icon = ClawIcons.Mic,
               checked = voiceWakeEnabled,
               onCheckedChange = ::setVoiceWake,
               enabled = voiceWakeAvailable || voiceWakeEnabled,
@@ -808,7 +817,7 @@ private fun VoiceSettingsScreen(
             SettingsToggleRow(
               title = title,
               subtitle = subtitle,
-              icon = Icons.AutoMirrored.Filled.VolumeUp,
+              icon = ClawIcons.Volume,
               checked = checked,
               onCheckedChange = { viewModel.setTalkChimeEnabled(cue, it) },
               enabled = cue != TalkChime.ReadyForReply || talkSetupReadiness.talkLaunchRoute != TalkLaunchRoute.Realtime,
@@ -1104,7 +1113,10 @@ private fun NotificationSettingsScreen(
     }
   }
 
-  SettingsDetailFrame(subtitle = nativeString("Choose what reaches OpenClaw."), route = SettingsRoute.Notifications, onBack = onBack) {
+  SettingsDetailFrame(title = nativeString("Chat notifications"), subtitle = "", route = SettingsRoute.Notifications, onBack = onBack) {
+    ChatNotificationSettingsSection(viewModel = viewModel, sessions = sessions)
+    Text(text = nativeString("Notification forwarding"), style = ClawTheme.type.title, color = ClawTheme.colors.text, modifier = Modifier.semantics { heading() })
+    Text(text = nativeString("Choose what reaches OpenClaw."), style = ClawTheme.type.body, color = ClawTheme.colors.captionColor)
     SettingsTogglePanel(
       rows =
         listOf(
@@ -1114,14 +1126,14 @@ private fun NotificationSettingsScreen(
               NotificationPackageFilterMode.Blocklist -> nativeString("Send alert previews from unblocked apps to OpenClaw.")
               NotificationPackageFilterMode.Allowlist -> nativeString("Send alert previews only from apps you choose.")
             },
-            Icons.Default.Notifications,
+            ClawIcons.Bell,
             enabled,
             ::setForwarding,
           ),
           SettingsToggleRow(
             nativeString("Quiet Hours"),
             nativeString("\$quietStart to \$quietEnd", quietStart, quietEnd),
-            Icons.Default.Bolt,
+            ClawIcons.Clock,
             quietEnabled,
             onCheckedChange = { checked ->
               viewModel.setNotificationForwardingQuietHours(enabled = checked, start = quietStart, end = quietEnd)
@@ -1182,7 +1194,6 @@ private fun NotificationSettingsScreen(
         },
       )
     }
-    ChatNotificationSettingsSection(viewModel = viewModel, sessions = sessions)
   }
 }
 
@@ -1271,7 +1282,7 @@ private fun NotificationPackagePickerPanel(
         SettingsToggleRow(
           title = nativeString("Show System Apps"),
           subtitle = nativeString("Include Android and background packages."),
-          icon = Icons.Default.Storage,
+          icon = ClawIcons.Devices,
           checked = showSystemApps,
           onCheckedChange = onShowSystemAppsChange,
         ),
@@ -1524,13 +1535,13 @@ private fun PhoneCapabilitiesScreen(
     SettingsTogglePanel(
       rows =
         listOfNotNull(
-          SettingsToggleRow(nativeString("Camera"), nativeString("Allow camera tools when requested."), Icons.Default.CameraAlt, cameraEnabled, ::setCameraAccess),
-          SettingsToggleRow(nativeString("Precise Location"), nativeString("Share precise location while location is enabled."), Icons.Default.LocationOn, locationPreciseEnabled, ::setPreciseLocation),
+          SettingsToggleRow(nativeString("Camera"), nativeString("Allow camera tools when requested."), ClawIcons.Camera, cameraEnabled, ::setCameraAccess),
+          SettingsToggleRow(nativeString("Precise Location"), nativeString("Share precise location while location is enabled."), ClawIcons.Permissions, locationPreciseEnabled, ::setPreciseLocation),
           if (photosAvailable) {
             SettingsToggleRow(
               nativeString("Photos"),
               if (photosGranted) nativeString("Selected or full photo access granted.") else nativeString("Allow photo library access."),
-              Icons.Default.Image,
+              ClawIcons.Folder,
               photosGranted,
               ::setPhotoAccess,
             )
@@ -1540,11 +1551,11 @@ private fun PhoneCapabilitiesScreen(
           SettingsToggleRow(
             nativeString("Installed Apps"),
             if (installedAppsSharingEnabled) nativeString("OpenClaw can list launcher-visible apps.") else nativeString("App list stays on this phone."),
-            Icons.Default.Storage,
+            ClawIcons.Devices,
             installedAppsSharingEnabled,
             ::setInstalledAppsSharing,
           ),
-          SettingsToggleRow(nativeString("Keep Awake"), nativeString("Keep the node available during active work."), Icons.Default.Bolt, preventSleep, viewModel::setPreventSleep),
+          SettingsToggleRow(nativeString("Keep Awake"), nativeString("Keep the node available during active work."), ClawIcons.Clock, preventSleep, viewModel::setPreventSleep),
         ),
     )
     if (SensitiveFeatureConfig.accessibilityControlEnabled) {
@@ -2316,13 +2327,8 @@ private fun AppearanceSettingsScreen(
         optionLabel = { "${it.percent}%" },
       )
     }
-    ClawPanel(
-      modifier = Modifier.selectableGroup(),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      Text(text = nativeString("App language"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
-      AppLanguage.entries.forEachIndexed { index, language ->
-        if (index > 0) HorizontalDivider(color = ClawTheme.colors.border)
+    ClawGroupedCard(header = nativeString("App language"), modifier = Modifier.selectableGroup()) {
+      AppLanguage.entries.forEach { language ->
         AppLanguageRow(
           language = language,
           selected = language == appLanguage,
@@ -2434,11 +2440,10 @@ private fun AppLanguageRow(
   systemLanguageTag: String,
   onClick: () -> Unit,
 ) {
-  ClawListItem(
+  ClawGroupedRow(
     title = appLanguageTitle(language),
     modifier = Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
     subtitle = appLanguageRowSubtitle(language = language, systemLanguageTag = systemLanguageTag),
-    leading = { ClawIconBadge(Icons.Default.Language) },
     trailing =
       if (selected) {
         { Box(Modifier.clearAndSetSemantics {}) { SettingsSelectionCheck() } }
@@ -2450,11 +2455,11 @@ private fun AppLanguageRow(
 
 @Composable
 internal fun SettingsSelectionCheck() {
-  Icon(
-    imageVector = Icons.Default.Check,
+  ClawIcon(
+    icon = ClawIcons.Check,
     contentDescription = nativeString("Selected"),
-    modifier = Modifier.size(18.dp),
-    tint = ClawTheme.colors.primary,
+    size = 18.dp,
+    tint = ClawTheme.colors.text,
   )
 }
 
@@ -2801,16 +2806,15 @@ internal fun SettingsDetailFrame(
   ) {
     LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs), contentPadding = PaddingValues(bottom = ClawTheme.spacing.xxxs)) {
       item {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
-          ClawPlainIconButton(
-            icon = Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = nativeString("Back"),
-            onClick = onBack,
-          )
-          Text(text = title, style = ClawTheme.type.display, color = ClawTheme.colors.text, modifier = Modifier.weight(1f))
-          trailingAction?.invoke()
-          ClawIconBadge(route.icon, size = 30.dp, iconSize = 15.dp, color = ClawTheme.colors.surfaceRaised)
-        }
+        ClawTopBar(
+          title = title,
+          titleStyle = if (route == SettingsRoute.Notifications) ClawTheme.type.title else ClawTheme.type.display,
+          wrapTitle = true,
+          navigation = {
+            ClawCircleIconButton(icon = ClawIcons.ArrowLeft, contentDescription = nativeString("Back"), onClick = onBack)
+          },
+          actions = { trailingAction?.invoke() },
+        )
       }
       if (subtitle.isNotBlank()) {
         item {
@@ -2839,7 +2843,6 @@ internal data class SettingsToggleRow(
   val checked: Boolean,
   val onCheckedChange: (Boolean) -> Unit,
   val enabled: Boolean = true,
-  val wrapText: Boolean = false,
 )
 
 internal data class SettingsMetric(
@@ -3535,51 +3538,37 @@ internal fun formatCronTimestamp(timeMs: Long?): String {
 
 @Composable
 internal fun SettingsTogglePanel(rows: List<SettingsToggleRow>) {
-  ClawListPanel(items = rows, contentPadding = PaddingValues(0.dp)) { row ->
-    SettingsToggleListRow(row)
+  ClawGroupedCard {
+    rows.forEach { row -> SettingsToggleListRow(row) }
   }
 }
 
 @Composable
 internal fun SettingsToggleListRow(row: SettingsToggleRow) {
-  Row(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .heightIn(min = 56.dp)
-        .toggleable(value = row.checked, enabled = row.enabled, role = Role.Switch, onValueChange = row.onCheckedChange)
-        .padding(horizontal = 10.dp, vertical = 6.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
-  ) {
-    Icon(imageVector = row.icon, contentDescription = null, modifier = Modifier.size(19.dp), tint = ClawTheme.colors.text)
-    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-      Text(text = row.title, style = ClawTheme.type.body, color = ClawTheme.colors.text, maxLines = if (row.wrapText) Int.MAX_VALUE else 1)
-      Text(text = row.subtitle, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = if (row.wrapText) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
-    }
-    Switch(checked = row.checked, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize(), enabled = row.enabled)
-  }
+  ClawGroupedSwitchRow(
+    modifier = Modifier.heightIn(min = 64.dp),
+    title = row.title,
+    subtitle = row.subtitle,
+    icon = row.icon,
+    checked = row.checked,
+    enabled = row.enabled,
+    onCheckedChange = row.onCheckedChange,
+  )
 }
 
-/** These diagnostics have no detail view, so their rows must show complete values. */
 @Composable
 internal fun SettingsMetricPanel(rows: List<SettingsMetric>) {
   val context = LocalContext.current
-  ClawListPanel(items = rows) { row ->
-    ClawListItem(
-      title = row.title,
-      subtitle = row.value,
-      metadata = nativeString("Tap to copy").takeIf { row.copyable },
-      modifier = Modifier.copySettingsMetric(row, context),
-      trailing =
-        if (row.copyable) {
-          {
-            Icon(imageVector = Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = ClawTheme.colors.text)
-          }
-        } else {
-          null
-        },
-    )
+  ClawGroupedCard {
+    rows.forEach { row ->
+      ClawGroupedRow(
+        title = row.title,
+        value = row.value,
+        subtitle = nativeString("Tap to copy").takeIf { row.copyable },
+        modifier = Modifier.copySettingsMetric(row, context),
+        trailing = if (row.copyable) ({ ClawIcon(ClawIcons.Copy, contentDescription = null, size = 16.dp, tint = ClawTheme.colors.captionColor) }) else null,
+      )
+    }
   }
 }
 

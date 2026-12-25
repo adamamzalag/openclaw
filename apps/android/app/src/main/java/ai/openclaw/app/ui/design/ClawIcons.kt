@@ -207,6 +207,8 @@ internal object ClawIcons {
 
   val ArrowLeft: ImageVector by outline("ArrowLeft", "m12 19-7-7 7-7M19 12H5", autoMirror = true)
 
+  val LogOut: ImageVector by outline("LogOut", "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9", autoMirror = true)
+
   val ArrowDown: ImageVector by outline("ArrowDown", "M12 5v14m7-7-7 7-7-7")
 
   val ArrowUp: ImageVector by outline("ArrowUp", "M12 19V5m-7 7 7-7 7 7")

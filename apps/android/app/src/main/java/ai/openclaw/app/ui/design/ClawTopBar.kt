@@ -40,6 +40,7 @@ internal fun ClawTopBar(
   modifier: Modifier = Modifier,
   subtitle: String? = null,
   titleStyle: TextStyle = ClawTheme.type.title,
+  wrapTitle: Boolean = false,
   titleAlignment: ClawTopBarTitleAlignment = ClawTopBarTitleAlignment.Start,
   onTitleClick: (() -> Unit)? = null,
   titleClickLabel: String? = null,
@@ -61,6 +62,7 @@ internal fun ClawTopBar(
             title = title,
             subtitle = subtitle,
             style = titleStyle,
+            wrapTitle = wrapTitle,
             alignment = titleAlignment,
             onClick = onTitleClick,
             clickLabel = titleClickLabel,
@@ -114,6 +116,7 @@ private fun TopBarTitle(
   title: String,
   subtitle: String?,
   style: TextStyle,
+  wrapTitle: Boolean,
   alignment: ClawTopBarTitleAlignment,
   onClick: (() -> Unit)?,
   clickLabel: String?,
@@ -141,8 +144,8 @@ private fun TopBarTitle(
           modifier = Modifier.weight(1f, fill = false),
           style = style,
           color = colors.text,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
+          maxLines = if (wrapTitle) Int.MAX_VALUE else 1,
+          overflow = if (wrapTitle) TextOverflow.Clip else TextOverflow.Ellipsis,
         )
         if (onClick != null) {
           ClawIcon(

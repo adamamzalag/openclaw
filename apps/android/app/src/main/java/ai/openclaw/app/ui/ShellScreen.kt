@@ -23,26 +23,25 @@ import ai.openclaw.app.i18n.resolveNativeTextResource
 import ai.openclaw.app.i18n.verbatimText
 import ai.openclaw.app.normalizeMainKey
 import ai.openclaw.app.resolveAgentIdFromMainSessionKey
-import ai.openclaw.app.ui.design.AgentAvatarSource
 import ai.openclaw.app.ui.design.ClawAgentAvatar
 import ai.openclaw.app.ui.design.ClawDesignTheme
-import ai.openclaw.app.ui.design.ClawEmptyState
-import ai.openclaw.app.ui.design.ClawIconBadge
-import ai.openclaw.app.ui.design.ClawListItem
-import ai.openclaw.app.ui.design.ClawListPanel
-import ai.openclaw.app.ui.design.ClawPanel
+import ai.openclaw.app.ui.design.ClawGroupedCard
+import ai.openclaw.app.ui.design.ClawGroupedRow
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawPrimaryButton
 import ai.openclaw.app.ui.design.ClawScaffold
-import ai.openclaw.app.ui.design.ClawSecondaryButton
-import ai.openclaw.app.ui.design.ClawSeparatedColumn
-import ai.openclaw.app.ui.design.ClawStatus
+import ai.openclaw.app.ui.design.ClawSessionRow
+import ai.openclaw.app.ui.design.ClawSessionRowState
 import ai.openclaw.app.ui.design.ClawTheme
-import ai.openclaw.app.ui.design.OpenClawMascot
+import ai.openclaw.app.ui.design.ClawTopBar
 import ai.openclaw.app.ui.design.agentAvatarSource
-import ai.openclaw.app.ui.design.statusColors
+import ai.openclaw.app.ui.design.captionColor
+import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.tabularNumerals
+import ai.openclaw.app.ui.sessions.SessionTreeEntry
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -50,34 +49,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.MicNone
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
@@ -94,17 +82,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.window.layout.DisplayFeature
 import kotlinx.coroutines.launch
@@ -120,9 +109,8 @@ internal enum class Tab {
   Dashboard,
 }
 
-private val overviewListRowMinHeight = 54.dp
 private const val overviewRecentSessionLimit = 50
-private const val overviewRecentSessionVisibleLimit = 3
+private const val overviewRecentSessionVisibleLimit = 5
 
 @Composable
 fun ShellScreen(
@@ -493,32 +481,28 @@ private fun OverviewScreen(
       readyProviderCount = readyProviderCount,
       unknownProviderCount = unknownProviderCount,
     )
-  val secondaryAttentionRows =
-    if (nodesDevicesSummary.hasNodeCapabilityApprovalPending()) {
-      attentionRows.filterNot { it.settingsRoute == SettingsRoute.NodesDevices }
-    } else {
-      attentionRows
+  val questions by viewModel.chatQuestions.collectAsState()
+  val pendingQuestions =
+    remember(questions, defaultAgentId) {
+      sidebarAttentionRequests(questions, emptyList(), defaultAgentId).size
     }
-  val headerState = overviewHeaderState(isConnected = isConnected, hasAttention = attentionRows.isNotEmpty())
-  val headerRoute = overviewHeaderRoute(attentionRows)
   val activeAgentName = overviewAgentName(agents = agents, defaultAgentId = activeAgentId)
   val activeAgentBadge = overviewAgentBadgeText(agents = agents, defaultAgentId = activeAgentId)
   val activeAgentAvatar = overviewAgent(agents = agents, defaultAgentId = activeAgentId)?.let(::agentAvatarSource)
-  val overviewSessions = overviewRecentSessions(sessions)
-  val overviewSessionCount = overviewSessions.size
+  val overviewSessions = remember(sessions) { overviewRecentSessions(sessions) }
   val candidateRecentRows =
     remember(overviewSessions, channelsSummary) {
       overviewRecentSessionRows(sessions = overviewSessions, channelsSummary = channelsSummary)
     }
   var recentRows by remember { mutableStateOf<List<RecentSessionListItem>>(emptyList()) }
   val visibleRecentRows = recentRows.ifEmpty { candidateRecentRows }
-  val metricCards =
-    overviewMetricCardSpecs(
+  val workspaceRows =
+    overviewWorkspaceRows(
       isConnected = isConnected,
-      hasAttention = attentionRows.isNotEmpty(),
       nodesDevicesSummary = nodesDevicesSummary,
       pendingApprovals = pendingApprovalsCount,
-      sessionCount = overviewSessionCount,
+      cronJobCount = cronStatus.jobs,
+      attentionRows = attentionRows,
     )
 
   LaunchedEffect(candidateRecentRows) {
@@ -540,272 +524,154 @@ private fun OverviewScreen(
     viewModel.refreshExecApprovals()
   }
 
-  ClawScaffold(
-    contentPadding = PaddingValues(horizontal = ClawTheme.spacing.sm, vertical = ClawTheme.spacing.xxs),
-    contentWindowInsets = WindowInsets.safeDrawing,
-  ) {
-    Box(modifier = Modifier.fillMaxSize()) {
-      LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs), contentPadding = PaddingValues(bottom = 6.dp)) {
-        item {
-          OverviewHeader(
-            status = headerState,
-            showSidebarButton = showSidebarButton,
-            onOpenSidebar = onOpenSidebar,
-            onOpenStatus = { onOpenSettingsRoute(headerRoute) },
-            onOpenCommand = onOpenCommand,
-          )
-        }
-
-        item {
-          Text(
-            text = nativeString("Overview"),
-            style = ClawTheme.type.display,
-            color = ClawTheme.colors.text,
-          )
-        }
-
-        item {
-          OverviewPrimaryPanel(
-            agentName = activeAgentName,
-            agentBadge = activeAgentBadge,
-            agentAvatarSource = activeAgentAvatar,
-            statusText = gatewaySummary(gatewayConnectionDisplay),
-            isConnected = gatewayConnectionDisplay.isConnected,
-            pendingRunCount = pendingRunCount,
-            sessionCount = overviewSessionCount,
-            cronJobCount = cronStatus.jobs,
-            onOpenChat = { onSelectTab(Tab.Chat) },
-            onNewChat = {
-              viewModel.startNewChat(worktree = false)
-              onSelectTab(Tab.Chat)
-            },
-            onOpenAgent = { onOpenSettingsRoute(SettingsRoute.Agents) },
-            onOpenGateway = { onOpenSettingsRoute(SettingsRoute.Gateway) },
-          )
-        }
-
-        item {
-          ClawListPanel(items = metricCards) { card ->
-            OverviewMetricRow(
-              card = card,
-              onClick = {
-                val route = card.settingsRoute
-                if (route == null) onSelectTab(card.tab) else onOpenSettingsRoute(route)
-              },
+  ClawScaffold(contentPadding = PaddingValues(0.dp)) {
+    Column {
+      ClawTopBar(
+        title = nativeString("Overview"),
+        navigation = {
+          if (showSidebarButton) {
+            ClawPlainIconButton(
+              icon = ClawIcons.MenuTwoLine,
+              contentDescription = nativeString("Show Sidebar"),
+              onClick = onOpenSidebar,
+              modifier = Modifier.testTag("sidebar-open-overview"),
             )
           }
-        }
-
+        },
+        actions = {
+          ClawPlainIconButton(icon = ClawIcons.Search, contentDescription = nativeString("Search"), onClick = onOpenCommand)
+        },
+      )
+      LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
         item {
-          TalkEntryPanel(onOpenVoice = { onSelectTab(Tab.Chat) }, onOpenVoiceSettings = { onOpenSettingsRoute(SettingsRoute.Voice) })
-        }
-
-        item { RecentSessionsHeader(onOpenSessions = { onSelectTab(Tab.Sessions) }) }
-
-        if (visibleRecentRows.isEmpty()) {
-          item {
-            ClawEmptyState(
-              title = nativeString("No recent threads"),
-              body = nativeString("Start a chat and your active OpenClaw conversations will appear here."),
-              action = { ClawSecondaryButton(text = nativeString("Start Chat"), onClick = { onSelectTab(Tab.Chat) }) },
-            )
-          }
-        } else {
-          item {
-            ClawPanel(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-              ClawSeparatedColumn(items = visibleRecentRows, dividerColor = ClawTheme.colors.border.copy(alpha = 0.48f)) { row ->
-                RecentSessionRowContent(
-                  row = row,
-                  onClick = {
-                    viewModel.switchChatSession(row.key, row.ownerAgentId)
-                    onSelectTab(Tab.Chat)
-                  },
-                )
+          Row(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button, onClickLabel = nativeString("Open agents")) { onOpenSettingsRoute(SettingsRoute.Agents) }
+                .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(
+              modifier =
+                Modifier
+                  .size(48.dp)
+                  .clip(CircleShape)
+                  .background(ClawTheme.colors.fill)
+                  .clearAndSetSemantics { },
+              contentAlignment = Alignment.Center,
+            ) {
+              ClawAgentAvatar(source = activeAgentAvatar, size = 48.dp) {
+                Text(activeAgentBadge, style = ClawTheme.type.title, color = ClawTheme.colors.text, maxLines = 1)
               }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+              Text(text = activeAgentName, style = ClawTheme.type.title, color = ClawTheme.colors.text)
+              Text(
+                text = overviewAgentActivityText(isConnected, pendingRunCount, pendingApprovalsCount + pendingQuestions),
+                style = ClawTheme.type.body.tabularNumerals(),
+                color = ClawTheme.colors.captionColor,
+              )
+            }
+          }
+          OverviewActions(onOpenChat = { onSelectTab(Tab.Chat) })
+        }
+        item {
+          ClawGroupedCard(
+            header = nativeString("Workspace"),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 28.dp),
+          ) {
+            workspaceRows.forEach { row ->
+              ClawGroupedRow(
+                title = row.title,
+                icon = row.icon,
+                value = row.value,
+                needsAttention = row.settingsRoute == SettingsRoute.Approvals && isConnected && pendingApprovalsCount > 0,
+                onClick = {
+                  val route = row.settingsRoute
+                  if (route != null) onOpenSettingsRoute(route) else onSelectTab(Tab.Files)
+                },
+              )
             }
           }
         }
-
-        if (secondaryAttentionRows.isNotEmpty()) {
-          item {
-            HomeAttentionPanel(rows = secondaryAttentionRows, onOpenSettingsRoute = onOpenSettingsRoute)
+        item {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              nativeString("Recent"),
+              modifier = Modifier.weight(1f).semantics { heading() },
+              style = ClawTheme.type.sectionQuiet,
+              color = ClawTheme.colors.captionColor,
+            )
+            Text(
+              nativeString("All threads"),
+              modifier =
+                Modifier
+                  .clickable(role = Role.Button) { onSelectTab(Tab.Sessions) }
+                  .heightIn(min = ClawTheme.spacing.touchTarget)
+                  .padding(horizontal = 8.dp, vertical = 14.dp),
+              style = ClawTheme.type.sectionQuiet,
+              color = ClawTheme.colors.text,
+            )
           }
         }
+        if (visibleRecentRows.isEmpty()) {
+          item {
+            Text(
+              nativeString("No recent threads"),
+              modifier = Modifier.padding(horizontal = 20.dp),
+              style = ClawTheme.type.body,
+              color = ClawTheme.colors.captionColor,
+            )
+          }
+        }
+        items(visibleRecentRows, key = { it.key }) { row ->
+          ClawSessionRow(
+            state = row.state,
+            surface = ClawTheme.colors.canvas,
+            onClick = {
+              viewModel.switchChatSession(row.key, row.ownerAgentId)
+              onSelectTab(Tab.Chat)
+            },
+          )
+        }
       }
     }
   }
 }
 
 @Composable
-private fun OverviewHeader(
-  status: OverviewHeaderState,
-  showSidebarButton: Boolean,
-  onOpenSidebar: () -> Unit,
-  onOpenStatus: () -> Unit,
-  onOpenCommand: () -> Unit,
-) {
+private fun OverviewActions(onOpenChat: () -> Unit) {
   Row(
-    modifier = Modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(IntrinsicSize.Min),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    if (showSidebarButton) {
-      ClawPlainIconButton(
-        icon = Icons.Default.Menu,
-        contentDescription = nativeString("Show Sidebar"),
-        onClick = onOpenSidebar,
-        modifier = Modifier.testTag("sidebar-open-overview"),
-      )
-    }
-    OpenClawMascot(modifier = Modifier.size(25.dp))
-    Text(
-      text = nativeString("OpenClaw"),
-      style = ClawTheme.type.title,
-      color = ClawTheme.colors.text,
-      modifier = Modifier.weight(1f),
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
+    ClawPrimaryButton(
+      text = nativeString("Resume chat"),
+      onClick = onOpenChat,
+      modifier = Modifier.weight(1.6f).fillMaxHeight(),
     )
-    OverviewStatusPill(status = status, onClick = onOpenStatus)
-    ClawPlainIconButton(icon = Icons.Default.Search, contentDescription = nativeString("Search"), onClick = onOpenCommand)
-  }
-}
-
-@Composable
-private fun OverviewStatusPill(
-  status: OverviewHeaderState,
-  onClick: () -> Unit,
-) {
-  val colors = ClawTheme.colors
-  val (dotColor, backgroundColor) = colors.statusColors(status.status, neutral = colors.textSubtle)
-  Surface(
-    onClick = onClick,
-    modifier = Modifier.heightIn(min = ClawTheme.spacing.touchTarget),
-    shape = RoundedCornerShape(ClawTheme.radii.control),
-    color = backgroundColor,
-    border = BorderStroke(1.dp, ClawTheme.colors.border.copy(alpha = 0.32f)),
-  ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    Surface(
+      onClick = onOpenChat,
+      modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = ClawTheme.spacing.touchTarget),
+      shape = RoundedCornerShape(ClawTheme.radii.button),
+      color = ClawTheme.colors.fill,
+      contentColor = ClawTheme.colors.text,
     ) {
-      Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-      Text(text = nativeString(status.label), style = ClawTheme.type.caption, color = ClawTheme.colors.text, maxLines = 1)
-      Icon(imageVector = Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(15.dp), tint = ClawTheme.colors.textMuted)
-    }
-  }
-}
-
-@Composable
-private fun OverviewPrimaryPanel(
-  agentName: String,
-  agentBadge: String,
-  agentAvatarSource: AgentAvatarSource?,
-  statusText: String,
-  isConnected: Boolean,
-  pendingRunCount: Int,
-  sessionCount: Int,
-  cronJobCount: Int,
-  onOpenChat: () -> Unit,
-  onNewChat: () -> Unit,
-  onOpenAgent: () -> Unit,
-  onOpenGateway: () -> Unit,
-) {
-  ClawPanel(contentPadding = PaddingValues(ClawTheme.spacing.sm)) {
-    Column(verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
-      Text(text = nativeString("ACTIVE AGENT"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
-      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        OverviewAgentBadge(text = agentBadge, active = isConnected, avatarSource = agentAvatarSource)
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-          Text(text = if (pendingRunCount > 0) nativeString("\$agentName is working", agentName) else agentName, style = ClawTheme.type.title, color = ClawTheme.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-          Text(text = overviewAgentActivityText(isConnected = isConnected, pendingRunCount = pendingRunCount, sessionCount = sessionCount, cronJobCount = cronJobCount, statusText = statusText), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        ClawSecondaryButton(text = nativeString("View"), onClick = onOpenAgent)
-      }
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
-        OverviewStateChip(label = nativeString("Runs"), value = if (pendingRunCount > 0) nativeString("\$pendingRunCount active", pendingRunCount) else nativeString("Idle"), modifier = Modifier.weight(1f))
-        OverviewStateChip(label = nativeString("Threads"), value = if (sessionCount == 0) nativeString("None") else nativeString("\$sessionCount recent", sessionCount), modifier = Modifier.weight(1f))
-        OverviewStateChip(label = nativeString("Cron"), value = cronJobsSummary(cronJobCount), modifier = Modifier.weight(1f))
-      }
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
-        ClawPrimaryButton(text = nativeString("Chat"), icon = Icons.Outlined.ChatBubbleOutline, onClick = onOpenChat, modifier = Modifier.weight(1f))
-        ClawSecondaryButton(text = nativeString("Talk"), icon = Icons.Outlined.MicNone, onClick = onOpenChat, modifier = Modifier.weight(1f))
-        ClawSecondaryButton(text = nativeString("New chat"), onClick = onNewChat, modifier = Modifier.weight(1f))
-      }
-      if (!isConnected) {
-        ClawSecondaryButton(text = nativeString("Reconnect gateway"), icon = SettingsRoute.Gateway.icon, onClick = onOpenGateway, modifier = Modifier.fillMaxWidth())
+      Row(
+        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+      ) {
+        ClawIcon(ClawIcons.Waveform, contentDescription = null, size = 18.dp, tint = ClawTheme.colors.text)
+        Text(text = nativeString("Talk"), style = ClawTheme.type.label)
       }
     }
   }
-}
-
-@Composable
-private fun OverviewAgentBadge(
-  text: String,
-  active: Boolean,
-  avatarSource: AgentAvatarSource?,
-) {
-  Surface(
-    modifier = Modifier.size(42.dp),
-    shape = CircleShape,
-    color = if (active) ClawTheme.colors.successSoft else ClawTheme.colors.surfacePressed,
-    contentColor = if (active) ClawTheme.colors.success else ClawTheme.colors.textMuted,
-  ) {
-    ClawAgentAvatar(source = avatarSource, size = 42.dp) {
-      Box(contentAlignment = Alignment.Center) {
-        Text(
-          text = text,
-          style = ClawTheme.type.title,
-          maxLines = 1,
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun OverviewStateChip(
-  label: String,
-  value: String,
-  modifier: Modifier = Modifier,
-) {
-  Column(
-    modifier = modifier.padding(vertical = ClawTheme.spacing.xxxs),
-    verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxxs),
-  ) {
-    Text(text = localizedUppercase(label, currentAppLanguage().languageTag), style = ClawTheme.type.captionSmall, color = ClawTheme.colors.textSubtle)
-    Text(text = value, style = ClawTheme.type.caption, color = ClawTheme.colors.text)
-  }
-}
-
-@Composable
-private fun OverviewMetricRow(
-  card: OverviewMetricCardSpec,
-  onClick: () -> Unit,
-) {
-  val tint = ClawTheme.colors.statusColors(card.status).first
-  ClawListItem(
-    title = card.title,
-    subtitle = card.subtitle,
-    leading = {
-      Icon(imageVector = card.icon, contentDescription = null, modifier = Modifier.size(ClawTheme.spacing.icon), tint = tint)
-    },
-    trailing = {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
-        card.value?.let { value ->
-          Text(text = value, style = ClawTheme.type.label, color = ClawTheme.colors.text)
-        }
-        Icon(
-          imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-          contentDescription = nativeString("Open \${card.title}", card.title),
-          modifier = Modifier.size(ClawTheme.spacing.icon),
-          tint = ClawTheme.colors.textMuted,
-        )
-      }
-    },
-    onClick = onClick,
-  )
 }
 
 internal fun localizedUppercase(
@@ -819,47 +685,6 @@ internal fun localizedInitial(
   languageTag: String?,
   fallbackLocale: Locale = Locale.getDefault(),
 ): String? = value.firstGraphemeOrNull()?.let { localizedUppercase(it, languageTag, fallbackLocale) }
-
-@Composable
-private fun TalkEntryPanel(
-  onOpenVoice: () -> Unit,
-  onOpenVoiceSettings: () -> Unit,
-) {
-  ClawPanel(contentPadding = PaddingValues(horizontal = ClawTheme.spacing.xs, vertical = ClawTheme.spacing.xxxs)) {
-    ClawListItem(
-      title = nativeString("Talk"),
-      subtitle = nativeString("Open Talk"),
-      leading = {
-        Icon(imageVector = Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(ClawTheme.spacing.icon), tint = ClawTheme.colors.textMuted)
-      },
-      trailing = {
-        ClawPlainIconButton(icon = Icons.Default.Tune, contentDescription = nativeString("Talk settings"), onClick = onOpenVoiceSettings)
-      },
-      onClick = onOpenVoice,
-    )
-  }
-}
-
-@Composable
-private fun RecentSessionsHeader(onOpenSessions: () -> Unit) {
-  val title = nativeString("Recent Threads")
-  UppercaseSectionLabel(nativeString(title)) {
-    Surface(
-      onClick = onOpenSessions,
-      modifier = Modifier.heightIn(min = ClawTheme.spacing.touchTarget),
-      color = Color.Transparent,
-      contentColor = ClawTheme.colors.textMuted,
-    ) {
-      Box(contentAlignment = Alignment.Center) {
-        Text(
-          text = nativeString("View all"),
-          style = ClawTheme.type.caption,
-          color = ClawTheme.colors.textMuted,
-        )
-      }
-    }
-  }
-}
 
 @Composable
 internal fun UppercaseSectionLabel(
@@ -882,23 +707,6 @@ internal fun UppercaseSectionLabel(
   }
 }
 
-internal data class OverviewHeaderState(
-  val label: String,
-  val status: ClawStatus,
-)
-
-internal fun overviewHeaderState(
-  isConnected: Boolean,
-  hasAttention: Boolean,
-): OverviewHeaderState =
-  when {
-    !isConnected -> OverviewHeaderState("Offline", ClawStatus.Neutral)
-    hasAttention -> OverviewHeaderState("Needs attention", ClawStatus.Warning)
-    else -> OverviewHeaderState("Online", ClawStatus.Success)
-  }
-
-internal fun overviewHeaderRoute(attentionRows: List<HomeAttentionRow>): SettingsRoute = attentionRows.firstOrNull()?.settingsRoute ?: SettingsRoute.Gateway
-
 /** Top-level sessions only, ranked by their newest child; child sessions are reached through their parent. */
 internal fun overviewRecentSessions(sessions: List<ChatSessionEntry>): List<ChatSessionEntry> {
   val visibleSessions = sessions.filterNot { isActiveMemorySessionKey(it.key) }
@@ -920,87 +728,54 @@ internal fun overviewRecentSessions(sessions: List<ChatSessionEntry>): List<Chat
     .take(overviewRecentSessionLimit)
 }
 
-internal data class OverviewMetricCardSpec(
+internal data class OverviewWorkspaceRow(
   val title: String,
   val value: String?,
-  val subtitle: String,
   val icon: ImageVector,
-  val status: ClawStatus,
-  val tab: Tab,
-  val settingsRoute: SettingsRoute? = null,
+  val settingsRoute: SettingsRoute?,
 )
 
-internal fun overviewMetricCardSpecs(
+internal fun overviewWorkspaceRows(
   isConnected: Boolean,
-  hasAttention: Boolean,
   nodesDevicesSummary: GatewayNodesDevicesSummary,
   pendingApprovals: Int,
-  sessionCount: Int,
-): List<OverviewMetricCardSpec> {
+  cronJobCount: Int,
+  attentionRows: List<HomeAttentionRow>,
+): List<OverviewWorkspaceRow> {
   val onlineNodes = nodesDevicesSummary.nodes.count { it.connected }
   val nodeCount = nodesDevicesSummary.nodes.size
-  return listOf(
-    OverviewMetricCardSpec(
-      title = nativeString("Gateway"),
-      value = if (isConnected) nativeString("Online") else nativeString("Offline"),
-      subtitle =
-        when {
-          !isConnected -> nativeString("Reconnect to continue")
-          hasAttention -> nativeString("Review highlighted items")
-          else -> nativeString("No highlighted items")
+  val offline = nativeString("Offline").takeUnless { isConnected }
+  val nodes =
+    when {
+      nodesDevicesSummary.hasNodeCapabilityApprovalPending() -> nativeString("Review node access")
+      nodesDevicesSummary.pendingDevices.isNotEmpty() || (nodeCount == 0 && nodesDevicesSummary.pairedDevices.isNotEmpty()) -> nodesDevicesSummaryText(nodesDevicesSummary)
+      nodeCount == 0 -> nativeString("None paired")
+      onlineNodes == nodeCount -> nativeString("\$onlineNodes online", onlineNodes)
+      else -> nativeString("\$onlineNodes of \$nodeCount online", onlineNodes, nodeCount)
+    }
+  return buildList {
+    add(
+      OverviewWorkspaceRow(
+        nativeString("Approvals"),
+        if (!isConnected) {
+          null
+        } else if (pendingApprovals == 0) {
+          nativeString("None")
+        } else {
+          nativeString("\$pendingApprovals waiting", pendingApprovals)
         },
-      icon = Icons.Default.Favorite,
-      status = overviewHeaderState(isConnected, hasAttention).status,
-      tab = Tab.Settings,
-      settingsRoute = SettingsRoute.Gateway,
-    ),
-    OverviewMetricCardSpec(
-      title = nativeString("Nodes"),
-      value = null,
-      subtitle =
-        when {
-          nodesDevicesSummary.hasNodeCapabilityApprovalPending() -> nativeString("Review node access")
-          nodeCount == 0 && (nodesDevicesSummary.pendingDevices.isNotEmpty() || nodesDevicesSummary.pairedDevices.isNotEmpty()) -> nodesDevicesSummaryText(nodesDevicesSummary)
-          nodeCount == 0 -> nativeString("None paired")
-          onlineNodes == nodeCount -> nativeString("\$onlineNodes online", onlineNodes)
-          else -> nativeString("\$onlineNodes of \$nodeCount online", onlineNodes, nodeCount)
-        },
-      icon = SettingsRoute.NodesDevices.icon,
-      status =
-        when {
-          nodesDevicesSummary.pendingDevices.isNotEmpty() || nodesDevicesSummary.hasNodeCapabilityApprovalPending() -> ClawStatus.Warning
-          onlineNodes > 0 -> ClawStatus.Success
-          else -> ClawStatus.Neutral
-        },
-      tab = Tab.Settings,
-      settingsRoute = SettingsRoute.NodesDevices,
-    ),
-    OverviewMetricCardSpec(
-      title = nativeString("Approvals"),
-      value = pendingApprovals.toString(),
-      subtitle = approvalsSummary(pendingApprovals),
-      icon = SettingsRoute.Approvals.icon,
-      status = if (pendingApprovals > 0) ClawStatus.Warning else ClawStatus.Neutral,
-      tab = Tab.Settings,
-      settingsRoute = SettingsRoute.Approvals,
-    ),
-    OverviewMetricCardSpec(
-      title = nativeString("Threads"),
-      value = sessionCount.toString(),
-      subtitle = if (sessionCount == 0) nativeString("No recent threads") else nativeString("Recent conversations"),
-      icon = SidebarDestination.Threads.icon,
-      status = if (sessionCount > 0) ClawStatus.Success else ClawStatus.Neutral,
-      tab = Tab.Sessions,
-    ),
-    OverviewMetricCardSpec(
-      title = nativeString("Files"),
-      value = if (isConnected) nativeString("Browse") else nativeString("Offline"),
-      subtitle = nativeString("Agent workspace files"),
-      icon = Icons.Outlined.Folder,
-      status = if (isConnected) ClawStatus.Success else ClawStatus.Neutral,
-      tab = Tab.Files,
-    ),
-  )
+        ClawIcons.Approvals,
+        SettingsRoute.Approvals,
+      ),
+    )
+    add(OverviewWorkspaceRow(nativeString("Gateway"), offline ?: nativeString("Online"), ClawIcons.Gateway, SettingsRoute.Gateway))
+    add(OverviewWorkspaceRow(nativeString("Nodes"), nodes.takeIf { isConnected }, ClawIcons.Devices, SettingsRoute.NodesDevices))
+    add(OverviewWorkspaceRow(nativeString("Automations"), cronJobsSummary(cronJobCount).takeIf { isConnected }, ClawIcons.Automations, SettingsRoute.CronJobs))
+    add(OverviewWorkspaceRow(nativeString("Files"), null, ClawIcons.Folder, null))
+    attentionRows.filter { it.settingsRoute == SettingsRoute.Channels || it.settingsRoute == SettingsRoute.ProvidersModels }.forEach { row ->
+      add(OverviewWorkspaceRow(row.title, row.subtitle, row.settingsRoute.icon, row.settingsRoute))
+    }
+  }
 }
 
 internal fun overviewActiveAgentId(
@@ -1042,19 +817,12 @@ private fun overviewAgent(
 internal fun overviewAgentActivityText(
   isConnected: Boolean,
   pendingRunCount: Int,
-  sessionCount: Int,
-  cronJobCount: Int,
-  statusText: String,
+  needsYou: Int,
 ): String =
   when {
-    !isConnected -> statusText
-    pendingRunCount == 1 -> nativeString("Working · 1 active run")
-    pendingRunCount > 1 -> nativeString("Working · \$pendingRunCount active runs", pendingRunCount)
-    sessionCount == 1 -> nativeString("Monitoring · 1 thread")
-    sessionCount > 1 -> nativeString("Monitoring · \$sessionCount threads", sessionCount)
-    cronJobCount == 1 -> nativeString("Monitoring · 1 scheduled job")
-    cronJobCount > 1 -> nativeString("Monitoring · \$cronJobCount scheduled jobs", cronJobCount)
-    else -> statusText
+    !isConnected -> nativeString("Gateway offline")
+    needsYou == 1 -> nativeString("\$pendingRunCount working, 1 needs you", pendingRunCount)
+    else -> nativeString("\$pendingRunCount working, \$needsYou need you", pendingRunCount, needsYou)
   }
 
 private fun agentInitials(name: String): String =
@@ -1154,140 +922,47 @@ internal fun homeAttentionRows(
     }
   }
 
-@Composable
-private fun HomeAttentionPanel(
-  rows: List<HomeAttentionRow>,
-  onOpenSettingsRoute: (SettingsRoute) -> Unit,
-) {
-  ClawPanel(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Text(text = nativeString("Needs attention"), style = ClawTheme.type.caption, color = ClawTheme.colors.warning)
-      rows.forEach { row ->
-        HomeAttentionListRow(
-          row = row,
-          onClick = { onOpenSettingsRoute(row.settingsRoute) },
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun HomeAttentionListRow(
-  row: HomeAttentionRow,
-  onClick: () -> Unit,
-) {
-  val localizedTitle = nativeString(row.title)
-  Surface(color = Color.Transparent, contentColor = ClawTheme.colors.text) {
-    Row(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .heightIn(min = 54.dp)
-          .clip(RoundedCornerShape(ClawTheme.radii.row))
-          .clickable(onClick = onClick)
-          .padding(horizontal = 0.dp, vertical = 6.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(9.dp),
-    ) {
-      Icon(imageVector = row.settingsRoute.icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = ClawTheme.colors.text)
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(
-          text = localizedTitle,
-          style = ClawTheme.type.body,
-          color = ClawTheme.colors.text,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(text = nativeString(row.subtitle), style = ClawTheme.type.caption, color = ClawTheme.colors.textSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      }
-      Icon(
-        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-        contentDescription = settingsRowDisclosureDescription(localizedTitle, opensRoute = true),
-        modifier = Modifier.size(17.dp),
-        tint = ClawTheme.colors.textMuted,
-      )
-    }
-  }
-}
-
 internal data class RecentSessionListItem(
   val key: String,
-  val title: String,
-  val source: String,
-  val metadata: String,
+  val state: ClawSessionRowState,
   val ownerAgentId: String? = null,
 )
 
 internal fun overviewRecentSessionRows(
   sessions: List<ChatSessionEntry>,
   channelsSummary: GatewayChannelsSummary?,
-): List<RecentSessionListItem> =
-  sessions
-    .take(overviewRecentSessionVisibleLimit)
-    .map { session ->
-      val title = sessionPresentationTitle(session) { nativeString("Main thread") }
-      RecentSessionListItem(
-        key = session.key,
-        ownerAgentId = session.ownerAgentId,
-        title = title,
-        source = sessionListSubtitle(session, sessionSourceLabel(session.key, channelsSummary) ?: nativeString("OpenClaw")),
-        metadata = (session.lastActivityAt ?: session.updatedAtMs)?.let(::relativeSessionTime) ?: "",
-      )
-    }
+): List<RecentSessionListItem> {
+  val now = System.currentTimeMillis()
+  return sessions.take(overviewRecentSessionVisibleLimit).map { session ->
+    val state = sessionRowState(SessionTreeEntry(session, depth = 0, hasChildren = false), currentSessionKey = "", nowMs = now)
+    RecentSessionListItem(
+      key = session.key,
+      ownerAgentId = session.ownerAgentId,
+      state =
+        state.copy(
+          channel = sessionListSubtitle(session, sessionSourceLabel(session.key, channelsSummary), now).ifBlank { null },
+          time = state.time.takeIf { session.lastActivityAt != null || session.updatedAtMs != null },
+        ),
+    )
+  }
+}
 
 internal fun stableOverviewRecentRows(
   previousRows: List<RecentSessionListItem>,
   candidateRows: List<RecentSessionListItem>,
 ): List<RecentSessionListItem> {
-  val previousRowsByKey = previousRows.associateBy { row -> row.key }
-  return candidateRows.map { candidateRow ->
-    val previousRow = previousRowsByKey[candidateRow.key]
-    if (previousRow == null) {
-      candidateRow
+  val previousRowsByKey = previousRows.associateBy { it.key }
+  return candidateRows.map { row ->
+    val previous = previousRowsByKey[row.key]?.takeIf { it.ownerAgentId == row.ownerAgentId }?.state
+    if (previous == null) {
+      row
     } else {
-      candidateRow.copy(
-        title = candidateRow.title.ifBlank { previousRow.title },
-        source = candidateRow.source.ifBlank { previousRow.source },
-        metadata = candidateRow.metadata.ifBlank { previousRow.metadata },
-      )
-    }
-  }
-}
-
-@Composable
-private fun RecentSessionRowContent(
-  row: RecentSessionListItem,
-  onClick: () -> Unit,
-) {
-  Surface(color = Color.Transparent, contentColor = ClawTheme.colors.text) {
-    Row(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .heightIn(min = overviewListRowMinHeight)
-          .clip(RoundedCornerShape(ClawTheme.radii.row))
-          .clickable(onClick = onClick)
-          .padding(horizontal = 0.dp, vertical = 5.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      ClawIconBadge(
-        icon = Icons.Outlined.ChatBubbleOutline,
-        size = 30.dp,
-        color = ClawTheme.colors.canvas,
-        borderColor = ClawTheme.colors.border.copy(alpha = 0.7f),
-      )
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(text = row.title, style = ClawTheme.type.body, color = ClawTheme.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(text = row.source, style = ClawTheme.type.caption, color = ClawTheme.colors.textSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      }
-      Text(text = row.metadata, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
-      Icon(
-        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-        contentDescription = nativeString("Open thread"),
-        modifier = Modifier.size(14.dp),
-        tint = ClawTheme.colors.textMuted,
+      row.copy(
+        state =
+          row.state.copy(
+            title = row.state.title.ifBlank { previous.title },
+            time = row.state.time ?: previous.time,
+          ),
       )
     }
   }
@@ -1314,7 +989,7 @@ private fun SettingsShellScreen(
   val isConnected = gatewayConnectionDisplay.isConnected
   val models by viewModel.providerModelCatalog.collectAsState()
   val providers by viewModel.modelAuthProviders.collectAsState()
-  val notificationForwardingEnabled by viewModel.notificationForwardingEnabled.collectAsState()
+  val chatNotificationSettings by viewModel.chatNotificationSettings.collectAsState()
   val speakerEnabled by viewModel.speakerEnabled.collectAsState()
   val approvalInbox by viewModel.execApprovalInbox.collectAsState()
   val pendingToolCalls by viewModel.chatPendingToolCalls.collectAsState()
@@ -1345,7 +1020,10 @@ private fun SettingsShellScreen(
         ),
       ),
       SettingsRow(SettingsRoute.Voice, if (speakerEnabled) nativeText("Speaker on") else nativeText("Speaker muted")),
-      SettingsRow(SettingsRoute.Notifications, if (notificationForwardingEnabled) nativeText("Smart delivery") else nativeText("Off")),
+      SettingsRow(
+        SettingsRoute.Notifications,
+        chatNotificationSettings?.preferences?.enabled?.let { if (it) nativeText("On") else nativeText("Off") },
+      ),
       SettingsRow(SettingsRoute.PhoneCapabilities, nativeText("Permissions and shared capabilities")),
       SettingsRow(SettingsRoute.Gateway, verbatimText(gatewaySummary(gatewayConnectionDisplay)), needsAttention = !isConnected),
       SettingsRow(
@@ -1377,82 +1055,85 @@ private fun SettingsShellScreen(
       SettingsRow(SettingsRoute.About, nativeText("Version and update")),
     )
 
-  ClawScaffold(
-    contentPadding = PaddingValues(horizontal = ClawTheme.spacing.sm, vertical = ClawTheme.spacing.xxs),
-    contentWindowInsets = WindowInsets.safeDrawing,
-  ) {
+  ClawScaffold(contentPadding = PaddingValues(0.dp)) {
     LazyColumn(
       modifier = Modifier.fillMaxSize(),
       contentPadding = PaddingValues(bottom = ClawTheme.spacing.lg),
+      verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
       item {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
-        ) {
-          if (showSidebarButton) {
-            ClawPlainIconButton(
-              icon = Icons.Default.Menu,
-              contentDescription = nativeString("Show Sidebar"),
-              onClick = onOpenSidebar,
-              modifier = Modifier.testTag("sidebar-open-settings"),
-            )
-          }
-          Text(text = nativeString("Settings"), style = ClawTheme.type.display, color = ClawTheme.colors.text, modifier = Modifier.weight(1f))
-          ClawPlainIconButton(icon = Icons.Default.Search, contentDescription = nativeString("Search settings"), onClick = onOpenCommand)
-        }
-      }
-      item {
-        SettingsListRow(
-          title = verbatimText(displayName.ifBlank { "OpenClaw" }),
-          value = nativeText("Device name and identity"),
-          icon = SettingsRoute.Profile.icon,
-          actionDescription = nativeString("Open profile"),
-          onClick = { onRouteChange(SettingsRoute.Profile) },
+        ClawTopBar(
+          title = nativeString("Settings"),
+          wrapTitle = true,
+          titleStyle = ClawTheme.type.display,
+          navigation = {
+            if (showSidebarButton) {
+              ClawPlainIconButton(
+                icon = ClawIcons.MenuTwoLine,
+                contentDescription = nativeString("Show Sidebar"),
+                onClick = onOpenSidebar,
+                modifier = Modifier.testTag("sidebar-open-settings"),
+              )
+            }
+          },
+          actions = {
+            ClawPlainIconButton(icon = ClawIcons.Search, contentDescription = nativeString("Search settings"), onClick = onOpenCommand)
+          },
         )
       }
       item {
-        ClawPanel(contentPadding = PaddingValues(horizontal = ClawTheme.spacing.xs)) {
+        val openProfile = nativeString("Open profile")
+        ClawGroupedCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+          ClawGroupedRow(
+            title = displayName.ifBlank { "OpenClaw" },
+            subtitle = nativeString("Device name and identity"),
+            icon = SettingsRoute.Profile.icon,
+            modifier = Modifier.semantics { contentDescription = openProfile },
+            onClick = { onRouteChange(SettingsRoute.Profile) },
+          )
           SettingsListRow(
             title = SettingsRoute.SystemAgent.title,
             value = nativeText("Setup, status, and repair"),
             icon = SettingsRoute.SystemAgent.icon,
-            iconTint = ClawTheme.colors.accent,
             onClick = { onRouteChange(SettingsRoute.SystemAgent) },
           )
         }
       }
       settingsSections(settingsRows).forEach { section ->
-        item { SettingsSectionTitle(section.title) }
-        items(section.rows, key = { it.route }) { row ->
+        item {
+          ClawGroupedCard(header = section.title.resolveNativeTextResource(), modifier = Modifier.padding(horizontal = 16.dp)) {
+            section.rows.forEach { row ->
+              SettingsListRow(
+                title = row.route.title,
+                value = row.value,
+                icon = row.route.icon,
+                needsAttention = row.needsAttention,
+                onClick = { onRouteChange(row.route) },
+              )
+            }
+          }
+        }
+      }
+      item {
+        ClawGroupedCard(header = nativeString("Account"), modifier = Modifier.padding(horizontal = 16.dp)) {
           SettingsListRow(
-            title = row.route.title,
-            value = row.value,
-            icon = row.route.icon,
-            needsAttention = row.needsAttention,
-            onClick = { onRouteChange(row.route) },
+            title = nativeText("Sign Out"),
+            value = nativeText("Return to setup"),
+            icon = ClawIcons.LogOut,
+            opensRoute = false,
+            onClick = viewModel::returnToGatewaySetup,
           )
         }
       }
-      item { SettingsSectionTitle(nativeText("Account")) }
       item {
-        SettingsListRow(
-          title = nativeText("Sign Out"),
-          value = nativeText("Return to setup"),
-          icon = Icons.AutoMirrored.Filled.ExitToApp,
-          opensRoute = false,
-          onClick = viewModel::returnToGatewaySetup,
-        )
-      }
-      item { SettingsSectionTitle(nativeText("Licenses")) }
-      item {
-        SettingsListRow(
-          title = SettingsRoute.Licenses.title,
-          value = verbatimText(""),
-          icon = SettingsRoute.Licenses.icon,
-          onClick = { onRouteChange(SettingsRoute.Licenses) },
-        )
+        ClawGroupedCard(header = nativeString("Licenses"), modifier = Modifier.padding(horizontal = 16.dp)) {
+          SettingsListRow(
+            title = SettingsRoute.Licenses.title,
+            value = null,
+            icon = SettingsRoute.Licenses.icon,
+            onClick = { onRouteChange(SettingsRoute.Licenses) },
+          )
+        }
       }
       item {
         Text(
@@ -1512,7 +1193,7 @@ internal fun channelsSummaryText(summary: GatewayChannelsSummary): String {
 
 internal data class SettingsRow(
   val route: SettingsRoute,
-  val value: NativeText,
+  val value: NativeText?,
   val needsAttention: Boolean = false,
 )
 
@@ -1528,57 +1209,26 @@ internal fun settingsSections(rows: List<SettingsRow>): List<SettingsSection> =
   }
 
 @Composable
-private fun SettingsSectionTitle(title: NativeText) {
-  Text(
-    text = title.resolveNativeTextResource(),
-    modifier = Modifier.padding(top = ClawTheme.spacing.lg, bottom = ClawTheme.spacing.xxs, start = 4.dp),
-    style = ClawTheme.type.label,
-    color = ClawTheme.colors.textMuted,
-  )
-}
-
-@Composable
 private fun SettingsListRow(
   title: NativeText,
-  value: NativeText,
+  value: NativeText?,
   icon: ImageVector,
   needsAttention: Boolean = false,
   opensRoute: Boolean = true,
-  iconTint: Color = ClawTheme.colors.textMuted,
-  actionDescription: String? = null,
   onClick: () -> Unit,
 ) {
   val localizedTitle = title.resolveNativeTextResource()
-  val subtitle = value.resolveNativeTextResource().takeIf { it.isNotBlank() }
-  Row(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .heightIn(min = if (subtitle == null) 56.dp else 72.dp)
-        .clip(RoundedCornerShape(ClawTheme.radii.row))
-        .clickable(role = Role.Button, onClick = onClick)
-        .padding(horizontal = 4.dp, vertical = 12.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.sm),
-  ) {
-    Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(24.dp), tint = iconTint)
-    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Text(text = localizedTitle, style = ClawTheme.type.body.copy(fontSize = 16.sp, lineHeight = 22.sp), color = ClawTheme.colors.text)
-      if (subtitle != null) {
-        Text(
-          text = subtitle,
-          style = ClawTheme.type.caption.copy(fontSize = 13.sp, lineHeight = 18.sp),
-          color = if (needsAttention) ClawTheme.colors.warning else ClawTheme.colors.textMuted,
-        )
-      }
-    }
-    Icon(
-      imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-      contentDescription = actionDescription ?: settingsRowDisclosureDescription(localizedTitle, opensRoute = opensRoute),
-      modifier = Modifier.size(18.dp),
-      tint = ClawTheme.colors.textSubtle,
-    )
-  }
+  val description = settingsRowDisclosureDescription(localizedTitle, opensRoute)
+  val status = value?.resolveNativeTextResource()
+  ClawGroupedRow(
+    title = localizedTitle,
+    icon = icon,
+    modifier = Modifier.semantics { contentDescription = description },
+    value = status.takeUnless { needsAttention },
+    subtitle = status.takeIf { needsAttention },
+    needsAttention = needsAttention,
+    onClick = onClick,
+  )
 }
 
 internal fun settingsRowDisclosureDescription(
