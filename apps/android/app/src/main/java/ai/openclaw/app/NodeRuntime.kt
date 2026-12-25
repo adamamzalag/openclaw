@@ -162,6 +162,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -2908,6 +2909,33 @@ class NodeRuntime internal constructor(
     operatorAgentBootstrapJob = scope.launch { refreshAgentsFromGateway(gatewayScope, methods) }
   }
 
+  internal fun supportsCronAdd(revision: Long): Boolean = gatewayMethodsEpoch.value == revision && gatewayAdvertisesMethod("cron.add") == true
+
+  internal suspend fun addCronJob(
+    revision: Long,
+    params: JsonObject,
+  ) {
+    val owner = checkNotNull(captureGatewayDataScope()) { nativeString("Gateway unavailable") }
+    check(operatorConnected && supportsCronAdd(revision)) { nativeString("Gateway unavailable") }
+    check(operatorAdminScopeAvailable.value) { nativeString("Cron changes require operator.admin access.") }
+    scope
+      .async {
+        check(cronActionMutex.tryLock()) { nativeString("Another cron action is still finishing.") }
+        try {
+          check(isGatewayDataScopeCurrent(owner) && supportsCronAdd(revision)) { nativeString("Gateway unavailable") }
+          val result = requestGatewayObject(owner, "cron.add", params.toString())
+          val job = result?.get("job") as? JsonObject ?: result
+          refreshCronJobs()
+          check(!job?.get("id").asStringOrNull().isNullOrBlank()) { nativeString("Could not confirm creation. Check Automations before trying again.") }
+        } catch (_: GatewayRequestOutcomeUnknown) {
+          refreshCronJobs()
+          error(nativeString("Could not confirm creation. Check Automations before trying again."))
+        } finally {
+          cronActionMutex.unlock()
+        }
+      }.await()
+  }
+
   fun refreshCronJobs() = launchGatewayRefresh { refreshCronFromGateway() }
 
   fun loadCronJobDetail(id: String) {
@@ -3083,6 +3111,22 @@ class NodeRuntime internal constructor(
         kind = GatewayCronNoticeKind.Success,
         refresh = true,
       )
+    }
+  }
+
+  internal suspend fun sessionUsage(
+    revision: Long,
+    params: JsonObject,
+  ): JsonObject? {
+    val owner = checkNotNull(captureGatewayDataScope())
+    check(operatorConnected && revision == gatewayMethodsEpoch.value)
+    if (gatewayAdvertisesMethod("sessions.usage") == false) return null
+    return try {
+      val report = requestGatewayObject(owner, "sessions.usage", params.toString(), timeoutMs = 60_000)
+      check(revision == gatewayMethodsEpoch.value)
+      checkNotNull(report)
+    } catch (failure: GatewayRequestRejected) {
+      if (failure.isUnsupportedGatewayMethod("sessions.usage")) null else throw failure
     }
   }
 

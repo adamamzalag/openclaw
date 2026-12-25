@@ -18,6 +18,7 @@ import ai.openclaw.app.GatewayExecApprovalSummary
 import ai.openclaw.app.GatewaySummaryState
 import ai.openclaw.app.GatewayTalkSetupState
 import ai.openclaw.app.GatewayUsageProviderSummary
+import ai.openclaw.app.GatewayUsageSummary
 import ai.openclaw.app.LocationMode
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NotificationPackageFilterMode
@@ -52,6 +53,7 @@ import ai.openclaw.app.node.DeviceNotificationListenerService
 import ai.openclaw.app.photoReadPermissionsForRequest
 import ai.openclaw.app.reconcileRestoredAction
 import ai.openclaw.app.setAppLanguage
+import ai.openclaw.app.ui.automations.CronAddSheet
 import ai.openclaw.app.ui.chat.isOnDeviceDictationAvailable
 import ai.openclaw.app.ui.chat.questionCountdown
 import ai.openclaw.app.ui.design.ClawAgentAvatar
@@ -82,6 +84,8 @@ import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.badgeInitials
 import ai.openclaw.app.ui.design.captionColor
 import ai.openclaw.app.ui.design.clawSwitchColors
+import ai.openclaw.app.ui.design.rememberClawSheetController
+import ai.openclaw.app.ui.usage.UsageCostSection
 import ai.openclaw.app.uppercaseFirstGraphemeOrNull
 import ai.openclaw.app.voice.AudioInputDeviceOption
 import ai.openclaw.app.voice.TalkChime
@@ -145,6 +149,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -179,6 +184,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -221,12 +227,30 @@ private fun UsageSettingsScreen(
 ) {
   val usageState by viewModel.usageState.collectAsState()
   val isConnected by viewModel.isConnected.collectAsState()
+  val revision by viewModel.gatewayCatalogRevision.collectAsState()
+  UsageSettingsScreen(usageState, isConnected, revision, viewModel::refreshUsage, { viewModel.sessionUsage(revision, it) }, onBack)
+}
+
+@Composable
+internal fun UsageSettingsScreen(
+  usageState: GatewaySummaryState<GatewayUsageSummary>,
+  isConnected: Boolean,
+  revision: Long,
+  refreshUsage: () -> Unit,
+  load: suspend (JsonObject) -> JsonObject?,
+  onBack: () -> Unit,
+) {
   val usageConverging = usageRefreshVisible(usageState.refreshing, usageState.summary?.refreshing == true)
+  var refresh by remember { mutableStateOf(0) }
+  SettingsRefreshOnConnect(isConnected, refreshUsage)
 
-  SettingsRefreshOnConnect(isConnected) { viewModel.refreshUsage() }
-
-  SettingsDetailFrame(subtitle = nativeString("Provider limits and quota health."), route = SettingsRoute.Usage, onBack = onBack) {
-    SettingsRefreshControls(isConnected, usageConverging, usageState.errorText, viewModel::refreshUsage)
+  SettingsDetailFrame(subtitle = "", route = SettingsRoute.Usage, onBack = onBack) {
+    if (isConnected) UsageCostSection(revision, refresh, load)
+    Text(nativeString("Provider limits and quota health."), style = ClawTheme.type.sectionQuiet, color = ClawTheme.colors.captionColor)
+    SettingsRefreshControls(isConnected, usageConverging, usageState.errorText, onRefresh = {
+      refresh++
+      refreshUsage()
+    })
     SettingsSummaryContent(usageState, isConnected, nativeString("Connect the gateway to load usage.")) { usageSummary ->
       SettingsMetricPanel(
         rows =
@@ -275,6 +299,18 @@ private fun CronJobsSettingsScreen(
     return
   }
 
+  val revision by viewModel.gatewayCatalogRevision.collectAsState()
+  val admin by viewModel.operatorAdminScopeAvailable.collectAsState()
+  val agents by viewModel.gatewayAgents.collectAsState()
+  val defaultAgentId by viewModel.gatewayDefaultAgentId.collectAsState()
+  val canCreate = isConnected && admin && viewModel.supportsCronAdd(revision)
+  val addSheet = key(revision, canCreate) { rememberClawSheetController() }
+  if (canCreate) {
+    CronAddSheet(addSheet, agents, defaultAgentId, onCreate = { viewModel.addCronJob(revision, it) }) {
+      query = ""
+      filterName = CronJobsListFilter.All.name
+    }
+  }
   SettingsRefreshOnConnect(isConnected) { viewModel.refreshCronJobs() }
 
   SettingsDetailFrame(
@@ -282,12 +318,23 @@ private fun CronJobsSettingsScreen(
     route = SettingsRoute.CronJobs,
     onBack = onBack,
     trailingAction = {
-      ClawPlainIconButton(
-        icon = ClawIcons.Refresh,
-        contentDescription = if (cronRefreshing) nativeString("Refreshing") else nativeString("Refresh"),
-        onClick = viewModel::refreshCronJobs,
-        enabled = isConnected && !cronRefreshing,
-      )
+      Row {
+        if (canCreate) {
+          ClawFloatingIconButton(
+            icon = ClawIcons.Plus,
+            contentDescription = nativeString("New automation"),
+            onClick = {
+              if (addSheet.open() && agents.isEmpty()) viewModel.refreshAgents()
+            },
+          )
+        }
+        ClawPlainIconButton(
+          icon = ClawIcons.Refresh,
+          contentDescription = if (cronRefreshing) nativeString("Refreshing") else nativeString("Refresh"),
+          onClick = viewModel::refreshCronJobs,
+          enabled = isConnected && !cronRefreshing,
+        )
+      }
     },
   ) {
     CronSummaryStrip(
