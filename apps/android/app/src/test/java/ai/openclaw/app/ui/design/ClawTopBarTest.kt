@@ -1,5 +1,6 @@
 package ai.openclaw.app.ui.design
 
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -108,6 +110,32 @@ class ClawTopBarTest {
       val target = composeRule.onNode(hasText("I") and hasClickAction()).fetchSemanticsNode().size
       assertTrue("$next title target is $target", target.width >= 48 && target.height >= 48)
     }
+  }
+
+  @Test
+  fun centeredTitleFallsBackToStartWhenCrowdedByTrailingActions() {
+    composeRule.setContent {
+      ClawDesignTheme {
+        ClawTopBar(
+          title = "I",
+          modifier = Modifier.width(320.dp).testTag("bar"),
+          titleAlignment = ClawTopBarTitleAlignment.Center,
+          onTitleClick = {},
+          navigation = { ClawCircleIconButton(ClawIcons.MenuTwoLine, "Open menu", onClick = {}) },
+          actions = {
+            ClawCircleIconButton(ClawIcons.Search, "Search", onClick = {})
+            ClawCircleIconButton(ClawIcons.FilterLines, "Filter", onClick = {})
+            ClawCircleIconButton(ClawIcons.MoreHorizontal, "More", onClick = {})
+          },
+        )
+      }
+    }
+    val title = composeRule.onNode(hasText("I") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+    val menu = composeRule.onNodeWithContentDescription("Open menu").fetchSemanticsNode().boundsInRoot
+    val search = composeRule.onNodeWithContentDescription("Search").fetchSemanticsNode().boundsInRoot
+    assertTrue("Crowded clickable title keeps 48dp touch target, got $title", title.width >= 48f && title.height >= 48f)
+    assertTrue("Crowded clickable title stays between menu $menu and search $search, got $title", title.left >= menu.right && title.right <= search.left)
+    assertEquals("Falls back to start alignment beside navigation", menu.right, title.left, 1f)
   }
 
   private fun bounds(tag: String) = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot

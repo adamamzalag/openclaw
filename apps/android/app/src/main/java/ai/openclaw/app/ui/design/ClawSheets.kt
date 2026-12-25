@@ -193,18 +193,33 @@ internal fun ClawSheetContainer(
           )
         },
       ) {
-        if (title != null || reset != null || doneLabel != null) {
-          SheetHeader(title = title, subtitle = subtitle, reset = reset, doneLabel = doneLabel, sheet = sheet)
-        }
-        Column(
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .weight(1f, fill = false)
-              .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-              .padding(bottom = ClawTheme.spacing.sm),
-        ) {
-          content(sheet)
+        if (scrollable) {
+          Column(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = ClawTheme.spacing.sm),
+          ) {
+            if (title != null || reset != null || doneLabel != null) {
+              SheetHeader(title = title, subtitle = subtitle, reset = reset, doneLabel = doneLabel, sheet = sheet)
+            }
+            content(sheet)
+          }
+        } else {
+          if (title != null || reset != null || doneLabel != null) {
+            SheetHeader(title = title, subtitle = subtitle, reset = reset, doneLabel = doneLabel, sheet = sheet)
+          }
+          Column(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .padding(bottom = ClawTheme.spacing.sm),
+          ) {
+            content(sheet)
+          }
         }
       }
     }
@@ -273,16 +288,25 @@ private fun SheetHeader(
       )
     val inline = inlineWidth >= comfortableWidth
     val loose = constraints.copy(minWidth = 0, minHeight = 0)
-    val actionItem = actions.measure(loose)
     val headingItem = heading.measure(loose.copy(maxWidth = if (inline) inlineWidth else width))
+    val actionMaxHeight =
+      if (!inline && constraints.hasBoundedHeight) {
+        (constraints.maxHeight - headingItem.height).coerceAtLeast(0)
+      } else {
+        loose.maxHeight
+      }
+    val actionItem = actions.measure(loose.copy(maxHeight = actionMaxHeight))
     val contentHeight =
       if (inline) maxOf(headingItem.height, actionItem.height) else headingItem.height + actionItem.height
-    val height = maxOf(constraints.minHeight, contentHeight)
+    val height =
+      maxOf(constraints.minHeight, contentHeight).let { measured ->
+        if (constraints.hasBoundedHeight) measured.coerceAtMost(constraints.maxHeight) else measured
+      }
     layout(width, height) {
       headingItem.placeRelative(0, if (inline) (height - headingItem.height) / 2 else 0)
       actionItem.placeRelative(
         width - actionItem.width,
-        if (inline) (height - actionItem.height) / 2 else height - actionItem.height,
+        if (inline) (height - actionItem.height) / 2 else headingItem.height,
       )
     }
   }

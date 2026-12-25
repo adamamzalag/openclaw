@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.window.layout.WindowInfoTracker
@@ -199,6 +200,32 @@ class ClawSheetsTest {
         assertWholeText(label)
       }
       assertFalse(windowBounds("Réinitialiser").overlaps(windowBounds("Terminé")))
+    } finally {
+      RuntimeEnvironment.setFontScale(previousFontScale)
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h240dp-mdpi")
+  fun shortWindowScrollsHeaderWithBodySoNothingIsClippedOut() {
+    val title = "Filtrer les discussions"
+    val previousFontScale = RuntimeEnvironment.getFontScale()
+    RuntimeEnvironment.setFontScale(2f)
+    try {
+      open {
+        ClawSheetContainer(
+          controller = it,
+          title = title,
+          reset = ClawSheetReset("Réinitialiser") {},
+          doneLabel = "Terminé",
+        ) { Text("Contenu final") }
+      }
+      val heading = windowBounds(title)
+      val done = windowBounds("Terminé")
+      assertFalse("Stacked header $heading overlaps actions $done", heading.overlaps(done))
+      composeRule.onNodeWithText("Contenu final").performScrollTo().assertIsDisplayed()
+      val body = windowBounds("Contenu final")
+      assertTrue("Body must keep positive visible height in a short window, got $body", body.height > 0f)
     } finally {
       RuntimeEnvironment.setFontScale(previousFontScale)
     }

@@ -86,10 +86,13 @@ internal fun ClawTopBar(
     val loose = Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight)
     val navigationItem = navigationSlot.single().measure(loose)
     val actionItem = actionSlot.single().measure(loose)
-    val centered = titleAlignment == ClawTopBarTitleAlignment.Center
+    val symmetricReserved = 2 * maxOf(navigationItem.width, actionItem.width)
+    val centered =
+      titleAlignment == ClawTopBarTitleAlignment.Center &&
+        constraints.maxWidth - symmetricReserved >= ClawTheme.spacing.touchTarget.roundToPx()
     val reserved =
       if (centered) {
-        2 * maxOf(navigationItem.width, actionItem.width)
+        symmetricReserved
       } else {
         navigationItem.width + actionItem.width
       }
