@@ -66,6 +66,7 @@ internal fun ChatMessageTimestamp(
   metadata: List<Pair<String, String>>,
   modifier: Modifier = Modifier,
   relative: Boolean = false,
+  compact: Boolean = false,
 ) {
   val launchSheet = rememberChatSheetLauncher()
   val locale = LocalConfiguration.current.locales[0]
@@ -81,7 +82,7 @@ internal fun ChatMessageTimestamp(
           Modifier.semantics { contentDescription = absolute }
         } else {
           Modifier
-            .sizeIn(minWidth = ClawTheme.spacing.touchTarget, minHeight = ClawTheme.spacing.touchTarget)
+            .sizeIn(minWidth = ClawTheme.spacing.touchTarget, minHeight = if (compact) 0.dp else ClawTheme.spacing.touchTarget)
             .clickable(role = Role.Button, onClickLabel = nativeString("Message information")) { launchSheet { expanded = !expanded } }
             .semantics {
               contentDescription = nativeString("Message information for \$timestamp", absolute)

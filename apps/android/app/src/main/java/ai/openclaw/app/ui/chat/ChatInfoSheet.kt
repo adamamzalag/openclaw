@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 
 /** One chat as its info sheet shows it. A null callback leaves the row readable but not tappable. */
 @Immutable
@@ -113,8 +116,17 @@ internal fun ChatInfoSheet(
     }
     if (manage.isNotEmpty()) {
       val actions = sessionManagementSheetGroups(manage, info.onManage).flatten()
-      Column(Modifier.padding(top = ClawTheme.spacing.xxs).padding(horizontal = ClawTheme.spacing.xs)) {
-        ClawSheetActions(sheet, listOf(actions))
+      ClawGroupedCard(Modifier.padding(top = 12.dp).padding(horizontal = ClawTheme.spacing.sm)) {
+        val inset = ClawTheme.spacing.xxs + ClawTheme.spacing.xs - ClawTheme.spacing.sm
+        Column(
+          Modifier.layout { measurable, constraints ->
+            val extra = inset.roundToPx()
+            val rows = measurable.measure(constraints.offset(horizontal = extra * 2))
+            layout(rows.width - extra * 2, rows.height) { rows.place(-extra, 0) }
+          },
+        ) {
+          ClawSheetActions(sheet, listOf(actions))
+        }
       }
     }
   }

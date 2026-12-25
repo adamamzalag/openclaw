@@ -10,6 +10,7 @@ import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.contrastRatio
+import ai.openclaw.app.ui.design.isDark
 import ai.openclaw.app.ui.design.statusColorOn
 import android.app.Application
 import android.provider.Settings
@@ -26,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
@@ -222,7 +224,7 @@ class ChatTranscriptStyleTest {
   }
 
   @Test
-  fun userBubbleIsNeutralAndReadableInEveryFamily() {
+  fun userBubbleUsesOpaqueAccentTintAndReadableInkInEveryFamily() {
     inEveryPalette { palette, colors ->
       val bubble = colors.chatUserBubble
       assertEquals("$palette bubble must be opaque so tables can fade into it", 1f, bubble.alpha, 0f)
@@ -234,12 +236,8 @@ class ChatTranscriptStyleTest {
         val ratio = contrastRatio(ink, bubble)
         assertTrue("$palette $name in the user bubble is $ratio:1", ratio >= 4.5f)
       }
-      // A neutral wash only moves the canvas toward the text color; it never adds a hue of its own.
-      for (channel in listOf<(Color) -> Float>({ it.red }, { it.green }, { it.blue })) {
-        val low = minOf(channel(colors.canvas), channel(colors.text)) - 0.01f
-        val high = maxOf(channel(colors.canvas), channel(colors.text)) + 0.01f
-        assertTrue("$palette bubble must stay between canvas and text", channel(bubble) in low..high)
-      }
+      val tint = colors.accent.copy(alpha = if (colors.isDark) 0.16f else 0.14f)
+      assertEquals(tint.compositeOver(if (colors.isDark) colors.canvas else colors.surfaceRaised), bubble)
     }
   }
 
@@ -259,7 +257,7 @@ class ChatTranscriptStyleTest {
       val index = timeline.items.indexOfFirst { chatTimelineItemKey(it) == key }
       return chatTimelineGap(timeline.items[index], timeline.items.getOrNull(index - 1), timeline.workRowKeys).value
     }
-    assertEquals(20f, gapBelow("message:final"), 0f)
+    assertEquals(16f, gapBelow("message:final"), 0f)
     assertEquals(4f, gapBelow("message:commentary"), 0f)
     assertEquals(4f, gapBelow("worked:final"), 0f)
     assertEquals("The newest row meets the composer directly", 0f, gapBelow("message:next"), 0f)

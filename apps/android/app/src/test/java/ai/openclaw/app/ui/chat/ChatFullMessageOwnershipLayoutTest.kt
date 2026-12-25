@@ -59,6 +59,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -1777,6 +1778,21 @@ class ChatFullMessageOwnershipLayoutTest {
     val preview = gateway.preview(FULL_MESSAGE_FIRST_CHAT) + "\n\n" + FULL_MESSAGE_MEDIA_TEXT
     val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
+    fun SemanticsNodeInteraction.aboveDock(): SemanticsNodeInteraction {
+      performScrollTo()
+      val dock = composeRule.onNodeWithTag("chat-composer-surface").fetchSemanticsNode().boundsInRoot
+      val edge = dock.top - with(composeRule.density) { ChatDockClearance.toPx() }
+      val overlap = fetchSemanticsNode().boundsInRoot.bottom - edge
+      if (overlap > 0f) {
+        val transcript = composeRule.onNode(hasScrollToNodeAction() and hasAnyAncestor(hasContentDescription("OpenClaw")).not(), useUnmergedTree = true)
+        transcript.performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> assertTrue(scroll(0f, -overlap)) }
+        composeRule.waitForIdle()
+      }
+      val bounds = fetchSemanticsNode().boundsInRoot
+      assertTrue("The control must clear the dock: $bounds, edge=$edge", bounds.bottom <= edge + 1f)
+      return assertIsDisplayed()
+    }
+
     fun assertMediaOrder() {
       val labels = listOf(FULL_MESSAGE_IMAGE, FULL_MESSAGE_FIRST_CHAT, FULL_MESSAGE_FILE, FULL_MESSAGE_MEDIA_TEXT, FULL_MESSAGE_AUDIO)
       val tops =
@@ -1823,7 +1839,7 @@ class ChatFullMessageOwnershipLayoutTest {
     }
 
     assertMediaOrder()
-    viewAll().performScrollTo().assertIsDisplayed().performClick()
+    viewAll().aboveDock().performClick()
     awaitExpanded(full)
     assertMediaOrder()
     assertActions(full)
@@ -1835,20 +1851,19 @@ class ChatFullMessageOwnershipLayoutTest {
     composeRule.onNode(isDialog()).assertDoesNotExist()
     composeRule.runOnIdle { assertTrue(nativeReaders().isEmpty()) }
     awaitExpanded(full)
-    composeRule.onNodeWithText("Show less").performScrollTo().performClick()
+    composeRule.onNodeWithText("Show less").aboveDock().performClick()
     assertInlineCollapsed()
     assertMediaOrder()
     assertActions(preview)
     assertExpandedTextAbsent()
     viewAll()
-      .performScrollTo()
-      .assertIsDisplayed()
+      .aboveDock()
       .assertIsEnabled()
       .performClick()
     awaitExpanded(full)
     assertMediaOrder()
     assertEquals("Full and preview actions plus cached reopening must not fetch again", 1, gateway.fullReads.size)
-    composeRule.onNodeWithText("Show less").performScrollTo().performClick()
+    composeRule.onNodeWithText("Show less").aboveDock().performClick()
     assertInlineCollapsed()
     assertEquals(
       history,

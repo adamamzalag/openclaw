@@ -3,18 +3,29 @@ package ai.openclaw.app.ui.chat
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import androidx.activity.ComponentDialog
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,6 +68,55 @@ class ChatMessageMetadataAccessibilityTest {
     }
     composeRule.onNodeWithContentDescription("Listen").assertDoesNotExist()
     composeRule.onNodeWithContentDescription("Add reaction").assertDoesNotExist()
+  }
+
+  @Test
+  fun onlyLatestReplyShowsInlineButtonsAndOlderReplyRetainsAccessibleActions() {
+    val calls = mutableListOf<String>()
+    val labels = listOf("Reply", "Copy", "Listen", "Add reaction")
+    composeRule.setContent {
+      ClawDesignTheme {
+        Column {
+          for (answer in listOf("Older", "Latest")) {
+            val reply: (String) -> Unit = { calls += it }
+            val listen: () -> Unit = { calls += "listen" }
+            val react: () -> Unit = { calls += "react" }
+            ChatMessageActionHost(
+              text = answer,
+              onReply = reply,
+              modifier = Modifier.testTag(answer),
+              onToggleListen = listen,
+              onAddReaction = react,
+            ) {
+              ChatAssistantFooter(
+                agentName = answer,
+                showInlineActions = answer == "Latest",
+                timestampMs = System.currentTimeMillis() - 720_000,
+                metadata = listOf("Model" to "example-model"),
+                text = answer,
+                onReply = reply,
+                onToggleListen = listen,
+                listenActive = false,
+                onAddReaction = react,
+              )
+            }
+          }
+        }
+      }
+    }
+    for (label in labels) {
+      composeRule.onNodeWithContentDescription(label).assertIsDisplayed().assert(hasAnyAncestor(hasTestTag("Latest")))
+    }
+    val older = composeRule.onNodeWithTag("Older")
+    val bounds = older.getUnclippedBoundsInRoot()
+    assertTrue(bounds.bottom - bounds.top < 48.dp)
+    val actions = older.fetchSemanticsNode().config[SemanticsActions.CustomActions].associateBy { it.label }
+    composeRule.runOnIdle {
+      for (label in labels) assertTrue(actions.getValue(label).action())
+      assertEquals(listOf(quoteChatMessage("Older"), "listen", "react"), calls)
+    }
+    older.performSemanticsAction(SemanticsActions.OnLongClick)
+    for (label in labels) composeRule.onNodeWithText(label).assertIsDisplayed()
   }
 
   @Test

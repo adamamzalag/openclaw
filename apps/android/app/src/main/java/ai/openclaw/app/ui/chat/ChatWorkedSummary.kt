@@ -473,7 +473,7 @@ internal fun chatTimelineGap(
     else -> 12.dp
   }
 
-internal const val CHAT_TURN_GAP_DP = 20
+internal const val CHAT_TURN_GAP_DP = 16
 
 private fun ChatTimelineItem.separatesTurns(): Boolean =
   when (this) {

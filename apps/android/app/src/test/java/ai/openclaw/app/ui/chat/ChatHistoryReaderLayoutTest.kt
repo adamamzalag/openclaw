@@ -5,6 +5,7 @@ import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import android.app.Application
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -59,6 +60,7 @@ class ChatHistoryReaderLayoutTest {
 
   @Test
   fun pausedViewportSurvivesOlderPageRemotePromptAndRecreation() {
+    var dockInset by mutableStateOf(120.dp)
     var messages by mutableStateOf((1..30).map { row(it) })
     lateinit var reader: ChatReaderScrollController
     lateinit var readerScope: CoroutineScope
@@ -72,6 +74,7 @@ class ChatHistoryReaderLayoutTest {
           LazyColumn(
             state = reader.listState,
             reverseLayout = true,
+            contentPadding = PaddingValues(bottom = dockInset + ChatDockClearance),
             modifier = Modifier.height(300.dp).nestedScroll(reader.nestedScrollConnection).onGloballyPositioned(reader.navigation.anchors::viewportPlaced),
           ) {
             items(timeline.items, key = ::chatTimelineItemKey) { item ->
@@ -100,6 +103,11 @@ class ChatHistoryReaderLayoutTest {
     }
     composeRule.waitForIdle()
     val before = composeRule.onNodeWithText("Message 20").assertIsDisplayed().getUnclippedBoundsInRoot()
+    assertTrue(before.bottom <= 180.dp)
+    composeRule.runOnIdle { dockInset = 96.dp }
+    composeRule.waitForIdle()
+    val resized = composeRule.onNodeWithText("Message 20").getUnclippedBoundsInRoot()
+    assertEquals(before.top.value, resized.top.value, 1f)
     composeRule.runOnIdle { messages = (0 downTo -10).reversed().map { row(it) } + messages + row(31, "user") }
     composeRule.waitForIdle()
     val updated = composeRule.onNodeWithText("Message 20").assertIsDisplayed().getUnclippedBoundsInRoot()

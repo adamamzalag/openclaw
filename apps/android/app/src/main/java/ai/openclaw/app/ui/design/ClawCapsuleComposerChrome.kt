@@ -69,7 +69,7 @@ internal fun ClawCapsuleComposerChrome(
           field()
         }
         Row(
-          modifier = Modifier.fillMaxWidth().padding(start = 3.dp, end = 3.dp, bottom = 1.dp),
+          modifier = Modifier.fillMaxWidth().padding(bottom = 1.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           leading()
@@ -91,11 +91,11 @@ internal fun ClawChatPill(
   val colors = ClawTheme.colors
   Box(modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp), contentAlignment = Alignment.Center) {
     Surface(
-      color = colors.surface,
+      color = colors.surface.copy(alpha = if (colors.isDark) 0.90f else 0.94f),
       contentColor = contentColor,
       shape = CircleShape,
-      border = BorderStroke(1.dp, colors.hairline),
-      shadowElevation = if (colors.isDark) 0.dp else 1.5.dp,
+      border = BorderStroke(1.dp, colors.hairlineStrong),
+      shadowElevation = if (colors.isDark) 0.dp else 2.dp,
     ) {
       Row(
         modifier = Modifier.heightIn(min = ClawTheme.spacing.control).padding(horizontal = 14.dp, vertical = 6.dp),
@@ -161,7 +161,7 @@ internal fun ActivityPill(pill: ClawActivityPill) {
     if (pill.working) {
       CircularProgressIndicator(
         modifier = Modifier.size(14.dp).clearAndSetSemantics { },
-        color = colors.captionColor,
+        color = colors.selectionMarker,
         strokeWidth = 1.67.dp,
         trackColor = Color.Transparent,
       )
@@ -178,7 +178,6 @@ internal fun ClawJumpToLatestPill(
   contentDescription: String,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
-  label: String? = null,
 ) {
   AnimatedVisibility(
     visible = visible,
@@ -187,18 +186,30 @@ internal fun ClawJumpToLatestPill(
     exit = fadeOut(rememberClawMotionSpec(ClawMotion.ExpandDurationMs)),
   ) {
     val interactionSource = remember { MutableInteractionSource() }
-    ClawChatPill(
+    Box(
       modifier =
         Modifier
+          .size(48.dp)
           .clickable(
             interactionSource = interactionSource,
             indication = null,
             role = Role.Button,
             onClick = onClick,
           ).semantics { this.contentDescription = contentDescription },
+      contentAlignment = Alignment.Center,
     ) {
-      ClawIcon(ClawIcons.ArrowDown, contentDescription = null, size = 16.dp)
-      if (label != null) Text(text = label, style = ClawTheme.type.sectionQuiet.tabularNumerals(), maxLines = 1)
+      val colors = ClawTheme.colors
+      Surface(
+        modifier = Modifier.size(40.dp),
+        color = colors.surface,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, colors.hairlineStrong),
+        shadowElevation = if (colors.isDark) 0.dp else 2.dp,
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          ClawIcon(ClawIcons.ArrowDown, contentDescription = null, size = 20.dp, tint = colors.text)
+        }
+      }
     }
   }
 }

@@ -1029,12 +1029,18 @@ class ChatComposerLayoutTest {
       val measurer = TextMeasurer(textInput.fontFamilyResolver, density, textInput.layoutDirection)
       // Use the real font metrics, including nonlinear scaling and the font's minimum line box.
       val projectLine = measurer.measure("Project", style = textInput.style.copy(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Normal)).size.height
-      val titleLine = measurer.measure("Chat", style = textInput.style.copy(fontSize = 15.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)).size.height
-      val readerLine = measurer.measure("Reader", style = textInput.style.copy(fontSize = 16.sp, lineHeight = 25.sp, fontWeight = FontWeight.Normal)).size.height
-      val readerFloor = maxOf(touch, readerLine)
-      val upperFloor = maxOf(touch, projectLine + titleLine) + readerFloor + touch + pad * 2 + gap * 2
+      val titleLine = measurer.measure("Chat", style = textInput.style.copy(fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)).size.height
+      val readerLine = measurer.measure("Reader", style = textInput.style.copy(fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal)).size.height
+      val headerFloor =
+        with(density) {
+          maxOf(56.dp.roundToPx(), maxOf(projectLine, ceil(13.sp.toPx()).toInt()) + maxOf(titleLine, ceil(19.sp.toPx()).toInt()))
+        }
+      val readerFloor = maxOf(touch, readerLine, with(density) { ceil(20.sp.toPx()).toInt() })
+      val upperFloor = headerFloor + readerFloor + touch + with(density) { 4.dp.roundToPx() } + pad + gap * 2
+      val wrapped = measurer.measure("Line one\nLine two", style = textInput.style)
+      val wrappedHeight = ceil(wrapped.getLineBottom(0) - wrapped.getLineTop(0)).toInt()
       val lowerFloor =
-        with(density) { maxOf(28.dp.roundToPx(), maxOf(fullLineHeight, ceil(22.sp.toPx()).toInt()) + 2.dp.roundToPx() * 2) } +
+        with(density) { maxOf(28.dp.roundToPx(), maxOf(fullLineHeight, wrappedHeight, ceil(21.sp.toPx()).toInt()) + 2.dp.roundToPx() * 2) } +
           touch + with(density) { 12.dp.roundToPx() + 8.dp.roundToPx() + 1.dp.roundToPx() } + pad * 2
       val widthFloor = with(density) { 320.dp.roundToPx() }
       for ((upper, lower, paneWidth) in listOf(
@@ -1044,11 +1050,11 @@ class ChatComposerLayoutTest {
         Triple(upperFloor, lowerFloor, widthFloor - 1),
         Triple(upperFloor, lowerFloor, widthFloor),
       )) {
-        val top = offset.value.y + with(density) { 8.dp.roundToPx() }
+        val top = offset.value.y
         val hinge = Rect(offset.value.x, top + upper, offset.value.x + paneWidth, top + upper + 20)
         composeRule.runOnIdle {
           width.value = with(density) { paneWidth.toDp() }
-          height.value = with(density) { (8.dp.roundToPx() + upper + 20 + lower).toDp() }
+          height.value = with(density) { (upper + 20 + lower).toDp() }
           folds.value = listOf(testFold(hinge))
         }
         editor.assertIsFocused().assertTextEquals("Pixel floor draft")
@@ -1058,6 +1064,7 @@ class ChatComposerLayoutTest {
         if (fits) {
           assertTrue("Equality must allocate the lower plane: font=$font editor=$bounds hinge=$hinge floors=$upperFloor,$lowerFloor", bounds.top >= hinge.bottom)
           assertTrue(chatWindowBounds(readerHeaderControl("Show Sidebar")).bottom <= hinge.top)
+          composeRule.onNodeWithTag("chat-transcript-dock-fade").assertDoesNotExist()
           assertTrue("Reserve a real reader band", chatWindowBounds(readerTranscript()).height >= readerFloor)
           assertComposerControlsVisible(primaryAction = "Send")
           val layouts = mutableListOf<TextLayoutResult>()
@@ -1205,6 +1212,34 @@ class ChatComposerLayoutTest {
   }
 
   @Test
+  @Config(qualifiers = "w360dp-h720dp-mdpi")
+  fun latestReplyActionsAndTextClearTheDockWithAndWithoutIme() {
+    withReaderHistory(assistantCount = 3, useChatShell = true) {
+      val latest = composeRule.onNode(hasContentDescription("OpenClaw") and hasText("Reader answer 3"))
+      val composer = composeRule.onNodeWithTag("chat-composer-surface")
+      val transcriptId = readerTranscript().fetchSemanticsNode().id
+
+      fun assertClear() {
+        val dock = composer.getUnclippedBoundsInRoot()
+        val tail = latest.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Resting reply $tail must clear dock $dock and fade", tail.bottom <= dock.top - 24.dp)
+        val transcript = readerTranscript()
+        assertTrue(transcript.getUnclippedBoundsInRoot().bottom >= dock.bottom)
+        assertEquals(transcriptId, transcript.fetchSemanticsNode().id)
+        composeRule.onAllNodesWithContentDescription("Reply").assertCountEquals(1)
+        composeRule.onNodeWithContentDescription("Reply").assert(hasAnyAncestor(hasText("Reader answer 3")))
+        jumpToLatestControl().assertDoesNotExist()
+      }
+      assertClear()
+      val before = composer.getUnclippedBoundsInRoot()
+      composerEditor().performClick()
+      applyChatImeInsets()
+      assertTrue(composer.getUnclippedBoundsInRoot().bottom < before.bottom)
+      assertClear()
+    }
+  }
+
+  @Test
   fun shortLoadedHistoryDoesNotOfferJumpWhenBothRowsFit() {
     withReaderHistory(assistantCount = 1) {
       assertReaderMessageVisible("You", "Reader prompt")
@@ -1301,7 +1336,8 @@ class ChatComposerLayoutTest {
       composeRule.runOnIdle { height.value = 440.dp }
       val control = jumpToLatestControl().assertIsDisplayed().assertIsEnabled()
       val jump = control.fetchSemanticsNode().boundsInRoot
-      assertTrue("Jump clears the transcript while typing", readerTranscript().fetchSemanticsNode().boundsInRoot.bottom <= jump.top)
+      val input = composeRule.onNodeWithTag("chat-composer-surface").fetchSemanticsNode().boundsInRoot
+      assertTrue("Jump clears the composer while typing", jump.bottom <= input.top)
       composeRule.onNodeWithContentDescription(nativeString("Details")).assertIsDisplayed().performClick()
 
       val detailsPane = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, nativeString("Details"))
@@ -1450,6 +1486,9 @@ class ChatComposerLayoutTest {
 
       fun assertTailVisible() {
         val ending = readerMarkerBounds(tail)
+        val composer = composeRule.onNodeWithTag("chat-composer-surface").getUnclippedBoundsInRoot()
+        assertTrue(viewport.bottom >= composer.bottom)
+        assertTrue("The latest glyph stays above the fade", ending.bottom <= composer.top - 24.dp)
         assertTrue(
           "The actual ending glyphs must be fully inside the transcript: $ending within $viewport",
           ending.left >= viewport.left && ending.right <= viewport.right && ending.top >= viewport.top && ending.bottom <= viewport.bottom,
@@ -1607,7 +1646,8 @@ class ChatComposerLayoutTest {
       val initialMessages = controller.messages.value
       val initialRoot = composeRule.onNodeWithTag("chat-viewport").getUnclippedBoundsInRoot()
       val initialViewport = transcript.getUnclippedBoundsInRoot()
-      val chrome = (initialRoot.bottom - initialRoot.top) - (initialViewport.bottom - initialViewport.top)
+      val composer = composeRule.onNodeWithTag("chat-composer-surface").getUnclippedBoundsInRoot()
+      val chrome = (initialRoot.bottom - initialRoot.top) - (composer.top - ChatDockClearance - initialViewport.top)
       val targetHeight = chrome + contentSpan + 24.dp
       assertTrue(
         "The measured near-fit target must leave room for a smaller starting viewport: $targetHeight",
@@ -1639,7 +1679,8 @@ class ChatComposerLayoutTest {
         )
         val measuredSpan = assertReaderHistoryFits(assistantCount)
         val viewport = transcript.getUnclippedBoundsInRoot()
-        val actualSpare = (viewport.bottom - viewport.top) - measuredSpan
+        val dock = composeRule.onNodeWithTag("chat-composer-surface").getUnclippedBoundsInRoot()
+        val actualSpare = (dock.top - ChatDockClearance - viewport.top) - measuredSpan
         assertTrue(
           "Cycle $cycle leaves positive space smaller than the former jump strip: $actualSpare",
           actualSpare > 0.dp && actualSpare < 56.dp,
@@ -4702,8 +4743,7 @@ class ChatComposerLayoutTest {
     val sheetList = composeRule.onNode(hasAnyAncestor(isDialog()) and SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
     sheetList.performScrollToNode(hasText(nativeString("Full access")) and hasClickAction())
     composeRule.onNode(hasText(nativeString("Full access")) and hasClickAction()).assertIsDisplayed()
-    sheetList.performScrollToNode(hasContentDescription(nativeString("Back")) and hasClickAction())
-    composeRule.onNodeWithContentDescription(nativeString("Back")).performClick()
+    composeRule.onNodeWithContentDescription(nativeString("Back")).assertIsDisplayed().performClick()
     assertAttachmentsThenDismiss()
     composeRule.onNodeWithContentDescription(nativeString("Model")).performClick()
     val modelSheet = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).getUnclippedBoundsInRoot()
@@ -5988,6 +6028,7 @@ class ChatComposerLayoutTest {
     editor.performSemanticsAction(SemanticsActions.SetSelection) { assertTrue(it(4, 4, false)) }
     composeRule.onNodeWithContentDescription(nativeString("Add attachment")).performClick()
     composeRule.onNode(isDialog()).assertIsDisplayed()
+    composeRule.onNodeWithText(nativeString("Add attachment")).assertIsDisplayed()
     val rows =
       listOf("Camera", "Gallery", "Files", "Location", "Permissions").map { label ->
         composeRule
@@ -6015,7 +6056,7 @@ class ChatComposerLayoutTest {
     composeRule.onNodeWithText(nativeString("Gallery")).assertDoesNotExist()
     editor.assertTextEquals("retained menu draft")
     assertEquals(TextRange(4), editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
-    composeRule.onNodeWithText(nativeString("Back")).performClick()
+    composeRule.onNodeWithContentDescription(nativeString("Back")).assertIsDisplayed().performClick()
     composeRule.onNode(hasText(nativeString("Gallery")) and hasClickAction()).assertIsDisplayed()
     composeRule.onNodeWithText(nativeString("Use current location")).assertDoesNotExist()
     restoration.emulateSavedInstanceStateRestore()
@@ -6787,7 +6828,7 @@ class ChatComposerLayoutTest {
     openPermissionPicker()
     composeRule.onNodeWithText(nativeString("Update the Gateway to change session permissions.")).assertIsDisplayed()
     composeRule.onNode(hasText(nativeString("Guarded")) and hasClickAction()).performScrollTo().assertIsNotEnabled()
-    composeRule.onNodeWithContentDescription(nativeString("Back")).performScrollTo().performClick()
+    composeRule.onNodeWithContentDescription(nativeString("Back")).assertIsDisplayed().performClick()
     composeRule.onNodeWithContentDescription(nativeString("Model")).assertIsEnabled().performClick()
     composeRule.onNode(hasText(nativeString("Default model")) and hasClickAction()).performScrollTo().assertIsEnabled()
   }
@@ -7572,7 +7613,7 @@ class ChatComposerLayoutTest {
     val transcript = readerTranscript().fetchSemanticsNode().boundsInRoot
     with(composeRule.density) {
       assertTrue("Jump keeps a 48dp touch height: ${node.touchBoundsInRoot}", node.touchBoundsInRoot.height.roundToInt() >= 48.dp.roundToPx())
-      assertEquals("Jump stays centered over the transcript", transcript.center.x, node.boundsInRoot.center.x, 1f)
+      assertEquals("Jump aligns its circle with the composer", composer.right, node.boundsInRoot.right - 4.dp.toPx(), 1.5f)
       assertTrue("Jump overlays the transcript: ${node.boundsInRoot} in $transcript", node.boundsInRoot.top >= transcript.top && node.boundsInRoot.bottom <= transcript.bottom)
       assertTrue("Jump sits directly above the composer: ${node.boundsInRoot} over $composer", composer.top - node.boundsInRoot.bottom in 0f..32.dp.toPx())
     }
@@ -7898,8 +7939,9 @@ class ChatComposerLayoutTest {
         } else {
           openPermissionPicker()
         }
-        composeRule.onNodeWithContentDescription(nativeString("Back")).assertIsDisplayed()
-        if (button) composeRule.onNodeWithContentDescription(nativeString("Back")).performClick() else backFromSheet()
+        val back = composeRule.onNodeWithContentDescription(nativeString("Back"))
+        if (direct) back.assertDoesNotExist() else back.assertIsDisplayed()
+        if (button && !direct) back.performClick() else backFromSheet()
         if (direct) composeRule.onNode(isDialog()).assertDoesNotExist() else assertAttachmentsThenDismiss()
       }
     }

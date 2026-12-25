@@ -22,6 +22,17 @@ import org.junit.Test
 
 class ChatReaderScrollControllerTest {
   @Test
+  fun reverseListHidesTheTailAtTheDockNotAtTheHostBottom() {
+    val dock = chatDockInsetPx(beforeContentPadding = 184, clearance = 24)
+    assertEquals(160, dock)
+    assertEquals(-24, -184 + dock)
+    assertEquals(0, chatDockInsetPx(beforeContentPadding = 3, clearance = 24))
+    assertEquals(240, chatRevealHeight(contentHeight = 80, viewportHeight = 500, dockInset = dock))
+    assertEquals(500, chatRevealHeight(contentHeight = 900, viewportHeight = 500, dockInset = dock))
+    assertEquals(80, chatRevealHeight(contentHeight = 80, viewportHeight = 500, dockInset = 0))
+  }
+
+  @Test
   fun initialHistoryRestoresLatestContentAtLiveEdge() {
     val timeline = timeline(user("user-1"), assistant("assistant-1"))
 

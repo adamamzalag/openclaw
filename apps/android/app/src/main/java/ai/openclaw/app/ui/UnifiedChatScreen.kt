@@ -37,7 +37,7 @@ internal fun UnifiedChatShellScreen(
   LaunchedEffect(viewModel) { viewModel.refreshTalkSetupReadiness() }
 
   ClawScaffold(
-    contentPadding = PaddingValues(start = 0.dp, top = 8.dp, end = 0.dp, bottom = 0.dp),
+    contentPadding = PaddingValues(0.dp),
     contentWindowInsets = WindowInsets.safeDrawing,
   ) {
     ChatScreen(

@@ -24,7 +24,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -111,12 +110,24 @@ private data class ChatReaderViewport(
   val navigating: Boolean,
 )
 
+internal fun chatDockInsetPx(
+  beforeContentPadding: Int,
+  clearance: Int,
+): Int = (beforeContentPadding - clearance).coerceAtLeast(0)
+
+internal fun chatRevealHeight(
+  contentHeight: Int,
+  viewportHeight: Int,
+  dockInset: Int,
+): Int = minOf(contentHeight, (viewportHeight - dockInset).coerceAtLeast(0)) + dockInset.coerceAtMost(viewportHeight)
+
 internal class ChatReaderNavigation(
   private val scope: CoroutineScope,
   private val listState: LazyListState? = null,
+  clearancePx: Int = Int.MAX_VALUE,
   private val pauseFollowing: () -> Unit = {},
 ) {
-  val anchors = ChatReaderAnchors(listState)
+  val anchors = ChatReaderAnchors(listState, clearancePx)
 
   private data class Request(
     val job: Job,
@@ -168,7 +179,10 @@ internal class ChatReaderNavigation(
     active = null
   }
 
-  fun viewportHeight(contentHeight: Int): Int = minOf(contentHeight, listState?.layoutInfo?.viewportSize?.height ?: contentHeight)
+  fun revealHeight(contentHeight: Int): Int {
+    val viewport = listState?.layoutInfo?.viewportSize ?: return contentHeight
+    return chatRevealHeight(contentHeight, viewport.height, anchors.dockInset)
+  }
 }
 
 internal class ChatReaderAction(
@@ -188,7 +202,7 @@ internal class ChatReaderAction(
     request = null
   }
 
-  fun viewportHeight(contentHeight: Int): Int = navigation.viewportHeight(contentHeight)
+  fun revealHeight(contentHeight: Int): Int = navigation.revealHeight(contentHeight)
 }
 
 internal val LocalChatReaderNavigation = staticCompositionLocalOf<ChatReaderNavigation?> { null }
@@ -212,7 +226,7 @@ internal fun rememberChatReaderScrollController(
 ): ChatReaderScrollController {
   val listState = key(sessionKey) { rememberLazyListState() }
   val scope = key(sessionKey) { rememberCoroutineScope() }
-  val targetTolerancePx = with(LocalDensity.current) { 24.dp.roundToPx() }
+  val targetTolerancePx = with(LocalDensity.current) { ChatDockClearance.roundToPx() }
   val currentTimeline by rememberUpdatedState(timeline)
   val currentItemIndexOffset by rememberUpdatedState(itemIndexOffset)
   val readerStateSaver = remember(sessionKey) { createChatReaderStateSaver(sessionKey) }
@@ -224,8 +238,8 @@ internal fun rememberChatReaderScrollController(
   var restoring by remember(sessionKey) { mutableStateOf(readerState.readingItemKey != null && readerState.followTarget == null) }
 
   val navigation =
-    remember(scope) {
-      ChatReaderNavigation(scope, listState) {
+    remember(scope, targetTolerancePx) {
+      ChatReaderNavigation(scope, listState, targetTolerancePx) {
         // Explicit reading replaces the gesture; its idle must not restore following.
         // The viewport still hides Jump while the latest content remains visible.
         isUserScrolling = false
@@ -247,7 +261,7 @@ internal fun rememberChatReaderScrollController(
   }
 
   val nestedScroll =
-    remember(sessionKey) {
+    remember(sessionKey, navigation) {
       object : NestedScrollConnection {
         override fun onPreScroll(
           available: Offset,
@@ -334,7 +348,7 @@ internal fun rememberChatReaderScrollController(
       val resizedToFit =
         previous != null && !previous.navigating && !previous.scrolling && previous.canScroll &&
           !viewport.canScroll && viewport.layout.totalItemsCount > 0 &&
-          previous.layout.viewportSize != viewport.layout.viewportSize
+          (previous.layout.viewportSize != viewport.layout.viewportSize || previous.layout.beforeContentPadding != viewport.layout.beforeContentPadding)
       if (scrolling) {
         val item = currentTimeline.items.getOrNull(index - currentItemIndexOffset)
         if (item != null) readerState = readerState.copy(readingItemKey = chatTimelineItemKey(item), readingOffset = offset)
@@ -366,11 +380,11 @@ internal fun rememberChatReaderScrollController(
   // reverseLayout puts the latest tail at the viewport start. Scrolling within
   // content padding does not hide text; this geometry must not change follow intent.
   val latestContentHidden by
-    remember(listState) {
+    remember(listState, navigation) {
       derivedStateOf {
         val layoutInfo = listState.layoutInfo
         val latestItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == currentTimeline.latestContentIndex?.plus(currentItemIndexOffset) }
-        latestItem?.let { it.offset < layoutInfo.viewportStartOffset } ?: listState.canScrollBackward
+        latestItem?.let { it.offset < layoutInfo.viewportStartOffset + navigation.anchors.dockInset } ?: listState.canScrollBackward
       }
     }
   return ChatReaderScrollController(

@@ -19,10 +19,11 @@ import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
-import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.hairlineOn
 import ai.openclaw.app.ui.design.hairlineStrongOn
+import ai.openclaw.app.ui.design.selectionMarker
 import ai.openclaw.app.ui.design.statusColorOn
+import ai.openclaw.app.ui.design.userBubble
 import ai.openclaw.app.ui.image.RemoteImageResult
 import ai.openclaw.app.ui.image.safeRemoteImageStore
 import androidx.compose.foundation.BorderStroke
@@ -149,7 +150,7 @@ internal fun ChatMessageTextSurface(
   ) {
     CompositionLocalProvider(LocalChatMarkdownSurface provides if (user) bubble else null) {
       Column(
-        modifier = Modifier.padding(horizontal = chatMessageTextInset(user), vertical = if (user) 11.dp else 0.dp),
+        modifier = Modifier.padding(horizontal = chatMessageTextInset(user), vertical = if (user) 8.dp else 0.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         content = content,
       )
@@ -160,13 +161,12 @@ internal fun ChatMessageTextSurface(
 internal fun chatBubbleWidthFraction(isUser: Boolean): Float = if (isUser) 0.84f else 1f
 
 /** Assistant prose sits on the transcript edge, in line with Worked and tool rows. */
-internal fun chatMessageTextInset(isUser: Boolean): Dp = if (isUser) 15.dp else 0.dp
+internal fun chatMessageTextInset(isUser: Boolean): Dp = if (isUser) 14.dp else 0.dp
 
 internal const val CHAT_BUBBLE_CORNER_RADIUS_DP = 16
 
-/** Neutral and opaque, so tables and code inside the bubble can fade into the exact same color. */
 internal val ClawColors.chatUserBubble: Color
-  get() = fill.compositeOver(canvas)
+  get() = userBubble
 
 @Composable
 internal fun ChatMessageLinkPreview(
@@ -356,7 +356,7 @@ fun ChatTypingIndicatorBubble(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      WorkingClawIcon(runKey = runKey, color = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas))
+      WorkingClawIcon(runKey = runKey, color = ClawTheme.colors.selectionMarker)
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -798,7 +798,7 @@ fun ChatCodeBlock(
               action.launch {
                 scroll.scrollToItem(0)
                 val size = scroll.layoutInfo.viewportSize
-                requester.bringIntoView(Rect(0f, 0f, size.width.toFloat(), action.viewportHeight(size.height).toFloat()))
+                requester.bringIntoView(Rect(0f, 0f, size.width.toFloat(), action.revealHeight(size.height).toFloat()))
               }
             }) { Text(nativeString("Start of code")) }
             TextButton(onClick = {
