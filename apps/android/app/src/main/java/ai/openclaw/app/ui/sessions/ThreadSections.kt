@@ -46,13 +46,11 @@ internal sealed interface ThreadPlacement {
 /** Orders Active Threads by priority instead of only by pin and folder. */
 internal data class ThreadTriage(
   val recentFirst: Boolean = true,
-  /** What is on screen while the list is being touched. Its headings and rows stay put; only row content updates. */
-  val held: List<SessionTreeSection>? = null,
 )
 
 private val failedRunStatuses = setOf("failed", "timeout", "timed_out")
 
-private fun ChatSessionEntry.runFailed(): Boolean = status?.trim()?.lowercase() in failedRunStatuses
+internal fun ChatSessionEntry.runFailed(): Boolean = status?.trim()?.lowercase() in failedRunStatuses
 
 private fun ChatSessionEntry.isWorking(): Boolean = isSessionRunActive(hasActiveRun, status) || hasActiveSubagentRun == true
 
@@ -108,8 +106,7 @@ internal fun buildSessionTreeSections(
   needsInput: (ChatSessionEntry) -> Boolean = { false },
   triage: ThreadTriage? = null,
 ): List<SessionTreeSection> {
-  val held = triage?.held.orEmpty()
-  if (entries.isEmpty() && held.isEmpty() && (!groupByFolders || knownGroups.isEmpty())) return emptyList()
+  if (entries.isEmpty() && (!groupByFolders || knownGroups.isEmpty())) return emptyList()
   val families = ThreadFamilies(entries, nested = groupByFolders)
   val visited = mutableSetOf<String>()
   val descendantStateByKey = mutableMapOf<String, SessionDescendantState>()
@@ -133,21 +130,6 @@ internal fun buildSessionTreeSections(
           SessionDescendantState(hasRunning = session.hasActiveSubagentRun == true),
         ) { state, child -> state.merge(ownState(child)).merge(descendantState(child)) }
     }
-
-  if (held.isNotEmpty()) {
-    val current = entries.associateBy { it.key }
-    return held.map { section ->
-      section.copy(
-        entries =
-          section.entries.map { row ->
-            // A thread that just left keeps its row until release, so the rows below it do not shift.
-            current[row.session.key]?.let {
-              row.copy(session = it, hasChildren = families.childrenOf(it.key).isNotEmpty(), descendantState = descendantState(it))
-            } ?: row
-          },
-      )
-    }
-  }
 
   fun flatten(
     session: ChatSessionEntry,

@@ -11,6 +11,7 @@ import ai.openclaw.app.drainWithMainLooper
 import ai.openclaw.app.gateway.GatewayRegistryEntry
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.sessions.SessionViewOptions
 import android.content.Context
 import android.graphics.Bitmap
 import android.provider.Settings
@@ -98,7 +99,7 @@ class SessionsScreenDeletionTest {
           }
         }
       }
-      composeRule.onNodeWithText("Archived").performClick()
+      composeRule.runOnIdle { model.setSessionViewOptions(SessionViewOptions(status = SessionFilter.Archived)) }
       composeRule.waitUntil(10_000) { composeRule.onAllNodesWithText("Research notes").fetchSemanticsNodes().isNotEmpty() }
 
       fun openConfirmation() {
