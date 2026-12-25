@@ -24,10 +24,9 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -222,7 +221,7 @@ class ShellGatewayNavigationTest {
       composeRule.onNodeWithContentDescription("Search settings").performClick()
       composeRule.waitForIdle()
       composeRule.onNode(hasSetTextAction()).performTextReplacement("Providers")
-      val searchResults = hasScrollAction() and hasAnyDescendant(hasSetTextAction())
+      val searchResults = hasTestTag("search-results")
       val providersResult =
         composeRule.onNode(
           hasText("Providers & Models") and hasClickAction() and hasAnyAncestor(searchResults),
