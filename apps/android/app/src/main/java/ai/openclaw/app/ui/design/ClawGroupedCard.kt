@@ -1,0 +1,189 @@
+package ai.openclaw.app.ui.design
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+
+private val groupedRowDivider = 1.dp
+
+@Composable
+internal fun ClawGroupedCard(
+  modifier: Modifier = Modifier,
+  header: String? = null,
+  content: @Composable ColumnScope.() -> Unit,
+) {
+  val shape = RoundedCornerShape(ClawTheme.radii.group)
+  Column(modifier = modifier.fillMaxWidth()) {
+    if (header != null) {
+      Text(
+        text = header,
+        modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = ClawTheme.spacing.xxs).semantics { heading() },
+        style = ClawTheme.type.sectionQuiet,
+        color = ClawTheme.colors.captionColor,
+      )
+    }
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(shape)
+          .background(ClawTheme.colors.surface)
+          .border(1.dp, ClawTheme.colors.hairline, shape)
+          .layout { measurable, constraints ->
+            val rows = measurable.measure(constraints)
+            val hidden = groupedRowDivider.roundToPx()
+            layout(rows.width, (rows.height - hidden).coerceAtLeast(0)) { rows.place(0, -hidden) }
+          },
+      content = content,
+    )
+  }
+}
+
+@Composable
+internal fun ClawGroupedRow(
+  title: String,
+  modifier: Modifier = Modifier,
+  subtitle: String? = null,
+  icon: ImageVector? = null,
+  value: String? = null,
+  enabled: Boolean = true,
+  onClick: (() -> Unit)? = null,
+  trailing: (@Composable () -> Unit)? = null,
+) {
+  GroupedRowFrame(
+    title = title,
+    subtitle = subtitle,
+    icon = icon,
+    enabled = enabled,
+    interaction = if (onClick == null) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+    modifier = modifier,
+  ) {
+    if (value != null || trailing != null || onClick != null) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        if (value != null) {
+          Text(
+            text = value,
+            modifier = Modifier.weight(1f, fill = false),
+            style = ClawTheme.type.body.tabularNumerals(),
+            color = ClawTheme.colors.captionColor,
+          )
+        }
+        if (trailing != null) {
+          trailing()
+        } else if (onClick != null) {
+          ClawIcon(
+            icon = ClawIcons.ChevronRight,
+            contentDescription = null,
+            size = ClawTheme.spacing.iconChevron,
+            tint = ClawTheme.colors.captionColor,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun ClawGroupedSwitchRow(
+  title: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  modifier: Modifier = Modifier,
+  subtitle: String? = null,
+  icon: ImageVector? = null,
+  enabled: Boolean = true,
+) {
+  GroupedRowFrame(
+    title = title,
+    subtitle = subtitle,
+    icon = icon,
+    enabled = enabled,
+    interaction = Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
+    modifier = modifier,
+  ) {
+    Switch(checked = checked, onCheckedChange = null)
+  }
+}
+
+@Composable
+private fun GroupedRowFrame(
+  title: String,
+  subtitle: String?,
+  icon: ImageVector?,
+  enabled: Boolean,
+  interaction: Modifier,
+  modifier: Modifier,
+  trailing: @Composable () -> Unit,
+) {
+  val colors = ClawTheme.colors
+  val gutter = ClawTheme.spacing.sm
+  val iconSize = ClawTheme.spacing.iconV3
+  val textStart = if (icon == null) gutter else gutter + iconSize + gutter
+  val line = colors.hairline
+  Row(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .drawBehind {
+          val inset = textStart.toPx()
+          val left = if (layoutDirection == LayoutDirection.Ltr) inset else 0f
+          drawRect(line, Offset(left, 0f), Size(size.width - inset, groupedRowDivider.toPx()))
+        }.padding(top = groupedRowDivider)
+        .then(interaction)
+        .heightIn(min = 52.dp)
+        .alpha(if (enabled) 1f else ClawDisabledAlpha)
+        .padding(horizontal = gutter, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(gutter),
+  ) {
+    if (icon != null) {
+      ClawIcon(icon = icon, contentDescription = null, size = iconSize, tint = colors.textMuted)
+    }
+    FlowRow(
+      modifier = Modifier.weight(1f),
+      horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs, Alignment.End),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+      itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(text = title, style = ClawTheme.type.row, color = colors.text)
+        if (subtitle != null) {
+          Text(text = subtitle, style = ClawTheme.type.rowCaption, color = colors.captionColor)
+        }
+      }
+      CompositionLocalProvider(LocalContentColor provides colors.text, content = trailing)
+    }
+  }
+}
