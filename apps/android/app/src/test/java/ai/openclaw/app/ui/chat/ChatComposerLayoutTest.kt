@@ -772,8 +772,11 @@ class ChatComposerLayoutTest {
     val model = showChat(viewportHeight = { 640.dp })
     val key = model.chatSessionKey.value
 
-    fun publish(goal: ChatSessionGoal?) {
-      val row = ChatSessionEntry(key = key, updatedAtMs = 1, ownerAgentId = "main", sessionId = "release-1", label = "Release planning", goal = goal)
+    fun publish(
+      goal: ChatSessionGoal?,
+      sessionId: String = "release-1",
+    ) {
+      val row = ChatSessionEntry(key = key, updatedAtMs = 1, ownerAgentId = "main", sessionId = sessionId, label = "Release planning", goal = goal)
       composeRule.runOnIdle {
         ReflectionHelpers.callInstanceMethod<Unit>(
           controller,
@@ -855,6 +858,20 @@ class ChatComposerLayoutTest {
     pill("Goal paused").assertIsDisplayed()
     publish(goal = null)
     composeRule.onNodeWithText("Goal paused").assertDoesNotExist()
+
+    // A reset keeps the chat selected, so the draft must go with the session it was written for.
+    val selection = model.chatSelectionGeneration.value
+    openChatInfo()
+    infoRow("Set goal").performScrollTo().performClick()
+    composeRule.onNodeWithTag("chat-goal-objective").performTextReplacement("Written before the reset")
+    publish(goal = null, sessionId = "release-2")
+    assertEquals(selection, model.chatSelectionGeneration.value)
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+    assertTrue(model.chatGoalMutations.value.isEmpty())
+    openChatInfo()
+    infoRow("Set goal").performScrollTo().performClick()
+    composeRule.onNodeWithTag("chat-goal-objective").assertExists()
+    composeRule.onNodeWithText("Written before the reset").assertDoesNotExist()
   }
 
   private fun openChatInfo() {

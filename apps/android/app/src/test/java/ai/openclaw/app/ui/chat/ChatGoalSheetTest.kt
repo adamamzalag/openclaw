@@ -12,6 +12,7 @@ import android.app.Activity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -50,9 +51,10 @@ class ChatGoalSheetTest {
   val composeRule = createComposeRule()
 
   private val goal = ChatSessionGoal("goal-1", "Ship it", ChatGoalStatus.Active, updatedAt = 10, tokensUsed = 184_000, tokenBudget = 500_000, note = "Tests are green")
-  private var info by mutableStateOf(ChatGoalInfo(goal, canEdit = true, canStart = true, canClear = true, busy = false, saving = null, error = null))
+  private var info by mutableStateOf(ChatGoalInfo("session-1", goal, canEdit = true, canStart = true, canClear = true, busy = false, saving = null, error = null))
   private lateinit var controller: ClawSheetController
   private val submitted = mutableListOf<ChatGoalAction>()
+  private val submittedSessions = mutableListOf<String>()
   private val done = mutableListOf<ChatGoalAction>()
   private var result = CompletableDeferred<Boolean>()
   private var dismissedErrors = 0
@@ -74,15 +76,20 @@ class ChatGoalSheetTest {
   @SuppressLint("RestrictedApi")
   fun resetTracker() = WindowInfoTracker.reset()
 
-  private fun open(initial: ChatGoalInfo = info) {
+  private fun open(
+    initial: ChatGoalInfo = info,
+    expectedSessionId: String? = initial.sessionId,
+  ) {
     info = initial
     composeRule.setContent {
       ClawDesignTheme {
         controller = rememberClawSheetController()
         ChatGoalSheet(
           controller = controller,
+          expectedSessionId = expectedSessionId,
           info = info,
-          submit = { action ->
+          submit = { sessionId, action ->
+            submittedSessions += sessionId
             submitted += action
             result = CompletableDeferred()
             info = info.copy(saving = action, error = null)
@@ -110,6 +117,18 @@ class ChatGoalSheetTest {
 
   private fun update(change: (ChatGoalInfo) -> ChatGoalInfo) {
     composeRule.runOnIdle { info = change(info) }
+    composeRule.waitForIdle()
+  }
+
+  private fun tapAsItChanges(
+    label: String,
+    change: (ChatGoalInfo) -> ChatGoalInfo,
+  ) {
+    val tap = checkNotNull(button(label).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+    composeRule.runOnIdle {
+      info = change(info)
+      tap()
+    }
     composeRule.waitForIdle()
   }
 
@@ -168,6 +187,94 @@ class ChatGoalSheetTest {
     assertEquals(listOf<ChatGoalAction>(ChatGoalAction.Clear("goal-1")), submitted)
     finish(succeeded = true)
     assertEquals(submitted, done)
+  }
+
+  @Test
+  fun aClearConfirmationNeverCarriesOverToAnotherGoal() {
+    open()
+    val question = composeRule.onNodeWithText("Clear this goal?")
+    for (replacement in listOf(goal.copy(id = "goal-2", objective = "Something else", updatedAt = 20), null)) {
+      update { it.copy(goal = goal) }
+      button("Clear goal").performScrollTo().performClick()
+      question.assertIsDisplayed()
+
+      update { it.copy(goal = replacement) }
+      question.assertDoesNotExist()
+      // The first goal's return does not bring its old question back.
+      update { it.copy(goal = goal) }
+      question.assertDoesNotExist()
+      assertTrue(submitted.isEmpty())
+
+      // A tap that lands before the change is drawn still names the goal it asked about.
+      button("Clear goal").performScrollTo().performClick()
+      tapAsItChanges("Clear") { it.copy(goal = replacement) }
+      assertEquals(listOf<ChatGoalAction>(ChatGoalAction.Clear("goal-1")), submitted)
+      finish(succeeded = false)
+      submitted.clear()
+    }
+
+    // The replacement can still be cleared by asking about it.
+    update { it.copy(goal = goal.copy(id = "goal-2")) }
+    button("Clear goal").performScrollTo().performClick()
+    button("Clear").performClick()
+    assertEquals(listOf<ChatGoalAction>(ChatGoalAction.Clear("goal-2")), submitted)
+  }
+
+  @Test
+  fun aResetClosesTheSheetAndItsDraftNeverReachesTheNewSession() {
+    fun prepare(action: String) {
+      if (action == "Clear") button("Clear goal").performScrollTo().performClick() else editor().performTextReplacement("Mine")
+    }
+    val cases = listOf(null to "Set goal", goal to "Save", goal to "Clear")
+    open()
+    for ((shown, action) in cases) {
+      update { it.copy(sessionId = "session-1", goal = shown) }
+      composeRule.runOnIdle { assertTrue(controller.open()) }
+      composeRule.waitForIdle()
+      prepare(action)
+      update { it.copy(sessionId = "session-2") }
+      composeRule.runOnIdle { assertFalse(action, controller.isOpen) }
+      composeRule.onNodeWithText("Clear this goal?").assertDoesNotExist()
+      editor().assertDoesNotExist()
+      assertTrue(action, submitted.isEmpty())
+
+      // A tap that lands before the reset is drawn still names the old session, which the controller refuses.
+      update { it.copy(sessionId = "session-1") }
+      composeRule.runOnIdle { assertTrue(controller.open()) }
+      composeRule.waitForIdle()
+      prepare(action)
+      tapAsItChanges(action) { it.copy(sessionId = "session-2") }
+      assertEquals(action, listOf("session-1"), submittedSessions)
+      composeRule.runOnIdle { assertFalse(action, controller.isOpen) }
+      finish(succeeded = false)
+      submitted.clear()
+      submittedSessions.clear()
+    }
+  }
+
+  @Test
+  fun aSheetKeepsTheSessionItWasOpenedFor() {
+    // The session's row can arrive after the sheet, and can drop out while the connection is down.
+    open(info.copy(sessionId = null, goal = null, canEdit = false, canStart = false, canClear = false))
+    update { it.copy(sessionId = "session-1", canStart = true) }
+    editor().performTextReplacement("Mine")
+    update { it.copy(sessionId = null, canStart = false) }
+    editor().assertTextContains("Mine")
+    update { it.copy(sessionId = "session-1", canStart = true) }
+    button("Set goal").performScrollTo().performClick()
+    assertEquals(listOf<ChatGoalAction>(ChatGoalAction.Start("Mine")), submitted)
+    assertEquals(listOf("session-1"), submittedSessions)
+    finish(succeeded = false)
+
+    update { it.copy(sessionId = "session-2") }
+    composeRule.runOnIdle { assertFalse(controller.isOpen) }
+  }
+
+  @Test
+  fun aSheetOpenedForAnAlreadyReplacedSessionCloses() {
+    open(expectedSessionId = "session-0")
+    composeRule.runOnIdle { assertFalse(controller.isOpen) }
+    assertTrue(submitted.isEmpty())
   }
 
   @Test

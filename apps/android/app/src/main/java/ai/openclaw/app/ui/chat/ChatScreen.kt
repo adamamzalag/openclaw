@@ -1043,10 +1043,14 @@ internal fun ChatScreen(
   val goal = activeSession?.goal
   val goalSheet = key(chatSelection) { rememberClawSheetController() }
   var goalParent by remember(chatSelection) { mutableStateOf(ChatSheetParent.None) }
+  // A reset keeps the chat selected but replaces its session, so the sheet remembers which one it was opened for.
+  var goalSessionId by remember(chatSelection) { mutableStateOf<String?>(null) }
 
   fun openGoal(parent: ChatSheetParent) {
+    val expectedSessionId = activeSession?.sessionId
     openSheet {
       goalParent = parent
+      goalSessionId = expectedSessionId
       goalSheet.open()
     }
   }
@@ -1100,8 +1104,10 @@ internal fun ChatScreen(
     CompositionLocalProvider(LocalClawSheetOnCancel provides { restore(goalParent) }) {
       ChatGoalSheet(
         controller = goalSheet,
+        expectedSessionId = goalSessionId,
         info =
           ChatGoalInfo(
+            sessionId = activeSession?.sessionId,
             goal = goal,
             canEdit = goalSession != null && goalSupport.update,
             canStart = canStartGoal,
@@ -1110,12 +1116,11 @@ internal fun ChatScreen(
             saving = mutation?.takeIf { it.saving }?.action,
             error = mutation?.error,
           ),
-        submit = { action ->
-          val sessionId = goalSession?.sessionId
-          if (sessionId == null || !viewModel.isCurrentChatSelection(renderedSelection.owner, renderedSelection.generation)) {
+        submit = { expectedSessionId, action ->
+          if (!viewModel.isCurrentChatSelection(renderedSelection.owner, renderedSelection.generation)) {
             CompletableDeferred(false)
           } else {
-            viewModel.mutateChatGoal(renderedSelection.owner, sessionId, action)
+            viewModel.mutateChatGoal(renderedSelection.owner, expectedSessionId, action)
           }
         },
         onDismissError = { viewModel.dismissChatGoalError(renderedSelection.owner) },

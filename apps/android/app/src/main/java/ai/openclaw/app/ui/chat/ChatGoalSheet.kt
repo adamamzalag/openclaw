@@ -58,6 +58,8 @@ import kotlinx.coroutines.launch
 /** The open chat's Goal as its sheet shows it. */
 @Immutable
 internal data class ChatGoalInfo(
+  /** The chat's live session; null while its row is unknown. A reset replaces it under the same chat. */
+  val sessionId: String?,
   val goal: ChatSessionGoal?,
   /** An unfinished Goal can be reworded. */
   val canEdit: Boolean,
@@ -101,12 +103,16 @@ private fun chatGoalStatusLabel(status: ChatGoalStatus): String =
     ChatGoalStatus.Complete -> nativeString("Achieved")
   }
 
-/** [submit] outlives the sheet; [onDone] runs only while the sheet that asked is still open. */
+/**
+ * [expectedSessionId] is the session this sheet was opened for. What is written here belongs to it alone, so a
+ * reset closes the sheet. [submit] outlives the sheet; [onDone] runs only while the sheet that asked is still open.
+ */
 @Composable
 internal fun ChatGoalSheet(
   controller: ClawSheetController,
+  expectedSessionId: String?,
   info: ChatGoalInfo,
-  submit: (ChatGoalAction) -> Deferred<Boolean>,
+  submit: (expectedSessionId: String, action: ChatGoalAction) -> Deferred<Boolean>,
   onDismissError: () -> Unit,
   onDone: (ChatGoalAction) -> Unit,
 ) {
@@ -117,7 +123,18 @@ internal fun ChatGoalSheet(
     val live = info.goal
     var base by remember { mutableStateOf(live) }
     var draft by remember { mutableStateOf(live.editableObjective) }
-    var confirmingClear by remember { mutableStateOf(false) }
+    // A sheet opened before its session is known has no editor yet, so it can take the first one it sees.
+    var targetSessionId by remember { mutableStateOf(expectedSessionId) }
+    val sessionReplaced = targetSessionId != null && info.sessionId != null && info.sessionId != targetSessionId
+    LaunchedEffect(info.sessionId, sessionReplaced) {
+      if (sessionReplaced) controller.close()
+      if (targetSessionId == null) targetSessionId = info.sessionId
+    }
+    var confirmClearGoalId by remember { mutableStateOf<String?>(null) }
+    // The confirmation names one Goal. If that Goal goes away, so does the question.
+    LaunchedEffect(live?.id) {
+      if (confirmClearGoalId != live?.id) confirmClearGoalId = null
+    }
     val objective = draft.trim()
     val edited = objective != base.editableObjective.trim()
     val moved = live?.id != base?.id || live.editableObjective != base.editableObjective
@@ -136,7 +153,8 @@ internal fun ChatGoalSheet(
 
     fun perform(action: ChatGoalAction) =
       sheet.update {
-        val result = submit(action)
+        val sessionId = targetSessionId?.takeUnless { sessionReplaced } ?: return@update
+        val result = submit(sessionId, action)
         scope.launch {
           if (result.await()) {
             sheet.update {
@@ -148,7 +166,7 @@ internal fun ChatGoalSheet(
       }
 
     val unfinished = base.isUnfinished
-    val enabled = info.saving == null
+    val enabled = info.saving == null && !sessionReplaced
     val tooLong = objective.length > SESSION_GOAL_MAX_CHARS
     Column(
       modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = ClawTheme.spacing.sm),
@@ -192,15 +210,15 @@ internal fun ChatGoalSheet(
         )
       }
       if (live != null && info.canClear) {
-        ClawGroupedCard { ClearGoalRow(enabled = enabled, onClick = { sheet.update { confirmingClear = true } }) }
+        ClawGroupedCard { ClearGoalRow(enabled = enabled, onClick = { sheet.update { confirmClearGoalId = live.id } }) }
       }
     }
-    if (confirmingClear && live != null) {
+    confirmClearGoalId?.takeIf { it == live?.id && !sessionReplaced }?.let { goalId ->
       ClearGoalDialog(
-        onDismiss = { confirmingClear = false },
+        onDismiss = { confirmClearGoalId = null },
         onConfirm = {
-          confirmingClear = false
-          perform(ChatGoalAction.Clear(live.id))
+          confirmClearGoalId = null
+          perform(ChatGoalAction.Clear(goalId))
         },
       )
     }

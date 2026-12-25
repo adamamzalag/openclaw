@@ -2093,19 +2093,22 @@ class ChatController internal constructor(
     }
   }
 
-  /** False when the change was not confirmed; [goalMutations] then says why. The row keeps its last confirmed Goal. */
+  /**
+   * False when the change was not confirmed; [goalMutations] then says why. The row keeps its last confirmed Goal.
+   * [expectedSessionId] is the session the user decided about, never one read at send time: a reset keeps the key.
+   */
   internal suspend fun mutateGoal(
     owner: ChatComposerOwner,
-    sessionId: String,
+    expectedSessionId: String,
     action: ChatGoalAction,
   ): Boolean {
     val snapshot = currentSessionActionSnapshot(owner.sessionKey)?.takeIf { isCurrentComposerOwner(owner) } ?: return false
     val catalogRevision = currentGatewayCatalogRevision()
-    val saving = ChatGoalMutation(sessionId, action, saving = true)
+    val saving = ChatGoalMutation(expectedSessionId, action, saving = true)
     if (goalMutationsState.getAndUpdate { if (it[owner]?.saving == true) it else it + (owner to saving) }[owner]?.saving == true) return false
     val request =
-      unconfirmedGoalRequests.remove(owner)?.takeIf { it.sessionId == sessionId && it.action == action }
-        ?: ChatGoalRequest(sessionId, action, operationId = UUID.randomUUID().toString(), issuedAtMs = System.currentTimeMillis())
+      unconfirmedGoalRequests.remove(owner)?.takeIf { it.sessionId == expectedSessionId && it.action == action }
+        ?: ChatGoalRequest(expectedSessionId, action, operationId = UUID.randomUUID().toString(), issuedAtMs = System.currentTimeMillis())
     var failure: String? = null
     try {
       val lease = captureRequestLease(snapshot.gatewayScope) ?: throw GatewayRequestNotEnqueued("not connected")
@@ -2116,7 +2119,7 @@ class ChatController internal constructor(
         return request.supportedBy(lease) &&
           catalogRevision == currentGatewayCatalogRevision() &&
           isCurrentSessionAction(snapshot) &&
-          row.sessionId == sessionId &&
+          row.sessionId == expectedSessionId &&
           row.archived != true &&
           operatorScopesAllowSessionWrite(reactionAccess.scopes, row.sharingRole) &&
           action.appliesTo(row.goal) &&

@@ -2072,9 +2072,9 @@ class MainViewModel internal constructor(
   /** Closing the sheet stops waiting for the result, not the change itself. */
   internal fun mutateChatGoal(
     owner: ChatComposerOwner,
-    sessionId: String,
+    expectedSessionId: String,
     action: ChatGoalAction,
-  ): Deferred<Boolean> = viewModelScope.async { ensureRuntime().chat.mutateGoal(owner, sessionId, action) }
+  ): Deferred<Boolean> = viewModelScope.async { ensureRuntime().chat.mutateGoal(owner, expectedSessionId, action) }
 
   internal fun dismissChatGoalError(owner: ChatComposerOwner) {
     runtimeRef.value?.chat?.dismissGoalError(owner)

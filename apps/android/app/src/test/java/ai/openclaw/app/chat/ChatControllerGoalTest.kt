@@ -260,6 +260,43 @@ class ChatControllerGoalTest {
     }
 
   @Test
+  fun aResetUnderTheSameKeyRefusesDecisionsAboutTheOldSession() =
+    runTest {
+      fun Fixture.reset(goal: String?) {
+        val field = ""","goal":${goal ?: "null"}"""
+        controller.handleGatewayEvent("sessions.changed", """{"reason":"reset","session":{"key":"$KEY","agentId":"main","sessionId":"session-2","updatedAt":9$field}}""")
+        assertEquals("session-2", row.sessionId)
+      }
+
+      val decisions =
+        listOf(
+          null to ChatGoalAction.Start("Ship it"),
+          goalJson() to ChatGoalAction.Edit("goal-1", "Ship it today"),
+          goalJson() to ChatGoalAction.Clear("goal-1"),
+        )
+      for ((goal, action) in decisions) {
+        for (whileSending in listOf(false, true)) {
+          val fixture = fixture(goal)
+          val selection = fixture.controller.selectionGeneration.value
+          // The Goal still matches, so only the session tells the two apart.
+          if (whileSending) fixture.beforeEnqueue = { fixture.reset(goal) } else fixture.reset(goal)
+          val case = "$action whileSending=$whileSending"
+          assertFalse(case, fixture.mutate(action))
+          assertEquals("A reset keeps the chat selected", selection, fixture.controller.selectionGeneration.value)
+          assertEquals("The refusal belongs to the old session", SESSION, fixture.mutation?.sessionId)
+          assertNotNull(case, fixture.mutation?.error)
+          for (method in listOf("sessions.goal.update", "sessions.goal.clear", "chat.send")) assertEquals(case, 0, fixture.gateway.callCount(method))
+        }
+      }
+
+      val fixture = fixture(goal = null)
+      fixture.reset(goal = null)
+      fixture.gateway.respondChatSend("started")
+      assertTrue("A decision about the new session goes through", fixture.controller.mutateGoal(owner, "session-2", ChatGoalAction.Start("Ship it")))
+      assertEquals(JsonPrimitive("session-2"), fixture.sent("chat.send").single()["sessionId"])
+    }
+
+  @Test
   fun aRejectionShowsTheGatewaysReasonUntilDismissed() =
     runTest {
       val fixture = fixture()
