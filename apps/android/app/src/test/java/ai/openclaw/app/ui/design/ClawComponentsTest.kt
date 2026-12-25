@@ -137,6 +137,25 @@ class ClawComponentsTest {
     }
   }
 
+  @Test
+  fun appliedFilterDotKeepsContrastAcrossPalettesAndCustomAccents() {
+    val accents = listOf<Long?>(null, 0xFFFFC233L, 0xFFFFFFFFL, 0xFF000000L) + appearanceAccentPalette
+    for (family in AppearanceThemeFamily.entries) {
+      for (dark in listOf(false, true)) {
+        for (accent in accents) {
+          val colors = clawColorsForTheme(dark = dark, family = family, accentArgb = accent)
+          for (ring in listOf(colors.canvas, colors.surface, colors.surfaceRaised)) {
+            val dot = colors.appliedDotColorOn(ring)
+            assertContrast("${family.rawValue} ${if (dark) "dark" else "light"} ${accent ?: "default"} dot", dot, ring)
+            if (contrastRatio(colors.selectionMarker, ring) >= 3f) {
+              assertEquals(colors.selectionMarker, dot)
+            }
+          }
+        }
+      }
+    }
+  }
+
   private fun assertContrast(
     label: String,
     foreground: Color,

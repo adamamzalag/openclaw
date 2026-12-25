@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -84,7 +85,7 @@ internal fun ClawCircleIconButton(
             when (dot) {
               ClawDot.Attention -> colors.accent
               ClawDot.Online -> colors.success
-              ClawDot.Applied -> colors.selectionMarker
+              ClawDot.Applied -> colors.appliedDotColorOn(dotRing)
             },
           modifier =
             Modifier
@@ -106,6 +107,12 @@ internal fun ClawStatusDot(
   size: Dp = 8.dp,
 ) {
   Box(modifier.size(size).background(color, CircleShape))
+}
+
+/** Keeps the applied-filter marker in the accent whenever it meets 3:1 against its ring, shifting toward text otherwise. */
+internal fun ClawColors.appliedDotColorOn(background: Color): Color {
+  val tones = sequenceOf(selectionMarker, accentBorder) + (1..9).asSequence().map { step -> lerp(selectionMarker, text, step / 10f) }
+  return tones.firstOrNull { contrastRatio(it, background) >= 3f } ?: text
 }
 
 @Composable
