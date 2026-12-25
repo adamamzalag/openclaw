@@ -95,6 +95,38 @@ class ShellBackNavigationTest {
   }
 
   @Test
+  fun repeatedBackDuringAnInterruptedOpeningStaysInChatUntilTheDrawerIsGone() {
+    composeRule.mainClock.autoAdvance = false
+    openChat(scale = 1f)
+    composeRule.onNodeWithContentDescription("Show Sidebar").performClick()
+    repeat(4) { composeRule.mainClock.advanceTimeByFrame() }
+    composeRule.runOnUiThread { dispatcher.onBackPressed() }
+    repeat(2) {
+      repeat(2) { composeRule.mainClock.advanceTimeByFrame() }
+      composeRule.onNodeWithTag("sidebar-drawer").assertIsDisplayed()
+      composeRule.runOnUiThread { dispatcher.onBackPressed() }
+    }
+    composeRule.mainClock.advanceTimeBy(1_000)
+    composeRule.onNodeWithTag("sidebar-drawer").assertIsNotDisplayed()
+    assertStillInChat()
+
+    composeRule.runOnUiThread { dispatcher.onBackPressed() }
+    composeRule.mainClock.advanceTimeBy(1_000)
+    composeRule.onNodeWithTag("sidebar-open-overview").assertIsDisplayed()
+  }
+
+  @Test
+  fun backRightAfterNavigatingWithTheDrawerClosedIsNotSwallowed() {
+    composeRule.mainClock.autoAdvance = false
+    openChat(scale = 1f)
+    composeRule.runOnUiThread { model.requestHomeDestination(HomeDestination.Chat) }
+    repeat(4) { composeRule.mainClock.advanceTimeByFrame() }
+    composeRule.runOnUiThread { dispatcher.onBackPressed() }
+    composeRule.mainClock.advanceTimeBy(1_000)
+    composeRule.onNodeWithTag("sidebar-open-overview").assertIsDisplayed()
+  }
+
+  @Test
   fun backClosesAnOpenDrawerBeforeLeavingChat() {
     openChat(scale = 0f)
     composeRule.onNodeWithContentDescription("Show Sidebar").performClick()

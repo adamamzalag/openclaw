@@ -74,10 +74,14 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
@@ -370,6 +374,13 @@ class MainViewModel internal constructor(
       initialDrafts = chatComposerTextDraftsFromSnapshot(savedStateHandle[CHAT_COMPOSER_DRAFTS_STATE_KEY]),
       onDraftSnapshotChanged = { snapshot -> savedStateHandle[CHAT_COMPOSER_DRAFTS_STATE_KEY] = snapshot },
     )
+
+  // No replay: a chat opened later must not confirm a send that was accepted before it.
+  private val chatComposerSendAcceptedMutable =
+    MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+  /** Emits once per composer send that was delivered or durably queued, never for a rejected one. */
+  internal val chatComposerSendAccepted: SharedFlow<Unit> = chatComposerSendAcceptedMutable.asSharedFlow()
   private val assistantAutoSendLock = Any()
 
   init {
@@ -1747,9 +1758,8 @@ class MainViewModel internal constructor(
     archived: Boolean = false,
   ): Unit = ensureRuntime().chat.refreshSessions(limit = limit, archived = archived)
 
-  internal suspend fun patchChatSession(patch: ChatSessionPatch) {
-    ensureRuntime().chat.patchSession(patch)
-  }
+  /** False when the change was rejected or never reached the Gateway. */
+  internal suspend fun patchChatSession(patch: ChatSessionPatch): Boolean = ensureRuntime().chat.patchSession(patch)
 
   suspend fun deleteChatSession(
     key: String,
@@ -2113,6 +2123,7 @@ class MainViewModel internal constructor(
       } finally {
         chatComposerState.completeSend(request, accepted)
       }
+      if (accepted == true) chatComposerSendAcceptedMutable.tryEmit(Unit)
     }
     return ChatComposerSendStartResult.Started
   }

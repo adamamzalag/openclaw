@@ -203,9 +203,10 @@ its modal sheet, so `ClawSheetContainer` keeps Material's own sheet motion.
 
 ### Haptics
 
-Use `rememberClawHaptics`: `commit` for pin, archive, and accepted sends; `select` for a
-changed filter. Long-press menus already get feedback from `combinedClickable`. Never add
-haptics to scrolling, pulling, or a tap that changes nothing.
+Use `rememberClawHaptics`: `commit` for pin, archive, and accepted sends, only after the
+action succeeds and never when it is rejected; `select` for a changed filter. Long-press
+menus already get feedback from `combinedClickable`. Never add haptics to scrolling,
+pulling, or a tap that changes nothing.
 
 ### Launch
 

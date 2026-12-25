@@ -59,6 +59,10 @@ internal suspend fun DrawerState.moveTo(
   spec: FiniteAnimationSpec<Float>,
 ) = animateTo(target, spec)
 
+/** An opening drawer that is reversed early reports Closed for both values while it is still on screen. */
+internal val DrawerState.isRestingClosed: Boolean
+  get() = currentValue == DrawerValue.Closed && targetValue == DrawerValue.Closed && !isAnimationRunning
+
 internal class DrawerSwipeConnection(
   private val thresholdPx: Float,
   private val openingSign: Float,

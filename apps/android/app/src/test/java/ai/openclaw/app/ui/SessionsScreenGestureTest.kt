@@ -1,6 +1,7 @@
 package ai.openclaw.app.ui
 
 import ai.openclaw.app.AndroidScreenshotFixture
+import ai.openclaw.app.GatewayConnectionDisplay
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NodeApp
 import ai.openclaw.app.NodeRuntime
@@ -16,12 +17,18 @@ import ai.openclaw.app.gateway.GatewaySession
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -68,6 +75,9 @@ class SessionsScreenGestureTest {
   private val patches = ConcurrentLinkedQueue<JsonObject>()
   private var rows = listOf("Alpha" to 3, "Bravo" to 2, "Charlie" to 1)
   private var held: CompletableDeferred<Unit>? = null
+  private var connected = true
+  private var patchFailure: String? = null
+  private lateinit var prefs: SecurePrefs
   private lateinit var app: NodeApp
   private lateinit var runtime: NodeRuntime
   private lateinit var model: MainViewModel
@@ -77,7 +87,7 @@ class SessionsScreenGestureTest {
   fun setUp() {
     app = RuntimeEnvironment.getApplication() as NodeApp
     previousScale = Settings.Global.getString(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
-    val prefs = SecurePrefs(app, app.getSharedPreferences("threads-gesture-${UUID.randomUUID()}", Context.MODE_PRIVATE))
+    prefs = SecurePrefs(app, app.getSharedPreferences("threads-gesture-${UUID.randomUUID()}", Context.MODE_PRIVATE))
     prefs.gatewayRegistry.upsert(GatewayRegistryEntry(AndroidScreenshotFixture.gatewayId, GatewayRegistryEntryKind.MANUAL, "Synthetic Gateway"))
     prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
     runtime = NodeRuntime(app, prefs, NodeRuntimeMode.ScreenshotFixture)
@@ -95,6 +105,7 @@ class SessionsScreenGestureTest {
 
         "sessions.patch" -> {
           patches.add(Json.parseToJsonElement(requireNotNull(params)).jsonObject)
+          patchFailure?.let { error(it) }
           """{"ok":true}"""
         }
 
@@ -107,9 +118,13 @@ class SessionsScreenGestureTest {
     ReflectionHelpers.setField(runtime.chat, "requestGateway", request)
     ReflectionHelpers.setField(runtime.chat, "requestGatewayForGateway", scoped)
     val captureLease: (ChatCacheScope?) -> GatewaySession.RequestLease? = { scope ->
-      GatewaySession.RequestLease(scope?.gatewayId.orEmpty(), advertisedCapabilities = setOf("personal-session-pins")) { method, params, _, enqueue ->
-        enqueue {}
-        request(method, params)
+      if (connected) {
+        GatewaySession.RequestLease(scope?.gatewayId.orEmpty(), advertisedCapabilities = setOf("personal-session-pins")) { method, params, _, enqueue ->
+          enqueue {}
+          request(method, params)
+        }
+      } else {
+        null
       }
     }
     ReflectionHelpers.setField(runtime.chat, "captureRequestLease", captureLease)
@@ -170,6 +185,37 @@ class SessionsScreenGestureTest {
   }
 
   @Test
+  fun switchingGatewaysDropsTheOldRefreshAndItsSpinner() {
+    show(scale = 0f)
+    val oldRequest = CompletableDeferred<Unit>()
+    held = oldRequest
+    val before = lists.size
+    pull(300f)
+    composeRule.waitUntil(10_000) { lists.size == before + 1 }
+    composeRule.onNode(refreshSpinner).assertExists()
+
+    prefs.gatewayRegistry.upsert(GatewayRegistryEntry("other-gateway", GatewayRegistryEntryKind.MANUAL, "Other Gateway"))
+    composeRule.runOnIdle { prefs.gatewayRegistry.setActive("other-gateway") }
+    composeRule.waitUntil(10_000) { composeRule.onAllNodes(refreshSpinner).fetchSemanticsNodes().isEmpty() }
+    assertTrue("The old request is still unanswered", oldRequest.isActive)
+
+    // The new Gateway accepts its own pull, and the old answer cannot end that one.
+    val newRequest = CompletableDeferred<Unit>()
+    held = newRequest
+    val switched = lists.size
+    pull(300f)
+    composeRule.onNode(refreshSpinner).assertExists()
+    oldRequest.complete(Unit)
+    // Roster loads are serialized, so the new read starts once the old one ends.
+    composeRule.waitUntil(10_000) { lists.size > switched }
+    composeRule.mainClock.advanceTimeBy(2_000)
+    composeRule.waitForIdle()
+    composeRule.onNode(refreshSpinner).assertExists()
+    newRequest.complete(Unit)
+    composeRule.waitUntil(10_000) { composeRule.onAllNodes(refreshSpinner).fetchSemanticsNodes().isEmpty() }
+  }
+
+  @Test
   fun filterChipsTickOnlyWhenTheChoiceChanges() {
     show(scale = 0f)
     composeRule.onNodeWithText("Recent").performClick()
@@ -185,14 +231,90 @@ class SessionsScreenGestureTest {
     composeRule.runOnIdle { assertEquals(listOf(HapticFeedbackType.LongPress), performed) }
     composeRule.onNodeWithText("Pin").performClick()
     composeRule.waitUntil(10_000) { patches.any { it["pinned"] == JsonPrimitive(true) } }
-    composeRule.runOnIdle { assertEquals(listOf(HapticFeedbackType.LongPress, HapticFeedbackType.Confirm), performed) }
+    assertOneConfirmation()
 
     composeRule.waitUntil(10_000) { composeRule.onAllNodesWithText("Charlie").fetchSemanticsNodes().isNotEmpty() }
     performed.clear()
     openMenu("Charlie")
     composeRule.onNodeWithText("Archive").performClick()
     composeRule.waitUntil(10_000) { patches.any { it["archived"] == JsonPrimitive(true) } }
+    assertOneConfirmation()
+  }
+
+  @Test
+  fun disconnectedPinAndArchiveStaySilent() {
+    show(scale = 0f)
+    connected = false
+    assertRowActionRejected("Bravo", "Pin", "not connected")
+    assertRowActionRejected("Charlie", "Archive", "not connected")
+    assertTrue("Neither action may reach the Gateway", patches.isEmpty())
+  }
+
+  @Test
+  fun pinAndArchiveRefusedByTheGatewayStaySilent() {
+    show(scale = 0f)
+    patchFailure = "refused by gateway"
+    assertRowActionRejected("Bravo", "Pin", "refused by gateway")
+    assertRowActionRejected("Charlie", "Archive", "refused by gateway")
+    assertEquals(2, patches.size)
+  }
+
+  @Test
+  fun sidebarDragPinConfirmsOnceWhenAccepted() {
+    showSidebar()
+    dragUp("Bravo")
+    composeRule.waitUntil(10_000) { patches.any { it["pinned"] == JsonPrimitive(true) } }
+    assertOneConfirmation()
+  }
+
+  @Test
+  fun disconnectedSidebarDragPinStaysSilent() {
+    showSidebar()
+    connected = false
+    dragUp("Bravo")
+    assertRejectedInSilence("not connected")
+    assertTrue(patches.isEmpty())
+  }
+
+  private fun assertRowActionRejected(
+    label: String,
+    action: String,
+    error: String,
+  ) {
+    clearError()
+    performed.clear()
+    openMenu(label)
+    composeRule.onNodeWithText(action).performClick()
+    assertRejectedInSilence(error)
+  }
+
+  private fun clearError() {
+    ReflectionHelpers.getField<MutableStateFlow<String?>>(runtime.chat, "_errorText").value = null
+  }
+
+  private fun assertRejectedInSilence(error: String) {
+    composeRule.waitUntil(10_000) {
+      runtime.chat.errorText.value
+        ?.contains(error) == true
+    }
+    composeRule.waitForIdle()
+    composeRule.runOnIdle { assertEquals("Only the long press may buzz", listOf(HapticFeedbackType.LongPress), performed) }
+  }
+
+  private fun assertOneConfirmation() {
+    composeRule.waitUntil(10_000) { HapticFeedbackType.Confirm in performed }
+    composeRule.waitForIdle()
     composeRule.runOnIdle { assertEquals(listOf(HapticFeedbackType.LongPress, HapticFeedbackType.Confirm), performed) }
+  }
+
+  private fun dragUp(label: String) {
+    composeRule.onNodeWithText(label).performTouchInput {
+      down(center)
+      advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+      repeat(4) { moveBy(Offset(0f, -20f)) }
+      up()
+    }
+    composeRule.waitForIdle()
   }
 
   @Test
@@ -246,7 +368,47 @@ class SessionsScreenGestureTest {
     composeRule.waitForIdle()
   }
 
+  private fun showSidebar() {
+    render(scale = 0f) {
+      val sessions by model.chatSessions.collectAsState()
+      OpenClawSidebar(
+        viewModel = model,
+        agents = emptyList(),
+        selectedAgentId = "main",
+        sessions = sessions,
+        activeSessionKey = "agent:main:alpha",
+        activeDestination = SidebarDestination.Home,
+        connection = GatewayConnectionDisplay(true, "Connected", null),
+        visible = true,
+        showCloseButton = false,
+        onClose = {},
+        onDragActiveChange = {},
+        onNewSession = {},
+        onSelectAgent = {},
+        onSelectSession = {},
+        onSelectCatalogSession = {},
+        onCreateCatalogSession = {},
+        onSelectDestination = {},
+      )
+    }
+    composeRule.onNodeWithText("Recent").performClick()
+    awaitRows()
+  }
+
   private fun show(scale: Float) {
+    render(scale) { SessionsScreen(model, showSidebarButton = false, onOpenSidebar = {}, onOpenChat = {}) }
+    awaitRows()
+  }
+
+  private fun awaitRows() {
+    composeRule.waitUntil(10_000) { composeRule.onAllNodesWithText("Charlie").fetchSemanticsNodes().isNotEmpty() }
+    composeRule.waitForIdle()
+  }
+
+  private fun render(
+    scale: Float,
+    content: @Composable () -> Unit,
+  ) {
     Settings.Global.putFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, scale)
     val recorder =
       object : HapticFeedback {
@@ -257,13 +419,13 @@ class SessionsScreenGestureTest {
     composeRule.setContent {
       if (mounted.value) {
         CompositionLocalProvider(LocalHapticFeedback provides recorder) {
-          ClawDesignTheme {
-            SessionsScreen(model, showSidebarButton = false, onOpenSidebar = {}, onOpenChat = {})
-          }
+          ClawDesignTheme(content = content)
         }
       }
     }
-    composeRule.waitUntil(10_000) { composeRule.onAllNodesWithText("Charlie").fetchSemanticsNodes().isNotEmpty() }
-    composeRule.waitForIdle()
+  }
+
+  private companion object {
+    val refreshSpinner = SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate)
   }
 }

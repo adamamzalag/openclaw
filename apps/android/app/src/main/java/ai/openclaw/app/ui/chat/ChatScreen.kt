@@ -942,6 +942,11 @@ internal fun ChatScreen(
     inputDrafts[composerOwner] = merged
   }
 
+  // Starting a send only begins admission; settings or the outbox can still reject it.
+  LaunchedEffect(viewModel, haptics) {
+    viewModel.chatComposerSendAccepted.collect { haptics.commit() }
+  }
+
   LaunchedEffect(composerOwner, pendingSendAdmissionIds) {
     pendingSendAdmissionIds.forEach { admissionId ->
       viewModel.acknowledgeChatComposerSendAdmission(composerOwner, admissionId)
@@ -1377,7 +1382,6 @@ internal fun ChatScreen(
             owner = ownerSnapshot,
             thinking = thinkingLevel,
           )
-        if (result == ChatComposerSendStartResult.Started) haptics.commit()
         sendMessageTooLong = result == ChatComposerSendStartResult.MessageTooLong
         sendCheckpointFull = result == ChatComposerSendStartResult.CheckpointFull
       },

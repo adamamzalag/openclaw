@@ -36,6 +36,7 @@ import ai.openclaw.app.chat.ChatQuestionStatus
 import ai.openclaw.app.chat.ChatThinkingLevelOption
 import ai.openclaw.app.chat.OUTBOX_RENAME_CHANGED_ERROR
 import ai.openclaw.app.chat.OUTBOX_RENAME_UNVERIFIED_ERROR
+import ai.openclaw.app.chat.OutboxAttachmentPayload
 import ai.openclaw.app.chat.questionsForSession
 import ai.openclaw.app.closeNodeRuntimeTestFixture
 import ai.openclaw.app.drainWithMainLooper
@@ -5979,6 +5980,99 @@ class ChatComposerLayoutTest {
       assertEquals("Only an accepted send confirms", List(expectedSends) { HapticFeedbackType.Confirm }, haptics.performed)
       editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(if (expectedSends == 0) draft else "")))
     }
+  }
+
+  @Test
+  fun sendAcceptedAfterPendingSettingsConfirmsOnce() = assertSendWaitingOnSettings(settingsAccepted = true)
+
+  @Test
+  fun sendRejectedByFailedSettingsAfterItStartedStaysSilent() = assertSendWaitingOnSettings(settingsAccepted = false)
+
+  private fun assertSendWaitingOnSettings(settingsAccepted: Boolean) {
+    val viewModel = showRoutableChat()
+    val owner = viewModel.captureChatShareOwner()
+    val draft = "Follow the pending settings"
+    withChatSendRequests { sent ->
+      withSessionPatchRequests(
+        response = { payload ->
+          check(settingsAccepted) { "Synthetic settings failure" }
+          buildJsonObject { put("entry", payload) }.toString()
+        },
+      ) { requests, release ->
+        composeRule.runOnIdle { controller.setSessionModel(controller.sessionKey.value, "openai/gpt-5.2") }
+        composeRule.waitUntil { requests.isNotEmpty() }
+        val editor = composerEditor()
+        editor.performTextReplacement(draft)
+        composeRule.onNodeWithContentDescription(nativeString("Send")).assertIsEnabled().performClick()
+        composeRule.runOnIdle {
+          assertTrue("The send must have started", owner in viewModel.chatComposerState.sendStates.value)
+          assertTrue("A started send is not accepted yet", haptics.performed.isEmpty())
+        }
+        release.complete(Unit)
+        awaitSendAdmission(viewModel, owner)
+        assertEquals(if (settingsAccepted) listOf(HapticFeedbackType.Confirm) else emptyList<HapticFeedbackType>(), haptics.performed)
+        assertEquals(if (settingsAccepted) 1 else 0, sent.size)
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(if (settingsAccepted) "" else draft)))
+      }
+    }
+  }
+
+  @Test
+  fun sendRejectedByTheOutboxAfterItStartedStaysSilent() {
+    val viewModel = showRoutableChat()
+    val owner = viewModel.captureChatShareOwner()
+    val store = ReflectionHelpers.getField<ChatCommandOutbox>(controller, "commandOutbox")
+    val writes = AtomicInteger()
+    val failing =
+      object : ChatCommandOutbox by store {
+        override suspend fun enqueue(
+          gatewayId: String,
+          sessionKey: String,
+          text: String,
+          thinkingLevel: String,
+          nowMs: Long,
+          attachments: List<OutboxAttachmentPayload>,
+          gatedEpoch: Long?,
+          ownerAgentId: String,
+          idempotencyKey: String?,
+        ): ChatOutboxEnqueueResult {
+          writes.incrementAndGet()
+          error("Synthetic outbox failure")
+        }
+      }
+    try {
+      ReflectionHelpers.setField(controller, "commandOutbox", failing)
+      withChatSendRequests { sent ->
+        val editor = composerEditor()
+        editor.performTextReplacement("Keep this draft")
+        composeRule.onNodeWithContentDescription(nativeString("Send")).assertIsEnabled().performClick()
+        awaitSendAdmission(viewModel, owner)
+        assertEquals("The send must have reached the outbox", 1, writes.get())
+        assertTrue(sent.isEmpty())
+        assertTrue("A rejected send must stay silent", haptics.performed.isEmpty())
+        editor.assertTextEquals("Keep this draft")
+      }
+    } finally {
+      ReflectionHelpers.setField(controller, "commandOutbox", store)
+    }
+  }
+
+  private fun showRoutableChat(): MainViewModel {
+    prefs.gatewayRegistry.upsert(
+      GatewayRegistryEntry(stableId = AndroidScreenshotFixture.gatewayId, kind = GatewayRegistryEntryKind.MANUAL, name = "Test gateway"),
+    )
+    prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
+    return showChat(viewportHeight = { 640.dp })
+  }
+
+  private fun awaitSendAdmission(
+    viewModel: MainViewModel,
+    owner: ChatComposerOwner,
+  ) {
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      composeRule.runOnIdle { owner !in viewModel.chatComposerState.sendStates.value }
+    }
+    composeRule.waitForIdle()
   }
 
   private fun withDeferredPickerAttachment(

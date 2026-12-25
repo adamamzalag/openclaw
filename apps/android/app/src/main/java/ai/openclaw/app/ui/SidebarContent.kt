@@ -697,9 +697,8 @@ internal fun OpenClawSidebar(
     return true
   }
   val setSessionPinned: (String, String?, Boolean) -> Unit = { key, ownerAgentId, pinned ->
-    haptics.commit()
     scope.launch {
-      viewModel.patchChatSession(ChatSessionPatch(key = key, ownerAgentId = ownerAgentId, pinned = pinned))
+      if (viewModel.patchChatSession(ChatSessionPatch(key = key, ownerAgentId = ownerAgentId, pinned = pinned))) haptics.commit()
     }
   }
 

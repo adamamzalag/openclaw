@@ -133,7 +133,9 @@ internal fun SessionsScreen(
   val rowFade = remember(animationsEnabled) { ClawMotion.itemSpec<Float>(animationsEnabled) }
   val rowPlacement: FiniteAnimationSpec<IntOffset>? = remember(animationsEnabled) { ClawMotion.itemSpec(animationsEnabled) }
   val pullToRefreshState = rememberPullToRefreshState()
-  var refreshing by remember { mutableStateOf(false) }
+  // A refresh belongs to the Gateway it was pulled for; switching cancels it and its spinner.
+  var refreshing by remember(activeGatewayStableId) { mutableStateOf(false) }
+  val refreshScope = key(activeGatewayStableId) { rememberCoroutineScope() }
   val searchFocusRequester = remember { FocusRequester() }
   val keyboardController = LocalSoftwareKeyboardController.current
   var filter by rememberSaveable { mutableStateOf(SessionFilter.Recent) }
@@ -221,7 +223,7 @@ internal fun SessionsScreen(
   val refreshThreads: () -> Unit = {
     if (!refreshing) {
       refreshing = true
-      coroutineScope.launch {
+      refreshScope.launch {
         try {
           val minimum = launch { delay(PULL_REFRESH_MINIMUM_MS) }
           val refreshed = viewModel.reloadChatSessionWindow()
@@ -757,16 +759,17 @@ private fun SessionRow(
   }
 
   fun setArchived(archived: Boolean) {
-    onCommitHaptic()
     coroutineScope.launch {
-      viewModel.patchChatSession(
-        ChatSessionPatch(
-          key = session.key,
-          ownerAgentId = session.ownerAgentId,
-          expectedSessionId = session.sessionId,
-          archived = archived,
-        ),
-      )
+      val accepted =
+        viewModel.patchChatSession(
+          ChatSessionPatch(
+            key = session.key,
+            ownerAgentId = session.ownerAgentId,
+            expectedSessionId = session.sessionId,
+            archived = archived,
+          ),
+        )
+      if (accepted) onCommitHaptic()
     }
   }
 
@@ -973,9 +976,8 @@ private fun SessionRow(
           SessionMenuItem(pinLabel, enabled = nextPinned != null) {
             if (nextPinned == null) return@SessionMenuItem
             menuExpanded = false
-            onCommitHaptic()
             coroutineScope.launch {
-              viewModel.patchChatSession(ChatSessionPatch(key = session.key, ownerAgentId = session.ownerAgentId, pinned = nextPinned))
+              if (viewModel.patchChatSession(ChatSessionPatch(key = session.key, ownerAgentId = session.ownerAgentId, pinned = nextPinned))) onCommitHaptic()
             }
           }
           if (canSnoozeSession(session)) {

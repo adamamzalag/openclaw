@@ -156,7 +156,12 @@ fun ShellScreen(
         if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.moveTo(DrawerValue.Open, drawerSpec) }
       }
       val closeSidebar: () -> Unit = {
-        if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.moveTo(DrawerValue.Closed, drawerSpec) }
+        if (!permanentSidebar) {
+          drawerScope.launch {
+            // Animating a resting drawer moves nothing but would hold Back for the whole duration.
+            if (!sidebarDrawerState.isRestingClosed) sidebarDrawerState.moveTo(DrawerValue.Closed, drawerSpec)
+          }
+        }
       }
       val openChat: () -> Unit = {
         nav.selectTab(Tab.Chat)
@@ -201,9 +206,7 @@ fun ShellScreen(
         conversationScreenWasActive = conversationScreenActive
       }
 
-      val drawerAtRest =
-        permanentSidebar ||
-          (sidebarDrawerState.currentValue == DrawerValue.Closed && sidebarDrawerState.targetValue == DrawerValue.Closed)
+      val drawerAtRest = permanentSidebar || sidebarDrawerState.isRestingClosed
       val routeBack = rememberPredictiveBackPreview(enabled = drawerAtRest && nav.activeTab != Tab.Overview, onBack = nav::back)
 
       // Material handles Back only once the drawer is open. Without this, Back while it is still
