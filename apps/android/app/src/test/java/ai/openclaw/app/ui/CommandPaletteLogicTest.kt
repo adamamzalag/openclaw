@@ -491,7 +491,7 @@ class CommandPaletteLogicTest {
             assertEquals("$title must describe current activity", waiting, semantics[SemanticsProperties.Text].any { it.text == detail })
             assertEquals("$title must not announce the visible detail twice", null, semantics.getOrNull(SemanticsProperties.StateDescription))
           }
-          composeRule.onNodeWithTag("sidebar-close").performClick()
+          composeRule.onNodeWithContentDescription("Close navigation menu").performSemanticsAction(SemanticsActions.OnClick)
           return@withShell
         }
         composeRule.onNodeWithContentDescription(nativeString("Search settings")).performClick()

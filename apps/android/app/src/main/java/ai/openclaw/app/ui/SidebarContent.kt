@@ -67,7 +67,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -96,6 +95,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -399,6 +399,7 @@ internal fun OpenClawSidebar(
   activeDestination: SidebarDestination?,
   connection: GatewayConnectionDisplay,
   visible: Boolean,
+  /** True in the modal drawer, which closes by its scrim, a swipe or Back; false beside the chat. */
   showCloseButton: Boolean,
   onClose: () -> Unit,
   onDragActiveChange: (Boolean) -> Unit,
@@ -416,6 +417,17 @@ internal fun OpenClawSidebar(
   var sessionNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
   val scope = rememberCoroutineScope()
   val lifecycle = LocalLifecycleOwner.current.lifecycle
+  // Row times only. Snoozes wake on [sessionNowMs], which must not move past a wake before it is handled.
+  val rowTimeNowMs by
+    produceState(System.currentTimeMillis(), visible, lifecycle) {
+      if (!visible) return@produceState
+      lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        while (true) {
+          value = System.currentTimeMillis()
+          delay(60_000L)
+        }
+      }
+    }
   val scrollState = rememberScrollState()
   val agentPicker = agentPickerState(agents, selectedAgentId)
   val options by viewModel.sessionViewOptions.collectAsState()
@@ -644,6 +656,7 @@ internal fun OpenClawSidebar(
     selectedKey: String?,
     /** The section, then each parent, this occurrence is drawn under. */
     anchorScope: String,
+    underPinned: Boolean,
   ) {
     // One session can be listed in several sections; only the tapped occurrence may open its menu.
     val anchor = "$anchorScope:${session.key}"
@@ -660,6 +673,8 @@ internal fun OpenClawSidebar(
         session.key == selectedKey ||
           (!expanded && children.isNotEmpty() && selectedKey != null && recentPresentation.descendantsOf(session.key).any { it.key == selectedKey }),
       palette = palette,
+      nowMs = rowTimeNowMs,
+      showPin = session.pinned == true && !underPinned,
       onClick = { onSelectSession(session) },
       onDragCommit =
         if (dragSource != null && pinAccess.nextSessionPin(session, sessionNowMs) != null) {
@@ -693,7 +708,7 @@ internal fun OpenClawSidebar(
       actions = sessionActions(session, anchor = anchor, title = sessionPresentationTitle(session) { session.key }),
     )
     // Child rows are reached through their parent; pinning by drag stays a top-level gesture.
-    if (expanded) children.forEach { child -> SessionNode(child, depth + 1, dragSource = null, nested = true, selectedKey = selectedKey, anchorScope = anchor) }
+    if (expanded) children.forEach { child -> SessionNode(child, depth + 1, dragSource = null, nested = true, selectedKey = selectedKey, anchorScope = anchor, underPinned = underPinned) }
   }
 
   @Composable
@@ -705,7 +720,9 @@ internal fun OpenClawSidebar(
     selectedKey: String? = selectedSessionKey,
   ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      entries.forEach { session -> SessionNode(session, depth = 0, dragSource = dragSource, nested = nested, selectedKey = selectedKey, anchorScope = section) }
+      entries.forEach { session ->
+        SessionNode(session, depth = 0, dragSource = dragSource, nested = nested, selectedKey = selectedKey, anchorScope = section, underPinned = dragSource == SidebarSessionDragSource.Pinned)
+      }
     }
   }
   LaunchedEffect(connection.isConnected, gatewayStableId, selectedAgentId, visible) {
@@ -935,9 +952,6 @@ internal fun OpenClawSidebar(
         searchVisible = it
         if (!it) query = ""
       }
-      if (showCloseButton) {
-        ClawCircleIconButton(ClawIcons.Close, nativeString("Hide Sidebar"), onClose, Modifier.testTag("sidebar-close"))
-      }
     }
     if (searchVisible) {
       SidebarSearchField(
@@ -1002,27 +1016,8 @@ internal fun OpenClawSidebar(
             selected = !morePagesExpanded && activeDestination in morePages,
             hiddenBadges = if (morePagesExpanded) emptyList() else morePages.mapNotNull(::pageBadge),
             hiddenActivity = homeActivity.takeIf { !morePagesExpanded && SidebarDestination.Home in morePages },
-            editing = editingPages,
-            destinations = orderedPages,
-            visiblePageIds = visiblePageIdSet,
             palette = palette,
             onToggleExpanded = { morePagesExpanded = !morePagesExpanded },
-            onEditingChange = { editingPages = it },
-            onVisibilityChange = { destination, visible ->
-              viewModel.setSidebarVisiblePages(
-                updateSidebarDestinationVisibility(
-                  visibleIds = visiblePageIds,
-                  destination = destination,
-                  visible = visible,
-                ),
-              )
-            },
-            onMove = { destination, direction -> movePage(destination, direction, visibleOnly = false) },
-            onReset = {
-              viewModel.setSidebarPageOrder(defaultSidebarPageOrder)
-              viewModel.setSidebarVisiblePages(defaultSidebarVisiblePages)
-            },
-            onDragActiveChange = onDragActiveChange,
           )
           if (morePagesExpanded) {
             morePages.forEach { destination ->
@@ -1040,6 +1035,28 @@ internal fun OpenClawSidebar(
                 )
               }
             }
+            SidebarCustomizePagesRow(
+              editing = editingPages,
+              destinations = orderedPages,
+              visiblePageIds = visiblePageIdSet,
+              palette = palette,
+              onEditingChange = { editingPages = it },
+              onVisibilityChange = { destination, visible ->
+                viewModel.setSidebarVisiblePages(
+                  updateSidebarDestinationVisibility(
+                    visibleIds = visiblePageIds,
+                    destination = destination,
+                    visible = visible,
+                  ),
+                )
+              },
+              onMove = { destination, direction -> movePage(destination, direction, visibleOnly = false) },
+              onReset = {
+                viewModel.setSidebarPageOrder(defaultSidebarPageOrder)
+                viewModel.setSidebarVisiblePages(defaultSidebarVisiblePages)
+              },
+              onDragActiveChange = onDragActiveChange,
+            )
           }
           if (!recentFirst) FoldersHeading()
           if (searchResults.isEmpty() && !layoutApplies) {
@@ -1144,6 +1161,7 @@ internal fun OpenClawSidebar(
                           canMutateSessions = canMutateSessions,
                           pinAccess = pinAccess,
                           nowMs = sessionNowMs,
+                          rowTimeNowMs = rowTimeNowMs,
                           onPinSession = setSessionPinned,
                           onDragActiveChange = onRowDragActiveChange,
                           sessionActions = ::sessionActions,
@@ -1209,7 +1227,7 @@ internal fun OpenClawSidebar(
   }
 }
 
-/** Discloses the pages without their own row. The pencil edits which pages are pinned above it. */
+/** Discloses the pages without their own row. Selected only while it hides the page that is open. */
 @Composable
 private fun SidebarMorePagesRow(
   expanded: Boolean,
@@ -1217,97 +1235,115 @@ private fun SidebarMorePagesRow(
   hiddenBadges: List<@Composable () -> Unit>,
   /** Home activity behind this row; announced with the expansion state. */
   hiddenActivity: SidebarSessionActivity?,
+  palette: SidebarPalette,
+  onToggleExpanded: () -> Unit,
+) {
+  val expansionState = if (expanded) nativeString("Expanded") else nativeString("Collapsed")
+  val activityState = hiddenActivity?.let { sidebarSessionActivityLabel(it) }
+  Row(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .heightIn(min = ClawTheme.spacing.row)
+        .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
+        .background(if (selected) palette.selection else Color.Transparent)
+        .clickable(role = Role.Button, onClick = onToggleExpanded)
+        .semantics {
+          this.selected = selected
+          stateDescription = listOfNotNull(expansionState, activityState).joinToString(", ")
+        }.testTag("sidebar-more-pages")
+        // Aligns with the icon and label of the page rows above.
+        .padding(horizontal = ClawTheme.spacing.xs),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
+  ) {
+    ClawIcon(ClawIcons.MoreHorizontal, contentDescription = null, tint = palette.muted)
+    Text(
+      text = nativeString("More…"),
+      style = ClawTheme.type.row,
+      fontWeight = if (selected) FontWeight.SemiBold else null,
+      color = palette.text,
+      modifier = Modifier.weight(1f),
+      maxLines = 1,
+    )
+    hiddenBadges.forEach { it() }
+    SidebarDisclosureIcon(expanded, palette)
+  }
+}
+
+/** Last row of the open More list. Edits which pages have a row of their own above it. */
+@Composable
+private fun SidebarCustomizePagesRow(
   editing: Boolean,
   destinations: List<SidebarDestination>,
   visiblePageIds: Set<String>,
   palette: SidebarPalette,
-  onToggleExpanded: () -> Unit,
   onEditingChange: (Boolean) -> Unit,
   onVisibilityChange: (SidebarDestination, Boolean) -> Unit,
   onMove: (SidebarDestination, Int) -> Boolean,
   onReset: () -> Unit,
   onDragActiveChange: (Boolean) -> Unit,
 ) {
-  val expansionState = if (expanded) nativeString("Expanded") else nativeString("Collapsed")
-  val activityState = hiddenActivity?.let { sidebarSessionActivityLabel(it) }
-  Row(
-    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(ClawTheme.radii.rowHighlight)).background(if (selected) palette.selection else Color.Transparent),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
+  Box {
     Row(
       modifier =
         Modifier
-          .weight(1f)
+          .fillMaxWidth()
           .heightIn(min = ClawTheme.spacing.row)
           .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
-          .clickable(role = Role.Button, onClick = onToggleExpanded)
-          .semantics {
-            this.selected = selected
-            stateDescription = listOfNotNull(expansionState, activityState).joinToString(", ")
-          }.testTag("sidebar-more-pages")
-          // Aligns with the icon and label of the page rows above.
-          .padding(start = ClawTheme.spacing.xs, end = ClawTheme.spacing.xxs),
+          .clickable(role = Role.Button, onClick = { onEditingChange(true) })
+          .testTag("sidebar-pages-menu")
+          .padding(horizontal = ClawTheme.spacing.xs),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
     ) {
-      ClawIcon(ClawIcons.MoreHorizontal, contentDescription = null, tint = palette.muted)
+      ClawIcon(ClawIcons.Pencil, contentDescription = null, tint = palette.muted)
       Text(
-        text = nativeString("More…"),
+        text = nativeString("Customize pages"),
         style = ClawTheme.type.row,
-        fontWeight = if (selected) FontWeight.SemiBold else null,
         color = palette.text,
         modifier = Modifier.weight(1f),
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
-      hiddenBadges.forEach { it() }
-      SidebarDisclosureIcon(expanded, palette)
     }
-
-    Box {
-      ClawCircleIconButton(
-        icon = ClawIcons.Pencil,
-        contentDescription = nativeString("Edit pinned items"),
-        onClick = { onEditingChange(true) },
-        modifier = Modifier.testTag("sidebar-pages-menu"),
+    AppDropdownMenu(
+      expanded = editing,
+      onDismissRequest = { onEditingChange(false) },
+      modifier = Modifier.widthIn(min = 210.dp, max = 340.dp),
+      containerColor = palette.elevated,
+    ) {
+      Text(
+        text = nativeString("EDIT PINNED ITEMS"),
+        style =
+          ClawTheme.type.caption.copy(
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp,
+          ),
+        color = palette.muted,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
       )
-      AppDropdownMenu(
-        expanded = editing,
-        onDismissRequest = { onEditingChange(false) },
-        modifier = Modifier.widthIn(min = 210.dp, max = 340.dp),
-        containerColor = palette.elevated,
-      ) {
-        Text(
-          text = nativeString("EDIT PINNED ITEMS"),
-          style =
-            ClawTheme.type.caption.copy(
-              fontWeight = FontWeight.SemiBold,
-              letterSpacing = 0.8.sp,
-            ),
-          color = palette.muted,
-          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-        )
-        destinations.forEachIndexed { index, destination ->
-          key(destination.stableId) {
-            val visible = destination.stableId in visiblePageIds
-            SidebarNavigationRow(
-              destination = destination,
-              selected = false,
-              pinned = visible,
-              palette = palette,
-              onClick = { onVisibilityChange(destination, !visible) },
-              canMoveUp = index > 0,
-              canMoveDown = index < destinations.lastIndex,
-              onMove = { direction -> onMove(destination, direction) },
-              onDragActiveChange = onDragActiveChange,
-            )
-          }
+      destinations.forEachIndexed { index, destination ->
+        key(destination.stableId) {
+          val visible = destination.stableId in visiblePageIds
+          SidebarNavigationRow(
+            destination = destination,
+            selected = false,
+            pinned = visible,
+            palette = palette,
+            onClick = { onVisibilityChange(destination, !visible) },
+            canMoveUp = index > 0,
+            canMoveDown = index < destinations.lastIndex,
+            onMove = { direction -> onMove(destination, direction) },
+            onDragActiveChange = onDragActiveChange,
+          )
         }
-        HorizontalDivider(color = palette.hairline)
-        DropdownMenuItem(
-          text = { Text(nativeString("Reset pinned items"), maxLines = 1) },
-          onClick = onReset,
-        )
       }
+      HorizontalDivider(color = palette.hairline)
+      DropdownMenuItem(
+        text = { Text(nativeString("Reset pinned items"), maxLines = 1) },
+        onClick = onReset,
+      )
     }
   }
 }
@@ -1516,6 +1552,7 @@ private fun SidebarSessionCatalog(
   canMutateSessions: Boolean,
   pinAccess: PersonalSessionPinAccess,
   nowMs: Long,
+  rowTimeNowMs: Long,
   onPinSession: (String, String?, Boolean) -> Unit,
   onDragActiveChange: (Boolean) -> Unit,
   sessionActions: (ChatSessionEntry, String, String) -> SidebarRowActions?,
@@ -1642,6 +1679,7 @@ private fun SidebarSessionCatalog(
                   continuing = state.continuingEntryId == session.locatorId,
                   selectionEnabled = state.continuingEntryId == null,
                   palette = palette,
+                  nowMs = rowTimeNowMs,
                   onClick = { onSelectSession(session) },
                   canMutateSessions = canMutateSessions,
                   nextPinned = liveSession?.let { pinAccess.nextSessionPin(it, nowMs) },
@@ -1684,6 +1722,7 @@ private fun SidebarCatalogSessionRow(
   continuing: Boolean,
   selectionEnabled: Boolean,
   palette: SidebarPalette,
+  nowMs: Long,
   onClick: () -> Unit,
   canMutateSessions: Boolean,
   nextPinned: Boolean?,
@@ -1714,7 +1753,7 @@ private fun SidebarCatalogSessionRow(
       unread = liveSession?.unread == true,
       continuing = continuing,
     )
-  val row = sidebarRowState(title, liveSession, activity, attention, selected)
+  val row = sidebarRowState(title, liveSession, activity, attention, selected, nowMs)
   SidebarRowSurface(
     selected = selected,
     stateDescription = listOfNotNull(row.unseenStatus, session.gitBranch).joinToString(", ").ifEmpty { null },
@@ -1731,7 +1770,7 @@ private fun SidebarCatalogSessionRow(
         }
       },
     onDragActiveChange = onDragActiveChange,
-    contentPadding = PaddingValues(start = 48.dp, end = if (actions == null) 12.dp else 4.dp),
+    contentPadding = sidebarSessionRowPadding(start = 48.dp, hasActions = actions != null),
     actions = actions,
   ) {
     SidebarSessionContent(row, palette, activity, attention, pinned, enabled)

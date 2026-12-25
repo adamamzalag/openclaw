@@ -91,7 +91,7 @@ internal fun AgentPicker(
         state.selected?.let { selected -> AgentPickerAvatar(agent = selected, size = if (compact) 24 else 30) }
         Text(
           text = label,
-          modifier = Modifier.weight(1f),
+          modifier = Modifier.weight(1f, fill = false),
           style = ClawTheme.type.title,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
