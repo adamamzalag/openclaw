@@ -2425,6 +2425,7 @@ class NodeRuntime internal constructor(
             }
           },
           gatewayAdvertisesCapability = { _ -> true },
+          currentGatewayCatalogRevision = { gatewayMethodsEpoch.value },
         )
       }
     }.also {

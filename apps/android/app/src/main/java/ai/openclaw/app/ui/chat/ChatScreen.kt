@@ -1013,7 +1013,7 @@ internal fun ChatScreen(
     }
   val chatSelection = ChatSelection(composerOwner, selectionGeneration)
   // Keyed by the selection, so a folder picker never outlives the chat it was opened for.
-  val folders = key(chatSelection) { sessionFolderActions(viewModel, onOpenChat = {}) }
+  val folders = key(chatSelection) { sessionFolderActions(viewModel, onOpenChat = {}, chatSelection = chatSelection) }
   val sessionManagement = rememberSessionManagement(viewModel, listOfNotNull(managedSession), chatSelection, onMoveToFolder = folders.pick)
   SessionManagementDialogs(sessionManagement)
   val chatInfo = rememberClawSheetRequests<ChatSelection>()
@@ -1030,13 +1030,16 @@ internal fun ChatScreen(
   val contextEnabled = composerOwnerReady && gatewayConnectionDisplay.isConnected && operatorScopesAllowRead(operatorScopes)
   if (composerOwnerReady && chatInfo.shown == chatSelection) {
     // The sheet can outlive the frame that drew it; what it offers belongs to this selection alone.
-    fun whileSelected(action: () -> Unit): () -> Unit = { if (viewModel.isCurrentChatSelection(composerOwner, selectionGeneration)) action() }
+    val renderedOwner = chatSelection.owner
+    val renderedGeneration = chatSelection.generation
+
+    fun whileSelected(action: () -> Unit): () -> Unit = { if (viewModel.isCurrentChatSelection(renderedOwner, renderedGeneration)) action() }
     val alerts = sessionManagement.notificationSettings()
     val alertScope = sessionManagement.alertScope(alerts)
     val alertsMuted = managedSession?.alertsMuted(alerts, alertScope)
 
     fun manage(action: SessionManagementAction) {
-      if (!viewModel.isCurrentChatSelection(composerOwner, selectionGeneration)) return
+      if (!viewModel.isCurrentChatSelection(renderedOwner, renderedGeneration)) return
       managedSession?.let { sessionManagement.perform(it, action, alertScope) }
     }
     ChatInfoSheet(
@@ -1055,13 +1058,13 @@ internal fun ChatScreen(
           folder = activeSession?.category?.trim()?.takeIf(String::isNotEmpty),
           onMoveToFolder = if (managedSession == null || managedSession.archived == true) null else ({ manage(SessionManagementAction.MoveToFolder) }),
           context = chatContextSummary(contextUsage)?.detail,
-          onOpenContext = if (contextEnabled) whileSelected { contextPicker.open(composerOwner, sessionKey) } else null,
+          onOpenContext = if (contextEnabled) whileSelected { contextPicker.open(renderedOwner, renderedOwner.sessionKey) } else null,
           compact =
             if (compactContextVisible) {
               ChatInfoCompact(
-                running = composerOwner in compactingSessions,
+                running = renderedOwner in compactingSessions,
                 enabled = compactContextEnabled,
-                onCompact = whileSelected { viewModel.compactChatContext(composerOwner) },
+                onCompact = whileSelected { viewModel.compactChatContext(renderedOwner) },
               )
             } else {
               null
@@ -1075,12 +1078,13 @@ internal fun ChatScreen(
   }
 
   val headerContent: @Composable (() -> Unit) -> Unit = { dismissDetails ->
+    val headerSelection = chatSelection
     ChatHeader(
       onTitleClick =
         if (composerOwnerReady) {
           {
             dismissDetails()
-            if (viewModel.isCurrentChatSelection(composerOwner, selectionGeneration)) chatInfo.show(chatSelection)
+            if (viewModel.isCurrentChatSelection(headerSelection.owner, headerSelection.generation)) chatInfo.show(headerSelection)
           }
         } else {
           null

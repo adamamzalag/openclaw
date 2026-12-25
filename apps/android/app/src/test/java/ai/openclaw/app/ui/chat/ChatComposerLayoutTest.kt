@@ -103,8 +103,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCompositionContext
+import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -511,6 +513,222 @@ class ChatComposerLayoutTest {
       assertEquals(JsonPrimitive("release-1"), payload["expectedSessionId"])
       assertEquals(JsonPrimitive(true), payload["archived"])
       release.complete(Unit)
+    }
+  }
+
+  @Test
+  fun compactKeptFromChatInfoDoesNothingOnceTheChatWasLeftAndReopened() {
+    prefs.gatewayRegistry.upsert(GatewayRegistryEntry(stableId = AndroidScreenshotFixture.gatewayId, kind = GatewayRegistryEntryKind.MANUAL, name = "Test gateway"))
+    prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
+    var composition: CompositionData? = null
+    val model = showChat(viewportHeight = { 640.dp }, onComposition = { composition = it })
+    val chat = model.chatSessionKey.value
+    composeRule.runOnIdle {
+      ReflectionHelpers.getField<MutableStateFlow<Boolean>>(runtime, "_sessionCompactAvailable").value = true
+      runtimeScopes().value = listOf("operator.admin", "operator.read", "operator.write")
+    }
+
+    fun open(key: String) {
+      composeRule.runOnIdle { model.switchChatSession(key, "main") }
+      composeRule.waitUntil { composeRule.runOnIdle { model.chatSessionKey.value == key && !model.chatHistoryLoading.value } }
+      composeRule.waitForIdle()
+    }
+
+    /** Loading this chat brings its fixture run back, and compaction waits for an idle chat. */
+    fun finishRun() {
+      composeRule.runOnIdle {
+        controller.handleGatewayEvent(
+          "agent",
+          """{"sessionKey":"$chat","runId":"android-screenshot-active-run","seq":1,"stream":"lifecycle","data":{"phase":"end"}}""",
+        )
+      }
+      composeRule.waitUntil { model.pendingRunCount.value == 0 }
+    }
+
+    /** The callback itself: a closed sheet already ignores its rows, which would hide a callback that is still live. */
+    fun compactFromInfo(): () -> Unit {
+      finishRun()
+      openChatInfo()
+      composeRule.onNode(hasText("Compact context") and hasClickAction() and hasAnyAncestor(isDialog())).assertIsEnabled()
+      return composeRule.runOnIdle { checkNotNull(checkNotNull(composition).find<ChatInfo>()?.compact).onCompact }
+    }
+
+    withOperatorRequests("sessions.compact") { requests ->
+      val kept = compactFromInfo()
+      val generation = model.chatSelectionGeneration.value
+      open("agent:main:second")
+      open(chat)
+      assertEquals("Leaving and returning are two selections", generation + 2, model.chatSelectionGeneration.value)
+      finishRun()
+      composeRule.runOnIdle { kept() }
+      composeRule.waitForIdle()
+      assertTrue("A retired selection must not compact: $requests", requests.isEmpty())
+
+      val current = compactFromInfo()
+      composeRule.runOnIdle { current() }
+      composeRule.waitUntil { requests.isNotEmpty() }
+      assertEquals(JsonPrimitive(chat), requests.single().second["key"])
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "w800dp-h800dp-mdpi")
+  fun newFolderConfirmedAfterLeavingTheChatMovesNothing() {
+    prefs.gatewayRegistry.upsert(GatewayRegistryEntry(stableId = AndroidScreenshotFixture.gatewayId, kind = GatewayRegistryEntryKind.MANUAL, name = "Test gateway"))
+    prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
+    val restoration = StateRestorationTester(composeRule)
+    val model = showChat(viewportHeight = { 640.dp }, restorationTester = restoration)
+    val chat = model.chatSessionKey.value
+    val other = "agent:main:second"
+    val rows =
+      listOf(
+        ChatSessionEntry(key = chat, updatedAtMs = 2, ownerAgentId = "main", sessionId = "release-1", label = "Release planning"),
+        ChatSessionEntry(key = other, updatedAtMs = 1, ownerAgentId = "main", sessionId = "second-1", label = "Second chat"),
+      )
+
+    fun finishRun() {
+      composeRule.runOnIdle {
+        controller.handleGatewayEvent(
+          "agent",
+          """{"sessionKey":"$chat","runId":"android-screenshot-active-run","seq":1,"stream":"lifecycle","data":{"phase":"end"}}""",
+        )
+      }
+      composeRule.waitUntil { model.pendingRunCount.value == 0 }
+    }
+
+    fun open(key: String) {
+      composeRule.runOnIdle { model.switchChatSession(key, "main") }
+      composeRule.waitUntil { composeRule.runOnIdle { model.chatSessionKey.value == key && !model.chatHistoryLoading.value } }
+      if (key == chat) finishRun()
+      composeRule.waitForIdle()
+    }
+
+    finishRun()
+
+    /** Names a new folder for the open chat and returns the dialog's own confirmation. */
+    fun nameNewFolder(restored: Boolean): () -> Unit {
+      composeRule.runOnIdle {
+        ReflectionHelpers.callInstanceMethod<Unit>(
+          controller,
+          "publishSessions",
+          ClassParameter.from(List::class.java, rows),
+          ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+      }
+      composeRule.waitUntil { model.chatSessions.value.containsAll(rows) }
+      openChatInfo()
+      composeRule.onNode(hasText("Folder") and hasClickAction() and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+      composeRule.onNode(hasText("New folder") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+      composeRule.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextReplacement("Launch")
+      if (restored) restoration.emulateSavedInstanceStateRestore()
+      composeRule.onNode(hasText("Launch") and hasSetTextAction() and hasAnyAncestor(isDialog())).assertIsDisplayed()
+      return composeRule
+        .onNodeWithText("Create")
+        .fetchSemanticsNode()
+        .layoutInfo
+        .getModifierInfo()
+        .firstNotNullOf { info ->
+          var clazz: Class<*>? = info.modifier.javaClass
+          var callback: (() -> Unit)? = null
+          while (clazz != null && callback == null) {
+            @Suppress("UNCHECKED_CAST")
+            callback =
+              clazz.declaredFields
+                .firstOrNull { it.name == "onClick" }
+                ?.apply { isAccessible = true }
+                ?.get(info.modifier) as? (() -> Unit)
+            clazz = clazz.superclass
+          }
+          callback
+        }
+    }
+
+    withOperatorRequests("sessions.groups.create", "sessions.patch") { requests ->
+      for (restored in listOf(false, true)) {
+        val confirm = nameNewFolder(restored)
+        // Same agent and Gateway, so only the selection tells these chats apart.
+        for (next in listOf(other, chat)) {
+          open(next)
+          composeRule.onNode(isDialog()).assertDoesNotExist()
+          composeRule.runOnIdle { confirm() }
+          composeRule.waitForIdle()
+          assertTrue("A retired selection must not move (restored=$restored, open=$next): $requests", requests.isEmpty())
+        }
+      }
+
+      val confirm = nameNewFolder(restored = true)
+      composeRule.runOnIdle { confirm() }
+      composeRule.waitUntil(5_000) { requests.size == 2 }
+      assertEquals(listOf("sessions.groups.create", "sessions.patch"), requests.map { it.first })
+      val move = requests.last().second
+      assertEquals(JsonPrimitive(chat), move["key"])
+      assertEquals(JsonPrimitive("release-1"), move["expectedSessionId"])
+      assertEquals(JsonPrimitive("Launch"), move["category"])
+    }
+  }
+
+  private fun openChatInfo() {
+    composeRule.onNode(SemanticsMatcher("opens Chat info") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Chat info" }).performClick()
+    composeRule.onNode(hasText("Chat info") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+  }
+
+  /** The latest value of this type that the composition holds. */
+  private inline fun <reified T : Any> CompositionData.find(): T? {
+    val pending = ArrayDeque<CompositionData>(listOf(this))
+    while (pending.isNotEmpty()) {
+      for (group in pending.removeFirst().compositionGroups) {
+        group.data.firstNotNullOfOrNull { it as? T }?.let { return it }
+        pending.add(group)
+      }
+    }
+    return null
+  }
+
+  /** Grants this connection [methods], recording and answering them; every other request still reaches the fixture. */
+  private fun withOperatorRequests(
+    vararg methods: String,
+    assertions: (ConcurrentLinkedQueue<Pair<String, JsonObject>>) -> Unit,
+  ) {
+    val requests = ConcurrentLinkedQueue<Pair<String, JsonObject>>()
+    val folders = ConcurrentLinkedQueue<String>()
+    val field = ChatController::class.java.getDeclaredField("captureRequestLease").apply { isAccessible = true }
+
+    @Suppress("UNCHECKED_CAST")
+    val original = field.get(controller) as (ChatCacheScope?) -> GatewaySession.RequestLease?
+    val capture: (ChatCacheScope?) -> GatewaySession.RequestLease? = { scope ->
+      original(scope)?.let { lease ->
+        GatewaySession.RequestLease(
+          endpointStableId = lease.endpointStableId,
+          isCurrentImpl = lease::isCurrent,
+          commitIfCurrentImpl = lease::commitIfCurrent,
+          advertisedMethods = methods.toSet() + "sessions.groups.list",
+          operatorScopes = listOf("operator.admin", "operator.read", "operator.write"),
+        ) { method, params, timeout, withEnqueue ->
+          when (method) {
+            in methods -> {
+              val payload = Json.parseToJsonElement(checkNotNull(params)).jsonObject
+              withEnqueue { requests.add(method to payload) }
+              payload["name"]?.let { folders.add(it.jsonPrimitive.content) }
+              """{"ok":true,"compacted":true}"""
+            }
+
+            "sessions.groups.list" -> {
+              withEnqueue {}
+              buildJsonObject { put("groups", JsonArray(folders.map { buildJsonObject { put("name", JsonPrimitive(it)) } })) }.toString()
+            }
+
+            else -> {
+              lease.request(method, params, timeout, withEnqueue)
+            }
+          }
+        }
+      }
+    }
+    try {
+      field.set(controller, capture)
+      assertions(requests)
+    } finally {
+      field.set(controller, original)
     }
   }
 
@@ -7002,6 +7220,7 @@ class ChatComposerLayoutTest {
     restorationTester: StateRestorationTester? = null,
     scene: AndroidScreenshotScene = AndroidScreenshotScene.Chat,
     savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    onComposition: (CompositionData) -> Unit = {},
   ): MainViewModel {
     val viewModel = MainViewModel(app, prefs, savedStateHandle)
     viewModelStore.put("chat", viewModel)
@@ -7011,6 +7230,8 @@ class ChatComposerLayoutTest {
       if (!chatVisible()) return@setContent
       val currentActivity = requireNotNull(LocalActivity.current)
       SideEffect { chatActivity = currentActivity }
+      val composition = currentComposer.compositionData
+      SideEffect { onComposition(composition) }
       if (scene == AndroidScreenshotScene.Branches) {
         val rootContext = rememberCompositionContext()
         val rootView = LocalView.current

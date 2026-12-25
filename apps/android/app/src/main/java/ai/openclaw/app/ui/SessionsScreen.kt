@@ -472,6 +472,7 @@ internal fun SessionsScreen(
             ChatSessionPatch(
               key = session.key,
               ownerAgentId = session.ownerAgentId,
+              expectedSessionId = session.sessionId,
               label = label.takeIf(String::isNotEmpty),
               clearLabel = label.isEmpty(),
             ),

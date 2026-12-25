@@ -1,6 +1,7 @@
 package ai.openclaw.app.ui.sessions
 
 import ai.openclaw.app.MainViewModel
+import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.FolderEdit
 import ai.openclaw.app.chat.FolderOwner
@@ -66,8 +67,20 @@ private sealed interface FolderDialog {
   ) : FolderDialog
 }
 
-private fun folderDialogSaver(owner: FolderOwner): Saver<FolderDialog?, ArrayList<String>> {
-  val identity = listOf(owner.gatewayId.orEmpty(), owner.epoch.toString(), owner.agentId.orEmpty())
+private fun folderDialogSaver(
+  owner: FolderOwner,
+  chatSelection: ChatSelection?,
+): Saver<FolderDialog?, ArrayList<String>> {
+  val identity =
+    listOf(
+      owner.gatewayId.orEmpty(),
+      owner.epoch.toString(),
+      owner.agentId.orEmpty(),
+      chatSelection?.owner?.gatewayStableId.orEmpty(),
+      chatSelection?.owner?.agentId.orEmpty(),
+      chatSelection?.owner?.sessionKey.orEmpty(),
+      chatSelection?.generation?.toString().orEmpty(),
+    )
   return Saver(
     save = {
       val fields =
@@ -103,6 +116,7 @@ internal class SessionFolderActions(
 internal fun sessionFolderActions(
   viewModel: MainViewModel,
   onOpenChat: () -> Unit,
+  chatSelection: ChatSelection? = null,
 ): SessionFolderActions {
   val gateway by viewModel.activeGatewayStableId.collectAsState()
   val epoch by viewModel.gatewayCatalogRevision.collectAsState()
@@ -112,12 +126,13 @@ internal fun sessionFolderActions(
   val sessions by viewModel.chatSessions.collectAsState()
   val owner = FolderOwner(gateway, epoch, agent ?: defaultAgent)
   val names = (catalog.orderedNames + sessions.mapNotNull { it.category?.trim()?.takeIf(String::isNotEmpty) }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)).distinct()
-  val saver = remember(owner) { folderDialogSaver(owner) }
-  var dialog by rememberSaveable(owner, stateSaver = saver) { mutableStateOf<FolderDialog?>(null) }
+  val saver = remember(owner, chatSelection) { folderDialogSaver(owner, chatSelection) }
+  var dialog by rememberSaveable(owner, chatSelection, stateSaver = saver) { mutableStateOf<FolderDialog?>(null) }
   val sheets = rememberClawSheetRequests<FolderSheet>()
-  return key(owner) {
+  return key(owner, chatSelection) {
     fun submit(edit: FolderEdit) {
       dialog = null
+      if (chatSelection != null && !viewModel.isCurrentChatSelection(chatSelection.owner, chatSelection.generation)) return
       viewModel.editFolder(owner, edit, onOpenChat)
     }
     when (val target = sheets.shown?.takeIf { it.owner == owner }) {
