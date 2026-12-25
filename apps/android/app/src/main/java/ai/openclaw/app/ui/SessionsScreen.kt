@@ -213,7 +213,7 @@ internal fun SessionsScreen(
     remember(activeGatewayStableId, gatewayCatalogRevision, chatOwnerAgentId ?: defaultAgentId, options, searchState.query, collapsedSessionKeys) { arrayOfNulls<ShownThreads>(1) }
   val showEmptyFolders = filter == SessionFilter.Recent && searchState.query.isEmpty()
   val shown =
-    lastShown[0]?.takeIf { holdArrangement && filter == SessionFilter.Recent && it.sections.isNotEmpty() }
+    lastShown[0]?.takeIf { holdArrangement && it.sections.isNotEmpty() }
       ?: ShownThreads(
         sections =
           buildSessionTreeSections(

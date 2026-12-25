@@ -300,6 +300,98 @@ class SessionsLayoutAccessibilityTest : ThreadsScreenTestBase() {
     }
 
   @Test
+  fun filteredListsAlsoHoldRowGeometryWhileTouched() =
+    withThreads { _, model, runtime ->
+      val publish = rosterPublisher(model, runtime)
+      // Automations in Compact layout: an idle automation turning failed above a touched row must not shift it.
+      composeRule.onNodeWithContentDescription("Filter and sort").performClick()
+      composeRule.onNodeWithText("Compact").performClick().assertIsSelected()
+      composeRule.onNodeWithText("Done").performClick()
+      composeRule.runOnIdle {
+        model.setSessionViewOptions(SessionViewOptions(status = SessionFilter.Automations))
+      }
+      val open = """{"key":"agent:main:node-screenshot","agentId":"main","label":"Open chat","updatedAt":3}"""
+      val cronTop = """{"key":"agent:main:cron:top","agentId":"main","label":"Nightly sync","updatedAt":2}"""
+      val cronBottom = """{"key":"agent:main:cron:bottom","agentId":"main","label":"Weekly report","updatedAt":1}"""
+      publish("$open,$cronTop,$cronBottom")
+      val bottomBefore =
+        composeRule
+          .onNodeWithText("Weekly report")
+          .assertIsDisplayed()
+          .fetchSemanticsNode()
+          .boundsInRoot
+      composeRule.onRoot().performTouchInput { down(Offset(centerX, bottomBefore.center.y)) }
+      publish(
+        """$open,{"key":"agent:main:cron:top","agentId":"main","label":"Nightly sync","updatedAt":2,"status":"failed","unread":true},$cronBottom""",
+      )
+      composeRule.waitUntil {
+        composeRule.runOnIdle {
+          model.chatSessions.value
+            .firstOrNull { it.key == "agent:main:cron:top" }
+            ?.status == "failed"
+        }
+      }
+      assertEquals(
+        "Automations row above the finger must not shift the touched row",
+        bottomBefore,
+        composeRule
+          .onNodeWithText("Weekly report")
+          .assertIsDisplayed()
+          .fetchSemanticsNode()
+          .boundsInRoot,
+      )
+      composeRule.onRoot().performTouchInput { cancel() }
+      composeRule.onNodeWithText("Failed").assertIsDisplayed()
+      val bottomAfter =
+        composeRule
+          .onNodeWithText("Weekly report")
+          .assertIsDisplayed()
+          .fetchSemanticsNode()
+          .boundsInRoot
+      assertTrue(
+        "Releasing lets the failed row above expand from $bottomBefore to $bottomAfter",
+        bottomAfter.top > bottomBefore.top,
+      )
+
+      // Snoozed list: a thread waking up mid-gesture stays put until release, then disappears cleanly.
+      composeRule.runOnIdle {
+        model.setSessionViewOptions(SessionViewOptions(status = SessionFilter.Snoozed))
+      }
+      val future = Long.MAX_VALUE / 2
+      val waking = """{"key":"agent:main:waking","agentId":"main","label":"Waking chat","updatedAt":2,"snoozedUntil":$future}"""
+      val stillSnoozed = """{"key":"agent:main:asleep","agentId":"main","label":"Still snoozed","updatedAt":1,"snoozedUntil":$future}"""
+      publish("$open,$waking,$stillSnoozed")
+      val asleepBefore =
+        composeRule
+          .onNodeWithText("Still snoozed")
+          .assertIsDisplayed()
+          .fetchSemanticsNode()
+          .boundsInRoot
+      composeRule.onRoot().performTouchInput { down(Offset(centerX, asleepBefore.center.y)) }
+      publish("""$open,{"key":"agent:main:waking","agentId":"main","label":"Waking chat","updatedAt":2},$stillSnoozed""")
+      composeRule.waitUntil {
+        composeRule.runOnIdle {
+          model.chatSessions.value
+            .firstOrNull { it.key == "agent:main:waking" }
+            ?.snoozedUntil == null
+        }
+      }
+      composeRule.onNodeWithText("Waking chat").assertIsDisplayed()
+      assertEquals(
+        "Snoozed thread waking mid-gesture must not shift the touched row",
+        asleepBefore,
+        composeRule
+          .onNodeWithText("Still snoozed")
+          .assertIsDisplayed()
+          .fetchSemanticsNode()
+          .boundsInRoot,
+      )
+      composeRule.onRoot().performTouchInput { cancel() }
+      composeRule.onNodeWithText("Waking chat").assertDoesNotExist()
+      composeRule.onNodeWithText("Still snoozed").assertIsDisplayed()
+    }
+
+  @Test
   fun groupingByNoneStaysFlatAndStillHoldsWhileTouched() =
     withThreads { _, model, runtime ->
       val publish = rosterPublisher(model, runtime)
