@@ -183,6 +183,8 @@ internal class ChatReaderNavigation(
     val viewport = listState?.layoutInfo?.viewportSize ?: return contentHeight
     return chatRevealHeight(contentHeight, viewport.height, anchors.dockInset)
   }
+
+  fun dockInset(): Int = anchors.dockInset
 }
 
 internal class ChatReaderAction(
@@ -203,6 +205,8 @@ internal class ChatReaderAction(
   }
 
   fun revealHeight(contentHeight: Int): Int = navigation.revealHeight(contentHeight)
+
+  fun dockInset(): Int = navigation.dockInset()
 }
 
 internal val LocalChatReaderNavigation = staticCompositionLocalOf<ChatReaderNavigation?> { null }

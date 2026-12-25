@@ -809,7 +809,7 @@ fun ChatCodeBlock(
                 // satisfy a short scroll parent while leaving the last line clipped.
                 val terminal = layout.visibleItemsInfo.first { it.index == ranges.size }
                 val top = terminal.offset.toFloat()
-                requester.bringIntoView(Rect(0f, top, layout.viewportSize.width.toFloat(), top + terminal.size))
+                requester.bringIntoView(Rect(0f, top, layout.viewportSize.width.toFloat(), top + terminal.size + action.dockInset()))
               }
             }) { Text(nativeString("End of code")) }
           }

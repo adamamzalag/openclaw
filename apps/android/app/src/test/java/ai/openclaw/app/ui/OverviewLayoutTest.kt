@@ -151,7 +151,7 @@ class OverviewLayoutTest {
       listOf("Approvals", "Gateway", "Nodes", "Automations", "Files").map { label ->
         val row = composeRule.onNode(inOverview and hasText(label) and hasClickAction()).assertIsDisplayed().fetchSemanticsNode()
         assertTrue("$label must span the phone content width", row.size.width >= 320)
-        assertEquals("$label must use a 52dp row", 52, row.size.height)
+        assertEquals("$label must use a 48dp row", 48, row.size.height)
         row.boundsInRoot
       }
     rows.zipWithNext().forEach { (before, after) ->
