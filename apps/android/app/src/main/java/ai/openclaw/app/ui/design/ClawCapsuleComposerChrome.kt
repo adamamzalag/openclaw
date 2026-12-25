@@ -1,132 +1,109 @@
 package ai.openclaw.app.ui.design
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
-import androidx.compose.ui.util.lerp
-
-private const val ComposerDropEnd = 0.5f
 
 @Composable
 internal fun ClawCapsuleComposerChrome(
-  expanded: Boolean,
   leading: @Composable () -> Unit,
   trailing: @Composable () -> Unit,
   modifier: Modifier = Modifier,
   options: @Composable () -> Unit = {},
+  details: (@Composable () -> Unit)? = null,
   field: @Composable () -> Unit,
 ) {
-  val progress by animateFloatAsState(
-    targetValue = if (expanded) 1f else 0f,
-    animationSpec = rememberClawMotionSpec(ClawMotion.ExpandDurationMs),
-  )
-  val drop = (progress / ComposerDropEnd).coerceIn(0f, 1f)
-  val reveal = ((progress - ComposerDropEnd) / (1f - ComposerDropEnd)).coerceIn(0f, 1f)
-  val shape = RoundedCornerShape(lerp(27.dp, ClawTheme.radii.sheetV3, progress))
-  Layout(
-    contents =
-      listOf(
-        { ComposerSlot { leading() } },
-        { ComposerSlot(propagateMinConstraints = true) { field() } },
-        { ComposerSlot { trailing() } },
-        {
-          ComposerSlot(Modifier.graphicsLayer { alpha = reveal }) {
-            if (reveal > 0f) options()
-          }
-        },
-      ),
-    modifier =
-      modifier
-        .fillMaxWidth()
-        .clip(shape)
-        .background(ClawTheme.colors.surface)
-        .border(1.dp, ClawTheme.colors.hairlineStrong, shape),
-  ) { (leadingSlot, fieldSlot, trailingSlot, optionSlot), constraints ->
-    val width = constraints.maxWidth
-    val inset = 3.dp.roundToPx()
-    val fieldInset = 14.dp.roundToPx()
-    val fieldTop = 13.dp.roundToPx()
-    val fieldGap = 5.dp.roundToPx()
-
-    val controls = Constraints(maxWidth = (width - 2 * inset).coerceAtLeast(0))
-    val leadingItem = leadingSlot.single().measure(controls)
-    val trailingItem = trailingSlot.single().measure(controls)
-    val between = (controls.maxWidth - leadingItem.width - trailingItem.width).coerceAtLeast(0)
-    val optionItem = optionSlot.single().measure(Constraints(maxWidth = between))
-    val controlHeight = maxOf(48.dp.roundToPx(), leadingItem.height, trailingItem.height, optionItem.height)
-
-    val fieldWidth = lerp(between, (width - 2 * fieldInset).coerceAtLeast(0), reveal)
-    val chromeHeight = lerp(2 * inset, fieldTop + fieldGap + controlHeight + inset, drop)
-    val fieldMaxHeight =
-      if (constraints.hasBoundedHeight) (constraints.maxHeight - chromeHeight).coerceAtLeast(0) else Constraints.Infinity
-    val fieldItem =
-      fieldSlot.single().measure(Constraints(minWidth = fieldWidth, maxWidth = fieldWidth, maxHeight = fieldMaxHeight))
-
-    val restingHeight = maxOf(54.dp.roundToPx(), maxOf(fieldItem.height, controlHeight) + 2 * inset)
-    val openHeight = fieldTop + fieldItem.height + fieldGap + controlHeight + inset
-    val height = constraints.constrainHeight(lerp(restingHeight, openHeight, drop))
-    val controlTop = height - inset - controlHeight
-
-    layout(width, height) {
-      leadingItem.placeRelative(inset, controlTop + (controlHeight - leadingItem.height) / 2)
-      optionItem.placeRelative(inset + leadingItem.width, controlTop + (controlHeight - optionItem.height) / 2)
-      trailingItem.placeRelative(width - inset - trailingItem.width, controlTop + (controlHeight - trailingItem.height) / 2)
-      fieldItem.placeRelative(
-        lerp(inset + leadingItem.width, fieldInset, reveal),
-        lerp((restingHeight - fieldItem.height) / 2, fieldTop, drop),
-      )
+  val colors = ClawTheme.colors
+  Surface(
+    modifier = modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(24.dp),
+    color = colors.surface,
+    contentColor = colors.text,
+    border = BorderStroke(1.dp, colors.hairlineStrong),
+    shadowElevation = if (colors.isDark) 0.dp else 3.dp,
+  ) {
+    Box {
+      Column {
+        Box(
+          Modifier
+            .weight(1f, fill = false)
+            .fillMaxWidth()
+            .padding(start = 14.dp, end = if (details == null) 14.dp else 48.dp, top = 12.dp, bottom = 8.dp),
+          propagateMinConstraints = true,
+        ) {
+          field()
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(start = 3.dp, end = 3.dp, bottom = 1.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          leading()
+          Box(Modifier.weight(1f)) { options() }
+          trailing()
+        }
+      }
+      if (details != null) Box(Modifier.align(Alignment.TopEnd)) { details() }
     }
   }
 }
 
 @Composable
-private fun ComposerSlot(
+internal fun ClawFloatingPill(
   modifier: Modifier = Modifier,
-  propagateMinConstraints: Boolean = false,
-  content: @Composable () -> Unit,
+  contentColor: Color = ClawTheme.colors.text,
+  content: @Composable RowScope.() -> Unit,
 ) {
-  Box(modifier = modifier, propagateMinConstraints = propagateMinConstraints) {
-    CompositionLocalProvider(LocalContentColor provides ClawTheme.colors.text, content = content)
+  val colors = ClawTheme.colors
+  Box(modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp), contentAlignment = Alignment.Center) {
+    Surface(
+      color = colors.surface,
+      contentColor = contentColor,
+      shape = CircleShape,
+      border = BorderStroke(1.dp, colors.hairline),
+      shadowElevation = if (colors.isDark) 0.dp else 1.5.dp,
+    ) {
+      Row(
+        modifier = Modifier.heightIn(min = ClawTheme.spacing.control).padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        content = content,
+      )
+    }
   }
 }
 
@@ -171,8 +148,7 @@ internal fun ClawActivityPillStrip(
 internal fun ActivityPill(pill: ClawActivityPill) {
   val colors = ClawTheme.colors
   val interactionSource = remember { MutableInteractionSource() }
-  ClawPillFrame(
-    interactionSource = interactionSource,
+  ClawFloatingPill(
     modifier =
       Modifier.clickable(
         interactionSource = interactionSource,
@@ -180,9 +156,7 @@ internal fun ActivityPill(pill: ClawActivityPill) {
         role = Role.Button,
         onClick = pill.onClick,
       ),
-    color = colors.canvas,
     contentColor = colors.textMuted,
-    borderColor = colors.hairlineStrongOn(colors.canvas),
   ) {
     if (pill.working) {
       CircularProgressIndicator(
@@ -212,10 +186,8 @@ internal fun ClawJumpToLatestPill(
     enter = fadeIn(rememberClawMotionSpec(ClawMotion.ExpandDurationMs)),
     exit = fadeOut(rememberClawMotionSpec(ClawMotion.ExpandDurationMs)),
   ) {
-    val colors = ClawTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
-    ClawPillFrame(
-      interactionSource = interactionSource,
+    ClawFloatingPill(
       modifier =
         Modifier
           .clickable(
@@ -224,8 +196,6 @@ internal fun ClawJumpToLatestPill(
             role = Role.Button,
             onClick = onClick,
           ).semantics { this.contentDescription = contentDescription },
-      color = colors.surfaceRaised,
-      borderColor = colors.hairlineStrongOn(colors.canvas),
     ) {
       ClawIcon(ClawIcons.ArrowDown, contentDescription = null, size = 16.dp)
       if (label != null) Text(text = label, style = ClawTheme.type.sectionQuiet.tabularNumerals(), maxLines = 1)

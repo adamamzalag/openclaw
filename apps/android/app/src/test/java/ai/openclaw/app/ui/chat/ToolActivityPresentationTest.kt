@@ -10,6 +10,15 @@ import org.junit.Test
 
 class ToolActivityPresentationTest {
   @Test
+  fun collapsedFailureNeverListsPreparedTitles() {
+    val context = "Read session history ×12, Sessions ×2, Exec ×14"
+    val failure = FailedToolGroupHeader("9 tools failed", context)
+    assertEquals("9 tools failed", failure.summary(expanded = false))
+    assertEquals("9 tools failed · $context", failure.summary(expanded = true))
+    assertEquals("Failed — Read", FailedToolGroupHeader("Failed — Read", null).summary(expanded = true))
+  }
+
+  @Test
   fun `summaries consume prepared titles and outcomes instead of tool names`() {
     val quiet =
       ai.openclaw.app.chat

@@ -5,11 +5,13 @@ import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.AppAlertDialog
 import ai.openclaw.app.ui.design.ClawActionSheet
+import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIconButton
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawSheetAction
 import ai.openclaw.app.ui.design.ClawSheetController
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.captionColor
 import ai.openclaw.app.ui.design.rememberClawSheetController
 import android.app.Activity
 import android.content.ClipData
@@ -20,6 +22,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.widget.TextView
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +30,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,11 +45,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.flow.first
@@ -61,6 +71,59 @@ internal fun quoteChatMessage(text: String): String {
       .lineSequence()
       .joinToString("\n") { line -> if (line.isEmpty()) ">" else "> $line" }
   return nativeString("\$quoted\n\n", quoted)
+}
+
+@Composable
+internal fun ChatAssistantFooter(
+  agentName: String,
+  timestampMs: Long?,
+  metadata: List<Pair<String, String>>,
+  text: String,
+  onReply: (String) -> Unit,
+  onToggleListen: (() -> Unit)?,
+  listenActive: Boolean,
+  onAddReaction: (() -> Unit)?,
+) {
+  val context = LocalContext.current
+  val tint = ClawTheme.colors.captionColor
+
+  @Composable
+  fun action(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+  ) {
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+      ClawIcon(icon, contentDescription = label, size = 16.dp, tint = tint)
+    }
+  }
+
+  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Text(
+      text = agentName,
+      modifier = Modifier.weight(1f, fill = false),
+      style = ClawTheme.type.caption,
+      color = tint,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+    if (timestampMs != null) {
+      Box(Modifier.padding(horizontal = 5.dp).size(2.dp).background(tint, CircleShape))
+      ChatMessageTimestamp(timestampMs, metadata, relative = true)
+    }
+    if (text.isNotBlank()) {
+      action(nativeString("Reply"), ClawIcons.Reply) { onReply(quoteChatMessage(text)) }
+      action(nativeString("Copy"), ClawIcons.Copy) { copyChatText(context, text) }
+      if (onToggleListen != null) {
+        if (listenActive) {
+          action(nativeString("Stop"), ClawIcons.Stop, onToggleListen)
+        } else {
+          action(nativeString("Listen"), ClawIcons.Volume, onToggleListen)
+        }
+      }
+    }
+    if (onAddReaction != null) action(nativeString("Add reaction"), ClawIcons.Smile, onAddReaction)
+  }
 }
 
 /** Long-press message actions shared by the full Chat tab and compact chat sheet. */
@@ -85,6 +148,7 @@ internal fun ChatMessageActionHost(
   }
 
   val context = LocalContext.current
+  val launchSheet = rememberChatSheetLauncher()
   var actionsOpen by remember { mutableStateOf(false) }
   var selectText by remember { mutableStateOf(false) }
 
@@ -92,7 +156,7 @@ internal fun ChatMessageActionHost(
     modifier =
       modifier.combinedClickable(
         onClick = {},
-        onLongClick = { actionsOpen = true },
+        onLongClick = { launchSheet { actionsOpen = true } },
         onLongClickLabel = nativeString("Message actions"),
       ),
   ) {

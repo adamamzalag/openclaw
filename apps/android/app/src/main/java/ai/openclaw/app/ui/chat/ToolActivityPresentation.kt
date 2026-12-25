@@ -46,7 +46,9 @@ private fun preparedToolTitles(tools: List<ChatToolActivity>): String? {
 internal data class FailedToolGroupHeader(
   val label: String,
   val context: String?,
-)
+) {
+  fun summary(expanded: Boolean): String = if (expanded) listOfNotNull(label, context).joinToString(" · ") else label
+}
 
 /** Names the visible failure, adding prepared titles only when they say something the label does not. */
 internal fun failedToolGroupHeader(tools: List<ChatToolActivity>): FailedToolGroupHeader? {

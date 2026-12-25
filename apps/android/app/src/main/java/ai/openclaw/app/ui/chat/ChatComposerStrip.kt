@@ -6,9 +6,9 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ActivityPill
 import ai.openclaw.app.ui.design.ClawActivityPill
 import ai.openclaw.app.ui.design.ClawActivityPillStrip
+import ai.openclaw.app.ui.design.ClawFloatingPill
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
-import ai.openclaw.app.ui.design.ClawPillFrame
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.fill
@@ -123,12 +123,8 @@ private fun StatusPill(
   listening: Boolean = false,
   detail: String = "",
 ) {
-  val canvas = ClawTheme.colors.canvas
-  ClawPillFrame(
-    interactionSource = remember { MutableInteractionSource() },
-    color = canvas,
-    contentColor = ClawTheme.colors.captionColorOn(canvas),
-    borderColor = ClawTheme.colors.hairlineStrongOn(canvas),
+  ClawFloatingPill(
+    contentColor = ClawTheme.colors.captionColorOn(ClawTheme.colors.surface),
   ) {
     ChatComposerActivityRow(label, listening)
     if (detail.isNotEmpty()) {
@@ -293,17 +289,13 @@ private fun ProgressPill(
   onToggle: () -> Unit,
 ) {
   val progress = progressPosition(card, hasActiveRun)
-  val canvas = ClawTheme.colors.canvas
   val interactionSource = remember { MutableInteractionSource() }
-  ClawPillFrame(
-    interactionSource = interactionSource,
+  ClawFloatingPill(
     modifier =
       Modifier
         .testTag("chat-progress-pill")
         .clickable(interactionSource = interactionSource, indication = null, role = Role.Button, onClick = onToggle),
-    color = canvas,
-    contentColor = ClawTheme.colors.captionColorOn(canvas),
-    borderColor = ClawTheme.colors.hairlineStrongOn(canvas),
+    contentColor = ClawTheme.colors.captionColorOn(ClawTheme.colors.surface),
   ) {
     when {
       progress.complete -> ClawIcon(ClawIcons.Check, contentDescription = nativeString("Completed"), tint = ClawTheme.colors.success, size = 14.dp)

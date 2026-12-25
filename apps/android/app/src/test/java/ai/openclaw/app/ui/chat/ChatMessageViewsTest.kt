@@ -43,6 +43,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -346,7 +347,10 @@ class ChatMessageViewsTest {
       assertTrue(SemanticsActions.OnLongClick in semantics)
     }
     composeRule.onAllNodesWithText("You", useUnmergedTree = true).assertCountEquals(0)
-    composeRule.onAllNodesWithText("OpenClaw", useUnmergedTree = true).assertCountEquals(0)
+    composeRule.onAllNodesWithText("OpenClaw", useUnmergedTree = true).assertCountEquals(1)
+    composeRule.onAllNodesWithContentDescription("Reply").assertCountEquals(1)
+    composeRule.onAllNodesWithContentDescription("Copy").assertCountEquals(1)
+    composeRule.onAllNodesWithContentDescription("Listen").assertCountEquals(1)
     composeRule.onAllNodesWithText("Spoofed sender", useUnmergedTree = true).assertCountEquals(0)
     composeRule.onAllNodesWithText("System", useUnmergedTree = true).assertCountEquals(1)
     composeRule.onAllNodesWithText("OpenClaw · Live", useUnmergedTree = true).assertCountEquals(1)

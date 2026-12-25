@@ -79,6 +79,7 @@ import ai.openclaw.app.ui.ExecApprovalCard
 import ai.openclaw.app.ui.ProviderSignInDialog
 import ai.openclaw.app.ui.SessionManagementAction
 import ai.openclaw.app.ui.SessionManagementDialogs
+import ai.openclaw.app.ui.SessionManagementState
 import ai.openclaw.app.ui.TabletopPaneBounds
 import ai.openclaw.app.ui.alertsMuted
 import ai.openclaw.app.ui.copyGatewayDiagnosticsReport
@@ -96,16 +97,19 @@ import ai.openclaw.app.ui.design.ClawReveal
 import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawSheetAction
 import ai.openclaw.app.ui.design.ClawSheetContainer
+import ai.openclaw.app.ui.design.ClawSheetController
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.LocalClawSheetOnCancel
 import ai.openclaw.app.ui.design.ProviderBrandIcon
 import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.captionColor
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.clawSwitchColors
 import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.hairline
+import ai.openclaw.app.ui.design.isDark
 import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawSheetController
-import ai.openclaw.app.ui.design.rememberClawSheetRequests
 import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.design.statusColorOn
 import ai.openclaw.app.ui.foldAwareSheet
@@ -207,13 +211,11 @@ import androidx.compose.runtime.saveable.autoSaver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -225,15 +227,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -713,23 +714,29 @@ internal fun ChatScreen(
       settingsMutationPending = viewModel.chatSessionKey.value in viewModel.chatPendingSessionSettingsKeys.value,
     )
 
+  val chatSelection = ChatSelection(composerOwner, selectionGeneration)
+  val sheetFocus = remember { ChatSheetFocus() }
+  val openSheet = rememberChatSheetLauncher(sheetFocus) { viewModel.isCurrentChatSelection(chatSelection.owner, chatSelection.generation) }
   val modelPicker =
-    rememberChatPicker(viewModel) {
+    rememberChatPicker(viewModel, chatSelection) {
       viewModel.gatewayConnectionDisplay.value.isConnected && operatorScopesAllowWrite(viewModel.operatorScopes.value)
     }
   val contextPicker =
-    rememberChatPicker(viewModel) {
+    rememberChatPicker(viewModel, chatSelection) {
       viewModel.gatewayConnectionDisplay.value.isConnected && operatorScopesAllowRead(viewModel.operatorScopes.value)
     }
-  var modelPickerPage by remember { mutableStateOf(ChatComposerPickerPage.Models) }
+  var modelPickerPage by remember(chatSelection) { mutableStateOf(ChatComposerPickerPage.Models) }
 
-  fun openComposerPicker(page: ChatComposerPickerPage) {
+  fun openComposerPicker(
+    page: ChatComposerPickerPage,
+    parent: ChatSheetParent = ChatSheetParent.None,
+  ) {
     val previous = modelPicker.visible
-    modelPicker.open(composerOwner, sessionKey)
+    modelPicker.open(composerOwner, sessionKey, parent)
     if (modelPicker.visible !== previous) modelPickerPage = page
   }
 
-  val effortPicker = rememberChatPicker(viewModel) { expected -> canChangeThinking() || canChangeFastMode(expected) }
+  val effortPicker = rememberChatPicker(viewModel, chatSelection) { expected -> canChangeThinking() || canChangeFastMode(expected) }
   var effortPreview by remember(
     effortPicker.visible,
     composerOwner,
@@ -739,9 +746,9 @@ internal fun ChatScreen(
     thinkingLevelSelection.options,
     canWriteSessionSettings,
   ) { mutableStateOf<String?>(null) }
-  val reviewDiff = rememberChatPicker(viewModel)
-  val attachmentPicker = rememberChatPicker(viewModel)
-  val branchPicker = rememberChatPicker(viewModel)
+  val reviewDiff = rememberChatPicker(viewModel, chatSelection)
+  val attachmentPicker = rememberChatPicker(viewModel, chatSelection)
+  val branchPicker = rememberChatPicker(viewModel, chatSelection)
   var branchOpening by remember(branchPicker) { mutableStateOf<ChatBranchOpening?>(null) }
 
   fun isCurrentBranchOpening(opening: ChatBranchOpening): Boolean {
@@ -754,12 +761,13 @@ internal fun ChatScreen(
   }
 
   val pickers = listOf(modelPicker, contextPicker, effortPicker, reviewDiff, branchPicker, attachmentPicker)
-  rememberWindowDisplayFeatureState { publication -> pickers.forEach { it.publishFeatures(publication) } }
+  val displayFeatures by rememberWindowDisplayFeatureState { publication -> pickers.forEach { it.publishFeatures(publication) } }
   SideEffect {
     pickers.forEach { it.refreshTarget() }
     branchOpening?.let { isCurrentBranchOpening(it) }
   }
   DisposableEffect(pickers) {
+    pickers.forEach { it.publishFeatures(displayFeatures) }
     onDispose { pickers.forEach { it.dispose() } }
   }
   var detailsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -995,12 +1003,30 @@ internal fun ChatScreen(
       composerOwnerReady && !sessionCreating && !gatewayOffline && !it.sessionId.isNullOrBlank() &&
         operatorScopesAllowSessionWrite(operatorScopes, it.sharingRole)
     }
-  val chatSelection = ChatSelection(composerOwner, selectionGeneration)
-  // Keyed by the selection, so a folder picker never outlives the chat it was opened for.
-  val folders = key(chatSelection) { sessionFolderActions(viewModel, onOpenChat = {}, chatSelection = chatSelection) }
-  val sessionManagement = rememberSessionManagement(viewModel, listOfNotNull(managedSession), chatSelection, onMoveToFolder = folders.pick)
-  SessionManagementDialogs(sessionManagement)
-  val chatInfo = rememberClawSheetRequests<ChatSelection>()
+  val chatInfo = key(chatSelection) { rememberClawSheetController() }
+  val actions = key(chatSelection) { rememberClawSheetController() }
+  val voiceOptions = key(chatSelection) { rememberClawSheetController() }
+
+  fun restore(parent: ChatSheetParent) {
+    if (parent == ChatSheetParent.None) return
+    openSheet {
+      when (parent) {
+        ChatSheetParent.ChatInfo -> chatInfo.open()
+        ChatSheetParent.ChatActions -> actions.open()
+        ChatSheetParent.Attachments -> attachmentPicker.open(composerOwner, sessionKey)
+        ChatSheetParent.None -> Unit
+      }
+    }
+  }
+
+  var sessionParent by remember(chatSelection) { mutableStateOf(ChatSheetParent.None) }
+  lateinit var sessionManagement: SessionManagementState
+  val parent = sessionParent
+  CompositionLocalProvider(LocalClawSheetOnCancel provides { restore(parent) }) {
+    val folders = key(chatSelection) { sessionFolderActions(viewModel, onOpenChat = {}, chatSelection = chatSelection) }
+    sessionManagement = rememberSessionManagement(viewModel, listOfNotNull(managedSession), chatSelection, onMoveToFolder = folders.pick)
+    SessionManagementDialogs(sessionManagement)
+  }
 
   val swarmSheet = key(chatSelection) { rememberClawSheetController() }
   if (swarmSheet.isOpen && swarmGroups.isNotEmpty()) {
@@ -1014,12 +1040,12 @@ internal fun ChatScreen(
         if (activeSession?.parentSessionKey != null || activeSession?.spawnedBy != null || activeSession?.peerKind != null) {
           add(
             ClawActivityPill("reply", activeSessionTitle, ClawIcons.Reply) {
-              if (viewModel.isCurrentChatSelection(chatSelection.owner, chatSelection.generation)) chatInfo.show(chatSelection)
+              restore(ChatSheetParent.ChatInfo)
             },
           )
         }
         swarmGroups.forEach { group ->
-          add(ClawActivityPill("swarm:${group.groupId}", group.label, ClawIcons.Agents, working = group.running > 0) { swarmSheet.open() })
+          add(ClawActivityPill("swarm:${group.groupId}", group.label, ClawIcons.Agents, working = group.running > 0) { openSheet { swarmSheet.open() } })
         }
         sessions.forEach { child ->
           val parent = child.parentSessionKey ?: child.spawnedBy ?: return@forEach
@@ -1049,7 +1075,7 @@ internal fun ChatScreen(
   val compactContextVisible = sessionCompactAvailable && operatorScopesAllowAdmin(operatorScopes)
   val compactContextEnabled = composerOwnerReady && healthOk && !gatewayOffline && !sendInFlight && sessionActionsEnabled
   val contextEnabled = composerOwnerReady && gatewayConnectionDisplay.isConnected && operatorScopesAllowRead(operatorScopes)
-  if (composerOwnerReady && chatInfo.shown == chatSelection) {
+  if (composerOwnerReady && chatInfo.isOpen) {
     // The sheet can outlive the frame that drew it; what it offers belongs to this selection alone.
     val renderedOwner = chatSelection.owner
     val renderedGeneration = chatSelection.generation
@@ -1064,22 +1090,30 @@ internal fun ChatScreen(
       managedSession?.let { sessionManagement.perform(it, action, alertScope) }
     }
     ChatInfoSheet(
-      controller = chatInfo.controller,
+      controller = chatInfo,
       info =
         ChatInfo(
           title = activeSessionTitle,
           model = selectedModelLabel,
           onChooseModel =
             if (gatewayConnectionDisplay.isConnected && canWriteSessionSettings) {
-              whileSelected { openComposerPicker(ChatComposerPickerPage.Models) }
+              whileSelected { openComposerPicker(ChatComposerPickerPage.Models, ChatSheetParent.ChatInfo) }
             } else {
               null
             },
           stored = !activeSession?.sessionId.isNullOrBlank(),
           folder = activeSession?.category?.trim()?.takeIf(String::isNotEmpty),
-          onMoveToFolder = if (managedSession == null || managedSession.archived == true) null else ({ manage(SessionManagementAction.MoveToFolder) }),
+          onMoveToFolder =
+            if (managedSession == null || managedSession.archived == true) {
+              null
+            } else {
+              whileSelected {
+                sessionParent = ChatSheetParent.ChatInfo
+                manage(SessionManagementAction.MoveToFolder)
+              }
+            },
           context = chatContextSummary(contextUsage)?.detail,
-          onOpenContext = if (contextEnabled) whileSelected { contextPicker.open(renderedOwner, renderedOwner.sessionKey) } else null,
+          onOpenContext = if (contextEnabled) whileSelected { contextPicker.open(renderedOwner, renderedOwner.sessionKey, ChatSheetParent.ChatInfo) } else null,
           compact =
             if (compactContextVisible) {
               ChatInfoCompact(
@@ -1093,31 +1127,30 @@ internal fun ChatScreen(
           alertsMuted = alertsMuted.takeIf { managedSession?.archived != true },
           onMuteAlerts = { mute -> manage(if (mute) SessionManagementAction.MuteAlerts else SessionManagementAction.UnmuteAlerts) },
           manage = managedSession?.let { sessionManagementItems(it, sessionManagement.pinAccess(), System.currentTimeMillis()) }.orEmpty(),
-          onOpenManage = managedSession?.let { session -> whileSelected { sessionManagement.openManage(session) } },
+          onOpenManage =
+            managedSession?.let { session ->
+              whileSelected {
+                sessionParent = ChatSheetParent.ChatInfo
+                sessionManagement.openManage(session)
+              }
+            },
           onManage = ::manage,
         ),
     )
   }
 
   val headerContent: @Composable (() -> Unit) -> Unit = { dismissDetails ->
-    val headerSelection = chatSelection
     ChatHeader(
       onTitleClick =
         if (composerOwnerReady) {
           {
             dismissDetails()
-            if (viewModel.isCurrentChatSelection(headerSelection.owner, headerSelection.generation)) chatInfo.show(headerSelection)
+            restore(ChatSheetParent.ChatInfo)
           }
         } else {
           null
         },
-      sessionOwner = composerOwner,
-      contextUsage = contextUsage,
-      contextEnabled = contextEnabled,
-      onOpenContext = {
-        dismissDetails()
-        contextPicker.open(composerOwner, sessionKey)
-      },
+      onOpenActions = { restore(ChatSheetParent.ChatActions) },
       activeAgent = activeAgent,
       projectLabel = activeProjectLabel,
       sessionTitle = activeSessionTitle,
@@ -1131,6 +1164,21 @@ internal fun ChatScreen(
       pendingRunCount = pendingRunCount,
       waitingForApproval = pendingApprovals.isNotEmpty(),
       sessionCreating = sessionCreating,
+    )
+  }
+  if (actions.isOpen) {
+    fun child(show: () -> Unit) {
+      actions.close()
+      if (viewModel.isCurrentChatSelection(chatSelection.owner, chatSelection.generation)) {
+        detailsExpanded = false
+        show()
+      }
+    }
+    ChatActionsSheet(
+      actions = actions,
+      contextUsage = contextUsage,
+      contextEnabled = contextEnabled,
+      onOpenContext = { child { contextPicker.open(composerOwner, sessionKey, ChatSheetParent.ChatActions) } },
       newChatEnabled = newChatEnabled,
       workspaceGit = workspaceGit,
       sessionDiffAvailable = sessionDiffAvailable,
@@ -1138,37 +1186,35 @@ internal fun ChatScreen(
       compactingContext = composerOwner in compactingSessions,
       compactContextEnabled = compactContextEnabled,
       onCompactContext = {
-        dismissDetails()
+        detailsExpanded = false
         viewModel.compactChatContext(composerOwner)
       },
       branches = sessionBranches,
       branchSwitchEnabled = viewModel.isCurrentChatSelection(composerOwner, selectionGeneration),
       onNewChatInWorktree = {
-        dismissDetails()
+        detailsExpanded = false
         startNewChat(true)
       },
       modelDiscoveryRetrying = modelDiscoveryRetrying,
       onRefresh = refreshChat,
       onOpenDashboard = {
-        dismissDetails()
+        detailsExpanded = false
         onOpenDashboard(sessionKey)
       },
       onOpenBrowser =
         browserPresentation?.takeIf { composerOwnerReady }?.let {
           {
-            dismissDetails()
+            detailsExpanded = false
             viewModel.reopenChatBrowser(composerOwner)
           }
         },
       onOpenReviewDiff = {
-        dismissDetails()
-        reviewDiff.open(composerOwner, sessionKey)
+        child { reviewDiff.open(composerOwner, sessionKey, ChatSheetParent.ChatActions) }
       },
       onOpenBranchSwitcher = {
-        dismissDetails()
-        if (viewModel.isCurrentChatSelection(composerOwner, selectionGeneration)) {
+        child {
           val previous = branchPicker.visible
-          branchPicker.open(composerOwner, sessionKey)
+          branchPicker.open(composerOwner, sessionKey, ChatSheetParent.ChatActions)
           branchPicker.visible?.takeIf { it !== previous && !it.geometry.revoked }?.let { session ->
             val opening = ChatBranchOpening(session, selectionGeneration)
             branchOpening = opening
@@ -1182,8 +1228,10 @@ internal fun ChatScreen(
       onManageChat =
         managedSession?.let { session ->
           {
-            dismissDetails()
-            sessionManagement.openManage(session)
+            child {
+              sessionParent = ChatSheetParent.ChatActions
+              sessionManagement.openManage(session)
+            }
           }
         },
     )
@@ -1244,6 +1292,7 @@ internal fun ChatScreen(
   val renderedGatewayCatalogRevision = gatewayCatalogRevision
   val renderedThinkingLevel = thinkingLevel
   ChatMessageList(
+    agentName = viewModel.chatComposerAgentName(composerOwner),
     sessionKey = sessionKey,
     mainSessionKey = mainSessionKey,
     fullMessageOwner = composerOwner,
@@ -1392,9 +1441,15 @@ internal fun ChatScreen(
         composerState.clearAttachmentNotice(composerOwner)
       },
       commands = chatCommands,
-      onOpenEffortPicker = { effortPicker.open(composerOwner, sessionKey) },
-      onOpenModelPicker = { openComposerPicker(ChatComposerPickerPage.Models) },
-      onOpenAttachments = { attachmentPicker.open(composerOwner, sessionKey) },
+      sheetFocus = sheetFocus,
+      onOpenEffortPicker = { openSheet { effortPicker.open(composerOwner, sessionKey) } },
+      onOpenModelPicker = { openSheet { openComposerPicker(ChatComposerPickerPage.Models) } },
+      onOpenPermissions = { openSheet { openComposerPicker(ChatComposerPickerPage.Permissions) } },
+      permissionMode = activeSession?.permissionMode,
+      permissionModePending = permissionModePending,
+      voiceOptions = voiceOptions,
+      onOpenVoiceOptions = { openSheet { voiceOptions.open() } },
+      onOpenAttachments = { openSheet { attachmentPicker.open(composerOwner, sessionKey) } },
       onRemoveAttachment = { id -> composerState.removeAttachments(composerOwner, setOf(id)) },
       voiceNoteState = voiceNoteState,
       voiceNoteElapsedMs = voiceNoteElapsedMs,
@@ -1519,9 +1574,8 @@ internal fun ChatScreen(
           }
         },
         onOpenPermissions = {
-          if (attachmentPicker.admit(opening)) {
-            attachmentPicker.retire(opening)
-            openComposerPicker(ChatComposerPickerPage.Permissions)
+          attachmentPicker.dismiss(opening) {
+            openComposerPicker(ChatComposerPickerPage.Permissions, ChatSheetParent.Attachments)
           }
         },
         onBrowseGallery = {
@@ -1550,7 +1604,7 @@ internal fun ChatScreen(
         geometry = opening.geometry,
         title = nativeString("Context window"),
         admit = { contextPicker.admit(opening) },
-        onDismiss = { contextPicker.retire(opening) },
+        onDismiss = { contextPicker.dismiss(opening, ::restore) },
       ) {
         ChatContextPopoverContent(contextUsage, messages)
       }
@@ -1626,7 +1680,7 @@ internal fun ChatScreen(
         geometry = opening.geometry,
         title = if (permissions) nativeString("Permissions") else nativeString("Model"),
         admit = { modelPicker.admit(opening) },
-        onDismiss = { modelPicker.retire(opening) },
+        onDismiss = { modelPicker.dismiss(opening, ::restore) },
       ) { admitAction ->
         if (permissions) {
           Column {
@@ -1644,7 +1698,7 @@ internal fun ChatScreen(
               enabled =
                 permissionSettingsAvailable && !activeSession?.sessionId.isNullOrBlank() &&
                   gatewayConnectionDisplay.isConnected && canWriteSessionSettings && !permissionModePending && !sessionSettingsPending,
-              onBack = { if (admitAction()) modelPicker.retire(opening) },
+              onBack = { modelPicker.dismiss(opening, ::restore) },
               onSelect = { mode ->
                 if (admitAction() && admitPermissions() && canSelectChatPermissionMode(mode, operatorScopesAllowAdmin(viewModel.operatorScopes.value))) {
                   viewModel.setChatSessionPermissionMode(opening.sessionKey, mode)
@@ -1703,7 +1757,7 @@ internal fun ChatScreen(
           canAdminSessionSettings && !sessionBranchesLoading &&
             viewModel.canSwitchChatSessionBranch(opening.session.composerOwner, opening.selectionGeneration),
         onDismiss = {
-          if (isCurrentBranchOpening(opening) && branchPicker.admit(opening.session)) branchPicker.retire(opening.session)
+          if (isCurrentBranchOpening(opening)) branchPicker.dismiss(opening.session, ::restore)
         },
         onSelect = { leafEntryId ->
           scope.launch {
@@ -1724,7 +1778,7 @@ internal fun ChatScreen(
         viewModel = viewModel,
         opening = opening,
         admit = { reviewDiff.admit(opening) },
-        onDismiss = { if (reviewDiff.admit(opening)) reviewDiff.retire(opening) },
+        onDismiss = { reviewDiff.dismiss(opening, ::restore) },
         onReference = { reference ->
           if (reviewDiff.admit(opening) && viewModel.isCurrentChatComposerOwner(opening.composerOwner)) {
             val owner = opening.composerOwner
@@ -1742,14 +1796,15 @@ internal fun ChatScreen(
 @Composable
 private fun rememberChatPicker(
   viewModel: MainViewModel,
+  selection: ChatSelection,
   targetAllowed: (ChatComposerOwner) -> Boolean = { true },
 ): ChatModelPickerSessionOwner {
   val activity = LocalActivity.current
   val view = LocalView.current
   val lifecycleOwner = LocalLifecycleOwner.current
-  return remember(viewModel, activity, view, lifecycleOwner) {
+  return remember(viewModel, activity, view, lifecycleOwner, selection) {
     ChatModelPickerSessionOwner(activity, view, lifecycleOwner.lifecycle) { expected ->
-      viewModel.isCurrentChatComposerOwner(expected) && targetAllowed(expected)
+      viewModel.isCurrentChatSelection(expected, selection.generation) && targetAllowed(expected)
     }
   }
 }
@@ -1780,10 +1835,7 @@ internal fun chatHeaderProjectLabel(
 @Composable
 private fun ChatHeader(
   onTitleClick: (() -> Unit)?,
-  sessionOwner: ChatComposerOwner,
-  contextUsage: ChatContextUsage,
-  contextEnabled: Boolean,
-  onOpenContext: () -> Unit,
+  onOpenActions: () -> Unit,
   activeAgent: GatewayAgentSummary?,
   projectLabel: String?,
   sessionTitle: String,
@@ -1794,27 +1846,7 @@ private fun ChatHeader(
   pendingRunCount: Int,
   waitingForApproval: Boolean,
   sessionCreating: Boolean,
-  newChatEnabled: Boolean,
-  workspaceGit: Boolean,
-  sessionDiffAvailable: Boolean,
-  compactContextVisible: Boolean,
-  compactingContext: Boolean,
-  compactContextEnabled: Boolean,
-  onCompactContext: () -> Unit,
-  branches: List<SessionBranch>,
-  branchSwitchEnabled: Boolean,
-  onNewChatInWorktree: () -> Unit,
-  modelDiscoveryRetrying: Boolean,
-  onRefresh: () -> Unit,
-  onOpenDashboard: () -> Unit,
-  onOpenBrowser: (() -> Unit)?,
-  onOpenReviewDiff: () -> Unit,
-  onOpenBranchSwitcher: () -> Unit,
-  onManageChat: (() -> Unit)?,
 ) {
-  val actions = key(sessionOwner) { rememberClawSheetController() }
-  val offerManageChat = remember(sessionOwner, actions.isOpen) { onManageChat != null }
-  val newChatInWorktreeLabel = stringResource(R.string.new_chat_in_worktree)
   val statusLabel =
     when {
       sessionCreating -> nativeString("Loading")
@@ -1919,7 +1951,7 @@ private fun ChatHeader(
             text = sessionTitle,
             style = chatTitleStyle(),
             color = ClawTheme.colors.text,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
           )
@@ -1937,72 +1969,95 @@ private fun ChatHeader(
         HeaderIcon(
           icon = ClawIcons.MoreHorizontal,
           contentDescription = nativeString("Chat actions"),
-          onClick = { actions.open() },
+          onClick = onOpenActions,
         )
-        if (actions.isOpen) {
-          ClawActionSheet(
-            controller = actions,
-            title = nativeString("Chat actions"),
-            groups =
-              listOf(
-                buildList {
-                  add(
-                    ClawSheetAction(
-                      label = if (modelDiscoveryRetrying) nativeString("Refreshing") else nativeString("Refresh chat"),
-                      icon = ClawIcons.Refresh,
-                      enabled = !modelDiscoveryRetrying,
-                      onAction = onRefresh,
-                    ),
-                  )
-                  val summary = chatContextSummary(contextUsage)
-                  add(
-                    ClawSheetAction(
-                      label = nativeString("Context"),
-                      enabled = contextEnabled,
-                      leading = {
-                        CircularProgressIndicator(
-                          progress = { summary?.fraction ?: 0f },
-                          modifier = Modifier.size(ClawTheme.spacing.iconV3).clearAndSetSemantics { summary?.let { stateDescription = it.detail } },
-                          color = chatContextColor(summary),
-                          trackColor = ClawTheme.colors.borderStrong,
-                          strokeWidth = 2.dp,
-                        )
-                      },
-                      onAction = onOpenContext,
-                    ),
-                  )
-                  if (compactContextVisible) {
-                    add(
-                      ClawSheetAction(
-                        label = if (compactingContext) nativeString("Compacting context…") else nativeString("Compact context"),
-                        icon = ClawIcons.Compact,
-                        enabled = compactContextEnabled && !compactingContext,
-                        onAction = onCompactContext,
-                      ),
-                    )
-                  }
-                  if (branches.size > 1) {
-                    add(
-                      ClawSheetAction(nativeString("Switch branch"), ClawIcons.Fork, enabled = branchSwitchEnabled, onAction = {
-                        actions.close()
-                        onOpenBranchSwitcher()
-                      }),
-                    )
-                  }
-                  if (sessionDiffAvailable) add(ClawSheetAction(nativeString("Review changes"), ChatIcons.FileDiff, onAction = onOpenReviewDiff))
-                },
-                buildList {
-                  add(ClawSheetAction(nativeString("Dashboard"), ChatIcons.LayoutDashboard, onAction = onOpenDashboard))
-                  onOpenBrowser?.let { add(ClawSheetAction(nativeString("Agent browser"), ChatIcons.Globe, onAction = it)) }
-                  if (workspaceGit) add(ClawSheetAction(newChatInWorktreeLabel, ClawIcons.FolderPlus, enabled = newChatEnabled, onAction = onNewChatInWorktree))
-                  onManageChat?.takeIf { offerManageChat }?.let { add(ClawSheetAction(nativeString("Manage chat…"), ChatIcons.SlidersHorizontal, onAction = it)) }
-                },
-              ),
-          )
-        }
       }
     }
   }
+}
+
+@Composable
+private fun ChatActionsSheet(
+  actions: ClawSheetController,
+  contextUsage: ChatContextUsage,
+  contextEnabled: Boolean,
+  onOpenContext: () -> Unit,
+  newChatEnabled: Boolean,
+  workspaceGit: Boolean,
+  sessionDiffAvailable: Boolean,
+  compactContextVisible: Boolean,
+  compactingContext: Boolean,
+  compactContextEnabled: Boolean,
+  onCompactContext: () -> Unit,
+  branches: List<SessionBranch>,
+  branchSwitchEnabled: Boolean,
+  onNewChatInWorktree: () -> Unit,
+  modelDiscoveryRetrying: Boolean,
+  onRefresh: () -> Unit,
+  onOpenDashboard: () -> Unit,
+  onOpenBrowser: (() -> Unit)?,
+  onOpenReviewDiff: () -> Unit,
+  onOpenBranchSwitcher: () -> Unit,
+  onManageChat: (() -> Unit)?,
+) {
+  val offerManageChat = remember(actions.opening) { onManageChat != null }
+  val newChatInWorktreeLabel = stringResource(R.string.new_chat_in_worktree)
+  ClawActionSheet(
+    controller = actions,
+    title = nativeString("Chat actions"),
+    groups =
+      listOf(
+        buildList {
+          add(
+            ClawSheetAction(
+              label = if (modelDiscoveryRetrying) nativeString("Refreshing") else nativeString("Refresh chat"),
+              icon = ClawIcons.Refresh,
+              enabled = !modelDiscoveryRetrying,
+              onAction = onRefresh,
+            ),
+          )
+          val summary = chatContextSummary(contextUsage)
+          add(
+            ClawSheetAction(
+              label = nativeString("Context"),
+              enabled = contextEnabled,
+              leading = {
+                CircularProgressIndicator(
+                  progress = { summary?.fraction ?: 0f },
+                  modifier = Modifier.size(ClawTheme.spacing.iconV3).clearAndSetSemantics { summary?.let { stateDescription = it.detail } },
+                  color = chatContextColor(summary),
+                  trackColor = ClawTheme.colors.borderStrong,
+                  strokeWidth = 2.dp,
+                )
+              },
+              onAction = onOpenContext,
+            ),
+          )
+          if (compactContextVisible) {
+            add(
+              ClawSheetAction(
+                label = if (compactingContext) nativeString("Compacting context…") else nativeString("Compact context"),
+                icon = ClawIcons.Compact,
+                enabled = compactContextEnabled && !compactingContext,
+                onAction = onCompactContext,
+              ),
+            )
+          }
+          if (branches.size > 1) {
+            add(
+              ClawSheetAction(nativeString("Switch branch"), ClawIcons.Fork, enabled = branchSwitchEnabled, onAction = onOpenBranchSwitcher),
+            )
+          }
+          if (sessionDiffAvailable) add(ClawSheetAction(nativeString("Review changes"), ChatIcons.FileDiff, onAction = onOpenReviewDiff))
+        },
+        buildList {
+          add(ClawSheetAction(nativeString("Dashboard"), ChatIcons.LayoutDashboard, onAction = onOpenDashboard))
+          onOpenBrowser?.let { add(ClawSheetAction(nativeString("Agent browser"), ChatIcons.Globe, onAction = it)) }
+          if (workspaceGit) add(ClawSheetAction(newChatInWorktreeLabel, ClawIcons.FolderPlus, enabled = newChatEnabled, onAction = onNewChatInWorktree))
+          onManageChat?.takeIf { offerManageChat }?.let { add(ClawSheetAction(nativeString("Manage chat…"), ChatIcons.SlidersHorizontal, onAction = it)) }
+        },
+      ),
+  )
 }
 
 @Composable
@@ -2019,13 +2074,25 @@ private fun HeaderIcon(
     contentColor = ClawTheme.colors.text,
   ) {
     Box(contentAlignment = Alignment.Center) {
-      ClawIcon(icon, contentDescription = contentDescription, size = 20.dp)
+      Surface(
+        modifier = Modifier.size(40.dp),
+        shape = CircleShape,
+        color = ClawTheme.colors.surface,
+        contentColor = ClawTheme.colors.text,
+        border = BorderStroke(1.dp, ClawTheme.colors.hairline),
+        shadowElevation = if (ClawTheme.colors.isDark) 0.dp else 1.5.dp,
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          ClawIcon(icon, contentDescription = contentDescription, size = 20.dp)
+        }
+      }
     }
   }
 }
 
 @Composable
 private fun ChatMessageList(
+  agentName: String?,
   sessionKey: String,
   mainSessionKey: String,
   fullMessageOwner: ChatComposerOwner,
@@ -2180,8 +2247,15 @@ private fun ChatMessageList(
               rememberChatCodeReaderForRow(messages, streamingAssistant, fullMessageOwner, activeRunCount, visibleContent)
             }
           ChatBrowserLayout(browser = browser, modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            val imeVisible = WindowInsets.ime.getBottom(density) > 0
+            val jumpVisible = readerScroll.showJumpToLatest
             LazyColumn(
-              modifier = Modifier.fillMaxSize().nestedScroll(readerScroll.nestedScrollConnection).onGloballyPositioned(readerScroll.navigation.anchors::viewportPlaced),
+              modifier =
+                Modifier
+                  .fillMaxSize()
+                  .padding(bottom = if (imeVisible && jumpVisible) 52.dp else 0.dp)
+                  .nestedScroll(readerScroll.nestedScrollConnection)
+                  .onGloballyPositioned(readerScroll.navigation.anchors::viewportPlaced),
               state = readerScroll.listState,
               reverseLayout = true,
               contentPadding = PaddingValues(top = 6.dp, bottom = 3.dp),
@@ -2220,6 +2294,7 @@ private fun ChatMessageList(
                       is ChatTimelineItem.Message -> {
                         val messageBubble: @Composable () -> Unit = {
                           ChatBubble(
+                            agentName = agentName,
                             codeReaders = codeReaderFor(item),
                             messageId = item.message.id,
                             entryId = item.message.entryId,
@@ -2400,14 +2475,14 @@ private fun ChatMessageList(
                 )
               }
             }
-            // Floats over the transcript's lower edge, so it reaches the thumb without resizing the reader.
+            // Above the keyboard, keep the smaller jump target clear of the last readable line.
             ClawJumpToLatestPill(
-              visible = readerScroll.showJumpToLatest,
+              visible = jumpVisible,
               contentDescription = nativeString("Jump to latest"),
               onClick = readerScroll.jumpToLatest,
               // Clear of the edge, so a swipe that starts there still scrolls the transcript.
               modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
-              label = nativeString("Jump to latest"),
+              label = if (imeVisible) null else nativeString("Jump to latest"),
             )
           }
         }
@@ -2627,6 +2702,7 @@ internal fun ChatBubble(
   sourcePreviews: List<ChatSourcePreview> = emptyList(),
   sourcePreviewConfig: GatewaySourcePreviewConfig? = null,
   loadSourceFavicon: suspend (GatewaySourcePreviewConfig, String) -> GatewayLoadedImage? = { _, _ -> null },
+  agentName: String? = null,
   senderLabel: String? = null,
   metadata: List<Pair<String, String>> = emptyList(),
   reactions: List<ChatReactionSummary> = emptyList(),
@@ -2687,7 +2763,13 @@ internal fun ChatBubble(
   val reactionMessageId = entryId?.takeIf { !live && (isUser || normalizedRole == "assistant") }
   val canReact = reactionMessageId != null && onReact != null
   var reactionPickerOpen by remember(reactionMessageId, canReact) { mutableStateOf(false) }
-  val addReaction: (() -> Unit)? = if (canReact) ({ reactionPickerOpen = true }) else null
+  val addReaction: (() -> Unit)? =
+    if (canReact) {
+      val launchReaction = rememberChatSheetLauncher()
+      ({ launchReaction { reactionPickerOpen = true } })
+    } else {
+      null
+    }
   val collapsibleUserText = shouldUseUserMessageDisclosure(isUser, displayableContent)
   var userMessageExpanded by rememberSaveable(messageId, messageText) { mutableStateOf(false) }
   val messageSpeech = speechState?.takeIf { it.messageId == messageId }
@@ -2838,19 +2920,32 @@ internal fun ChatBubble(
           onToggle = { onToggleListen(checkNotNull(messageId), messageText) },
         )
       }
-      timestampMs?.let {
-        ChatMessageTimestamp(
-          timestampMs = it,
-          metadata = if (normalizedRole == "assistant" && !live) metadata else emptyList(),
-          modifier = Modifier.align(if (isUser) Alignment.End else Alignment.Start),
+      if (!live && normalizedRole == "assistant") {
+        ChatAssistantFooter(
+          agentName = agentName ?: speaker,
+          timestampMs = timestampMs,
+          metadata = metadata,
+          text = actionText,
+          onReply = onReplyMessage,
+          onToggleListen = toggleListen,
+          listenActive = messageSpeech?.isActive == true,
+          onAddReaction = addReaction,
         )
+      } else {
+        timestampMs?.let {
+          ChatMessageTimestamp(
+            timestampMs = it,
+            metadata = emptyList(),
+            modifier = Modifier.align(if (isUser) Alignment.End else Alignment.Start),
+          )
+        }
       }
       if (reactionMessageId != null) {
         ChatMessageReactions(
           reactions = reactions,
           viewerId = reactionViewerId,
           onReact = onReact?.let { react -> { emoji, remove -> react(reactionMessageId, emoji, remove) } },
-          onAddReaction = addReaction,
+          onAddReaction = addReaction.takeUnless { normalizedRole == "assistant" },
         )
       }
     }
@@ -3024,9 +3119,11 @@ private fun ToolActivityDisclosure(
       ) {
         if (failure != null) {
           Text(
-            text = listOfNotNull(failure.label, failure.context).joinToString(" · "),
+            text = failure.summary(expanded),
+            maxLines = if (expanded) Int.MAX_VALUE else 1,
+            overflow = TextOverflow.Ellipsis,
             style = ClawTheme.type.caption,
-            color = ClawTheme.colors.statusColorOn(ClawTheme.colors.danger, ClawTheme.colors.canvas),
+            color = lerp(ClawTheme.colors.captionColor, ClawTheme.colors.statusColorOn(ClawTheme.colors.danger, ClawTheme.colors.canvas), 0.6f),
           )
         } else if (hasBlocked) {
           Text(nativeString("Blocked"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
@@ -3350,7 +3447,7 @@ private fun chatDraftStyle(): TextStyle = ClawTheme.type.body.copy(fontSize = 16
 private fun chatProjectStyle(): TextStyle = ClawTheme.type.caption.copy(fontSize = ClawTheme.type.captionSmall.fontSize, lineHeight = 13.sp, fontWeight = FontWeight.Normal)
 
 @Composable
-private fun chatTitleStyle(): TextStyle = ClawTheme.type.title.copy(fontSize = ClawTheme.type.section.fontSize, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+private fun chatTitleStyle(): TextStyle = ClawTheme.type.title.copy(fontSize = 15.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
 
 @Composable
 private fun minimumChatLineHeight(style: TextStyle): Int {
@@ -3368,7 +3465,7 @@ private fun minimumChatInputHeight(): Dp {
   return with(LocalDensity.current) {
     // The open capsule: chrome insets, one full editor line, and the toolbar row.
     val editor = maxOf(COMPOSER_EDITOR_MIN_HEIGHT.roundToPx(), lineHeight + COMPOSER_EDITOR_INSET.roundToPx() * 2)
-    val chrome = 13.dp.roundToPx() + 5.dp.roundToPx() + 3.dp.roundToPx()
+    val chrome = 12.dp.roundToPx() + 8.dp.roundToPx() + 1.dp.roundToPx()
     (editor + chrome + ClawTheme.spacing.touchTarget.roundToPx()).toDp()
   }
 }
@@ -3410,9 +3507,15 @@ private fun ChatComposer(
   modelUnavailableMessage: NativeText?,
   onDismissShareImportNotice: () -> Unit,
   commands: List<ChatCommandEntry>,
+  sheetFocus: ChatSheetFocus,
   onOpenEffortPicker: () -> Unit,
   onOpenModelPicker: () -> Unit,
   onOpenAttachments: () -> Unit,
+  onOpenPermissions: () -> Unit,
+  permissionMode: ChatPermissionMode?,
+  permissionModePending: Boolean,
+  voiceOptions: ClawSheetController,
+  onOpenVoiceOptions: () -> Unit,
   onRemoveAttachment: (String) -> Unit,
   voiceNoteState: VoiceNoteRecorderState,
   voiceNoteElapsedMs: Long,
@@ -3517,11 +3620,6 @@ private fun ChatComposer(
     }
   }
 
-  var editorFocused by remember { mutableStateOf(false) }
-  // An empty, unfocused composer rests as one row; anything to edit or send opens its toolbar.
-  val composerOpen = editorFocused || value.isNotEmpty() || attachments.isNotEmpty()
-  CollapseIdleComposerWithKeyboard(idle = value.isEmpty() && attachments.isEmpty())
-  // Compact panes keep the header, notices and pills only in Details, so whatever fills the input row must offer it.
   val detailsButton: (@Composable () -> Unit)? =
     if (compactHeight) {
       {
@@ -3535,44 +3633,52 @@ private fun ChatComposer(
   val inputContent: @Composable RowScope.() -> Unit = {
     val inputEnabled = ownerReady && !detailsExpanded
     val hardwareEnterHandler = remember { PhysicalChatSendKeyHandler() }
-    val voiceOptions = rememberClawSheetController()
     val draftStyle = chatDraftStyle()
 
     ClawCapsuleComposerChrome(
-      expanded = composerOpen,
+      details = detailsButton,
       modifier = Modifier.weight(1f).testTag("chat-composer-surface"),
       leading = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-          detailsButton?.invoke()
           IconButton(onClick = onOpenAttachments, enabled = inputEnabled, modifier = Modifier.size(ClawTheme.spacing.touchTarget)) {
             ClawIcon(ClawIcons.Plus, contentDescription = nativeString("Add attachment"), tint = ClawTheme.colors.textMuted, size = 22.dp)
+          }
+          val permissionLabel = if (permissionModePending) nativeString("Applying permissions…") else chatPermissionModeLabel(permissionMode)
+          IconButton(
+            onClick = onOpenPermissions,
+            enabled = inputEnabled && modelPickerEnabled,
+            modifier = Modifier.size(48.dp).semantics { stateDescription = permissionLabel },
+          ) {
+            val tint =
+              when (permissionMode) {
+                ChatPermissionMode.Full -> ClawTheme.colors.warning
+                ChatPermissionMode.Guarded -> ClawTheme.colors.accent
+                else -> ClawTheme.colors.textMuted
+              }
+            CompositionLocalProvider(LocalContentColor provides tint) {
+              ChatPermissionIcon(permissionMode, nativeString("Permissions"))
+            }
           }
         }
       },
       options = {
-        BoxWithConstraints {
-          val effortWidth = (maxWidth - ClawTheme.spacing.touchTarget).coerceAtLeast(ClawTheme.spacing.touchTarget)
-          val showGauge = maxWidth >= 170.dp
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            ChatComposerModelPicker(
-              label = selectedModelLabel,
-              provider = selectedModelProvider,
-              enabled = ownerReady && modelPickerEnabled,
-              onClick = onOpenModelPicker,
-              modifier = Modifier.weight(1f, fill = false).widthIn(max = 160.dp),
-            )
-            ChatThinkingLevelPicker(
-              maxWidth = effortWidth,
-              showGauge = showGauge,
-              options = thinkingOptions,
-              selectedId = thinkingLevel,
-              thinkingSupported = thinkingSupported,
-              thinkingLevelEnabled = thinkingLevelEnabled,
-              fastMode = fastMode,
-              fastModeEnabled = fastModeEnabled,
-              onOpen = onOpenEffortPicker,
-            )
-          }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          ChatComposerModelPicker(
+            label = selectedModelLabel,
+            provider = selectedModelProvider,
+            enabled = inputEnabled && modelPickerEnabled,
+            onClick = onOpenModelPicker,
+            modifier = Modifier.weight(1f, fill = false).widthIn(max = 160.dp),
+          )
+          ChatThinkingLevelPicker(
+            options = thinkingOptions,
+            selectedId = thinkingLevel,
+            thinkingSupported = thinkingSupported,
+            thinkingLevelEnabled = thinkingLevelEnabled,
+            fastMode = fastMode,
+            fastModeEnabled = fastModeEnabled,
+            onOpen = onOpenEffortPicker,
+          )
         }
       },
       trailing = {
@@ -3588,7 +3694,7 @@ private fun ChatComposer(
                 voiceNoteEnabled = ownerReady && recordVoiceNoteEnabled,
                 onToggleDictation = onToggleDictation,
                 onStartVoiceNote = onStartVoiceNote,
-                onOpenVoiceOptions = if (ownerReady && (dictationEnabled || recordVoiceNoteEnabled)) ({ voiceOptions.open() }) else null,
+                onOpenVoiceOptions = if (ownerReady && (dictationEnabled || recordVoiceNoteEnabled)) onOpenVoiceOptions else null,
               )
               if (voiceOptions.isOpen && ownerReady && (dictationEnabled || recordVoiceNoteEnabled)) {
                 ClawActionSheet(
@@ -3661,7 +3767,12 @@ private fun ChatComposer(
                 enabled = inputEnabled,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 // A pending IME callback must not edit the draft behind Details.
-                onValueChange = { if (inputEnabled) updateTextFieldValue(it) },
+                onValueChange = { next ->
+                  if (inputEnabled) {
+                    val preserveSelection = sheetFocus.transferring && next.text == textFieldValue.text
+                    updateTextFieldValue(if (preserveSelection) next.copy(selection = textFieldValue.selection) else next)
+                  }
+                },
                 textStyle = draftStyle.copy(color = ClawTheme.colors.text),
                 cursorBrush = SolidColor(ClawTheme.colors.text),
                 minLines = 1,
@@ -3670,7 +3781,6 @@ private fun ChatComposer(
                 modifier =
                   Modifier
                     .fillMaxWidth()
-                    .onFocusChanged { editorFocused = it.isFocused }
                     .semantics(mergeDescendants = true) {}
                     .onPreInterceptKeyBeforeSoftKeyboard { event ->
                       inputEnabled &&
@@ -3706,7 +3816,7 @@ private fun ChatComposer(
     }
   }
 
-  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
     val aboveInput = ClawTheme.spacing.touchTarget * (if (stripVisible) 2 else 1)
     val inputHeightLimit = if (compactHeight) maxHeight else maxOf(minimumChatInputHeight(), maxHeight - aboveInput)
     Column(
@@ -3778,24 +3888,6 @@ private fun ChatComposer(
   }
 }
 
-/** Dismissing the keyboard returns an untouched composer to its resting row. */
-@Composable
-private fun CollapseIdleComposerWithKeyboard(idle: Boolean) {
-  val ime = WindowInsets.ime
-  val density = LocalDensity.current
-  val windowInfo = LocalWindowInfo.current
-  val focusManager = LocalFocusManager.current
-  val currentlyIdle by rememberUpdatedState(idle)
-  LaunchedEffect(ime, density, windowInfo, focusManager) {
-    var wasVisible = false
-    snapshotFlow { ime.getBottom(density) > 0 }.collect { visible ->
-      // Sheets and menus also hide the keyboard; they take window focus and must not cost the editor its own.
-      if (wasVisible && !visible && currentlyIdle && windowInfo.isWindowFocused) focusManager.clearFocus()
-      wasVisible = visible
-    }
-  }
-}
-
 @Composable
 private fun ComposerWarning(
   message: NativeText,
@@ -3856,8 +3948,6 @@ internal fun chatEffortVisualFraction(
 
 @Composable
 private fun ChatThinkingLevelPicker(
-  maxWidth: Dp,
-  showGauge: Boolean,
   options: List<ChatThinkingLevelOption>,
   selectedId: String,
   thinkingSupported: Boolean,
@@ -3878,7 +3968,7 @@ private fun ChatThinkingLevelPicker(
     onClick = onOpen,
     enabled = enabled,
     modifier =
-      Modifier.height(ClawTheme.spacing.touchTarget).widthIn(min = ClawTheme.spacing.touchTarget, max = maxWidth).semantics {
+      Modifier.size(48.dp).semantics {
         contentDescription = description
         stateDescription = chatThinkingChipStateDescription(fastMode, selectedId, options, languageTag, thinkingSupported)
       },
@@ -3886,11 +3976,11 @@ private fun ChatThinkingLevelPicker(
     color = Color.Transparent,
   ) {
     Row(
-      modifier = Modifier.padding(vertical = 6.dp).background(ClawTheme.colors.fill, CircleShape).padding(horizontal = 6.dp),
+      modifier = Modifier.fillMaxSize(),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
     ) {
-      if (showGauge && thinkingSupported) {
+      if (thinkingSupported) {
         Box(modifier = Modifier.size(28.dp).testTag("chat-thinking-gauge")) {
           Canvas(modifier = Modifier.matchParentSize()) {
             val radius = size.width * 0.43f
@@ -3940,17 +4030,15 @@ private fun ChatThinkingLevelPicker(
             }
           }
         }
-      } else if (fastMode) {
-        ClawIcon(ChatIcons.Zap, contentDescription = null, modifier = Modifier.testTag("chat-fast-mode-badge"), size = 14.dp, tint = boltColor)
+      } else {
+        ClawIcon(
+          if (fastMode) ChatIcons.Zap else ChatIcons.Cpu,
+          contentDescription = null,
+          modifier = if (fastMode) Modifier.testTag("chat-fast-mode-badge") else Modifier,
+          size = 20.dp,
+          tint = boltColor,
+        )
       }
-      Text(
-        text = if (thinkingSupported) chatThinkingShortLabel(selectedId, options, languageTag) else nativeString("Unavailable"),
-        style = ClawTheme.type.caption,
-        color = if (thinkingSupported) dialColor else ClawTheme.colors.textSubtle,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.widthIn(max = 68.dp).testTag("chat-thinking-label"),
-      )
     }
   }
 }
@@ -4787,11 +4875,14 @@ private fun ChatComposerModelPicker(
   ) {
     BoxWithConstraints(contentAlignment = Alignment.Center) {
       val showChevron = maxWidth >= 72.dp * LocalDensity.current.fontScale
-      val labelStyle = ClawTheme.type.caption.copy(fontSize = ClawTheme.type.body.fontSize)
-      val labelSpace = maxWidth - 8.dp - if (showChevron) 14.dp else 0.dp
+      val labelStyle = ClawTheme.type.caption.copy(fontSize = if (maxWidth < 72.dp) 12.sp else 13.sp, fontWeight = FontWeight.Medium)
+      val labelSpace = maxWidth - if (showChevron) 22.dp else 0.dp
       val labelWidth = rememberTextMeasurer().measure(label, style = labelStyle, maxLines = 1, softWrap = false).size.width
-      val showLabel = with(LocalDensity.current) { labelWidth <= labelSpace.roundToPx() || labelSpace.toPx() >= labelStyle.fontSize.toPx() * MODEL_LABEL_MIN_EMS }
-      Row(modifier = Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+      val showLabel =
+        with(LocalDensity.current) {
+          fontScale <= 1.5f || labelWidth <= labelSpace.roundToPx() || labelSpace.toPx() >= labelStyle.fontSize.toPx() * MODEL_LABEL_MIN_EMS
+        }
+      Row(modifier = Modifier.padding(horizontal = if (showChevron) 4.dp else 0.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         if (showLabel) {
           Text(
             text = label,
@@ -4816,7 +4907,7 @@ private fun ChatComposerModelPicker(
 /** Below about six characters including the ellipsis, a shortened model name is no longer recognizable. */
 private const val MODEL_LABEL_MIN_EMS = 3.5f
 
-private val COMPOSER_ACTION_CIRCLE = 38.dp
+private val COMPOSER_ACTION_CIRCLE = 36.dp
 
 @Composable
 private fun LiveTalkButton(
@@ -4841,7 +4932,7 @@ private fun LiveTalkButton(
 
 @Composable
 private fun StopButton(onClick: () -> Unit) {
-  ChatRoundButton(onClick, contentColor = ClawTheme.colors.text, background = ClawTheme.colors.fill, circle = COMPOSER_ACTION_CIRCLE) {
+  ChatRoundButton(onClick, contentColor = ClawTheme.colors.primaryText, background = ClawTheme.colors.primary, circle = COMPOSER_ACTION_CIRCLE) {
     ClawIcon(ClawIcons.Stop, contentDescription = nativeString("Stop"), size = 20.dp)
   }
 }
