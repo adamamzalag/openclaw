@@ -201,6 +201,10 @@ internal object ClawIcons {
     "M12 10v6M9 13h6",
   )
 
+  val File: ImageVector get() = About
+
+  val ChevronUp: ImageVector by outline("ChevronUp", "M6 15l6-6 6 6")
+
   val ChevronDown: ImageVector by outline("ChevronDown", "M6 9l6 6 6-6")
 
   val ChevronRight: ImageVector by outline("ChevronRight", "M9 18l6-6-6-6", autoMirror = true)
@@ -257,6 +261,43 @@ internal object ClawIcons {
     "Clock",
     "M22 12a10 10 0 1 0-20 0a10 10 0 1 0 20 0Z",
     "M12 6v6l4 2",
+  )
+
+  val Refresh: ImageVector by outline(
+    "Refresh",
+    "M21 4v5h-5M3 20v-5h5",
+    "M21 9a9.5 9.5 0 0 0-17.5-1M3 15a9.5 9.5 0 0 0 17.5 1",
+  )
+
+  val History: ImageVector by outline(
+    "History",
+    "M3 5v5h5M3 10a9 9 0 1 1 1.5 7M12 7v5l3 2",
+  )
+
+  val Lock: ImageVector by outline(
+    "Lock",
+    "M5 10h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2ZM7 10V7a5 5 0 0 1 10 0v3M12 14v3",
+  )
+
+  val Play: ImageVector by outline("Play", "M6 4l14 8-14 8Z")
+
+  val Pause: ImageVector by outline("Pause", "M5 4h4v16H5ZM15 4h4v16h-4Z")
+
+  val Save: ImageVector by outline("Save", "M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 3v6h7V3M7 21v-7h10v7")
+
+  val QrCode: ImageVector by outline(
+    "QrCode",
+    "M3 3h6v6H3ZM15 3h6v6h-6ZM3 15h6v6H3ZM13 13h3v3h-3ZM20 13h1v4M13 20v1h3M19 19v2h2",
+  )
+
+  val Cloud: ImageVector by outline("Cloud", "M7 19a5 5 0 0 1-1-9.9 6.5 6.5 0 0 1 12.6 1.5A4.25 4.25 0 0 1 18 19Z")
+
+  val ExternalLink: ImageVector by outline("ExternalLink", "M10 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-5M14 3h7v7M21 3 10 14", autoMirror = true)
+
+  val Share: ImageVector by outline(
+    "Share",
+    "M9 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0ZM21 5a3 3 0 1 1-6 0a3 3 0 1 1 6 0ZM21 19a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z",
+    "M8.6 10.5l6.8-4M8.6 13.5l6.8 4",
   )
 
   val Check: ImageVector by outline("Check", "M20 6 9 17l-5-5")
@@ -345,6 +386,7 @@ internal fun ClawIcon(
 internal fun ImageVector.withPaintedStroke(size: Dp): ImageVector {
   if (viewportWidth != 24f || viewportHeight != 24f) return this
   val paths = root.map { it as? VectorPath ?: return this }
+  if (paths.none { it.stroke != null }) return this
   return ImageVector
     .Builder(name, size, size, viewportWidth, viewportHeight, autoMirror = autoMirror)
     .apply {

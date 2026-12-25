@@ -11,9 +11,10 @@ import ai.openclaw.app.GatewayCronRunSummary
 import ai.openclaw.app.GatewayCronScheduleEdit
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.resolveNativeText
-import ai.openclaw.app.ui.design.ClawIconBadge
-import ai.openclaw.app.ui.design.ClawListItem
-import ai.openclaw.app.ui.design.ClawListPanel
+import ai.openclaw.app.ui.design.ClawGroupedCard
+import ai.openclaw.app.ui.design.ClawGroupedRow
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPanel
 import ai.openclaw.app.ui.design.ClawPrimaryButton
 import ai.openclaw.app.ui.design.ClawSecondaryButton
@@ -27,20 +28,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -154,7 +143,7 @@ internal fun CronJobManagementPanel(
 @Composable
 private fun CronAdminAccessPanel() {
   ClawPanel(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-    CronPanelHeading(title = nativeString("Admin access required"), icon = Icons.Default.Lock)
+    CronPanelHeading(title = nativeString("Admin access required"), icon = ClawIcons.Lock)
     Text(
       text =
         nativeString(
@@ -192,14 +181,14 @@ private fun CronActionPanel(
         onClick = onRun,
         modifier = Modifier.weight(1f),
         enabled = enabled && !runPending,
-        icon = Icons.Default.PlayArrow,
+        icon = ClawIcons.Play,
       )
       ClawSecondaryButton(
         text = if (job.enabled) nativeString("Disable") else nativeString("Enable"),
         onClick = onToggleEnabled,
         modifier = Modifier.weight(1f),
         enabled = enabled,
-        icon = if (job.enabled) Icons.Default.Pause else Icons.Default.PlayArrow,
+        icon = if (job.enabled) ClawIcons.Pause else ClawIcons.Play,
       )
     }
     ClawSecondaryButton(
@@ -207,7 +196,7 @@ private fun CronActionPanel(
       onClick = onDelete,
       modifier = Modifier.fillMaxWidth(),
       enabled = enabled,
-      icon = Icons.Default.Delete,
+      icon = ClawIcons.Trash,
     )
   }
 }
@@ -224,7 +213,7 @@ private fun CronEditorPanel(
 ) {
   val edit = draft.edit
   ClawPanel(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-    CronPanelHeading(title = nativeString("Edit Automation"), icon = Icons.Default.Edit)
+    CronPanelHeading(title = nativeString("Edit Automation"), icon = ClawIcons.Pencil)
     CronSwitchRow(
       title = nativeString("Enabled"),
       subtitle = nativeString("Allow the scheduler to run this automation."),
@@ -299,7 +288,7 @@ private fun CronEditorPanel(
       },
       modifier = Modifier.fillMaxWidth(),
       enabled = enabled && draft.isDirty && !draft.hasIncomingConflict,
-      icon = Icons.Default.Save,
+      icon = ClawIcons.Save,
     )
     if (draft.requiresResolution) {
       ClawSecondaryButton(
@@ -547,14 +536,14 @@ private fun CronRunHistoryPanel(
   val error = (state as? GatewayCronRunHistoryState.Error)?.takeIf { it.id == jobId }?.message
   CronPanelHeading(
     title = nativeString("Recent Runs"),
-    icon = Icons.Default.History,
+    icon = ClawIcons.History,
     modifier = Modifier.fillMaxWidth(),
   ) {
     ClawSecondaryButton(
       text = if (loading) nativeString("Loading") else nativeString("Reload"),
       onClick = onRefresh,
       enabled = !loading,
-      icon = Icons.Default.Refresh,
+      icon = ClawIcons.Refresh,
     )
   }
   when {
@@ -567,11 +556,11 @@ private fun CronRunHistoryPanel(
     }
 
     else -> {
-      ClawListPanel(items = runs) { run ->
-        ClawListItem(
+      ClawGroupedCard(items = runs) { run ->
+        ClawGroupedRow(
           title = formatCronTimestamp(run.ts),
           subtitle = cronRunSubtitle(run),
-          leading = { ClawIconBadge(icon = Icons.Default.Schedule) },
+          icon = ClawIcons.Clock,
           trailing = {
             val (text, status) = cronRunStatus(run.status)
             ClawStatusPill(text = text, status = status)
@@ -594,7 +583,7 @@ private fun CronPanelHeading(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(17.dp), tint = ClawTheme.colors.text)
+    ClawIcon(icon = icon, contentDescription = null, tint = ClawTheme.colors.text)
     Text(
       text = title,
       style = ClawTheme.type.section,

@@ -6,6 +6,8 @@ import ai.openclaw.app.gateway.GatewayProxySaveResult
 import ai.openclaw.app.gateway.formatGatewayAuthority
 import ai.openclaw.app.hasPermission
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawIcons
+import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawPrimaryButton
 import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawTextField
@@ -22,11 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -204,7 +202,7 @@ internal fun GatewayAdditionDialog(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-          IconButton(onClick = ::back, enabled = !savingProxy) { Icon(Icons.AutoMirrored.Filled.ArrowBack, nativeString("Back")) }
+          ClawPlainIconButton(icon = ClawIcons.ArrowLeft, contentDescription = nativeString("Back"), onClick = ::back, enabled = !savingProxy)
           Text(nativeString("Add Gateway"), style = ClawTheme.type.title)
         }
         when (val current = step) {

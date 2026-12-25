@@ -33,24 +33,29 @@ import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.filter
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onChildren
@@ -58,8 +63,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -346,6 +349,8 @@ class NotificationSettingsScreenTest {
   }
 
   @Test
+  @Config(qualifiers = "w360dp-h800dp-mdpi")
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
   fun chatAlertScopeDefaultsToInvolvingMe() {
     showNotificationSettings()
 
@@ -358,9 +363,33 @@ class NotificationSettingsScreenTest {
           .positionInRoot.y
       }
     assertTrue(positions.zipWithNext().all { (first, second) -> first < second })
-    composeRule.onNodeWithText("Only chats involving me").performScrollTo().assertIsSelected()
-    composeRule.onNodeWithText("All visible chats").performScrollTo().performClick()
-    composeRule.onNodeWithText("All visible chats").assertIsSelected()
+    val involvingMe = composeRule.onNodeWithText("Only chats involving me")
+    val all = composeRule.onNodeWithText("All visible chats")
+    val radio = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+    val group = SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup) and hasAnyDescendant(hasText("Which chats"))
+    all.performScrollTo()
+    capture("scope")
+
+    fun SemanticsNodeInteraction.assertCheckmark(selected: Boolean) {
+      val row = performScrollTo().assert(radio).assert(hasAnyAncestor(group))
+      if (selected) row.assertIsSelected() else row.assertIsNotSelected()
+      val pixels = row.captureToImage().toPixelMap()
+      val ink =
+        (pixels.width - 36 until pixels.width - 16).flatMap { x ->
+          (0 until pixels.height).filter { y -> pixels[x, y].luminance() > 0.4f }.map { y -> x to y }
+        }
+      if (selected) {
+        assertTrue("The long stroke rises to the right", ink.isNotEmpty() && ink.last().second < ink.first().second)
+        assertTrue("The check bends below both ends", ink.maxOf { it.second } > ink.first().second)
+      } else {
+        assertTrue("No radio circle or check in an unselected row", ink.isEmpty())
+      }
+    }
+    involvingMe.assertCheckmark(true)
+    all.assertCheckmark(false)
+    all.performClick()
+    all.assertCheckmark(true)
+    involvingMe.assertCheckmark(false)
     assertEquals(ChatNotificationSessionScope.All, savedChatPreferences().sessionScope)
   }
 

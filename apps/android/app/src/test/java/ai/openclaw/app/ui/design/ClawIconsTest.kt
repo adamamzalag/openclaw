@@ -22,7 +22,7 @@ class ClawIconsTest {
   fun everyOutlineIconPaintsTheSameStrokeAtEverySize() {
     assertTrue(outlineIcons.size > 50)
     for (icon in outlineIcons) {
-      for (size in listOf(16.dp, 18.dp, 20.dp, 24.dp)) {
+      for (size in listOf(14.dp, 16.dp, 18.dp, 20.dp, 24.dp, 42.dp)) {
         val paths = icon.withPaintedStroke(size).root.map { it as VectorPath }
         assertTrue("${icon.name} has paths", paths.isNotEmpty())
         for (path in paths) {
@@ -37,7 +37,7 @@ class ClawIconsTest {
 
   @Test
   fun directionalIconsStillMirrorAfterStrokeScaling() {
-    for (icon in listOf(ClawIcons.ChevronRight, ClawIcons.ArrowLeft, ClawIcons.LogOut, ClawIcons.MenuTwoLine)) {
+    for (icon in listOf(ClawIcons.ChevronRight, ClawIcons.ArrowLeft, ClawIcons.LogOut, ClawIcons.MenuTwoLine, ClawIcons.ExternalLink)) {
       assertTrue(icon.name, icon.withPaintedStroke(20.dp).autoMirror)
     }
   }

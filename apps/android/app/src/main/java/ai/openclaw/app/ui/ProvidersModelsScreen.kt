@@ -9,7 +9,11 @@ import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.i18n.resolveNativeText
 import ai.openclaw.app.providerDisplayName
 import ai.openclaw.app.ui.design.ClawEmptyState
+import ai.openclaw.app.ui.design.ClawGroupedCard
+import ai.openclaw.app.ui.design.ClawGroupedRow
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPanel
+import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawScaffold
 import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawTheme
@@ -29,9 +33,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** Android provider readiness screen backed by the configured gateway model view. */
@@ -76,24 +76,7 @@ internal fun ProvidersModelsScreen(
     ) {
       item {
         Column(verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Surface(
-              onClick = onBack,
-              modifier = Modifier.size(ClawTheme.spacing.touchTarget),
-              shape = CircleShape,
-              color = Color.Transparent,
-              contentColor = ClawTheme.colors.text,
-              border = BorderStroke(1.dp, ClawTheme.colors.borderStrong),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = nativeString("Back"), modifier = Modifier.size(17.dp))
-              }
-            }
-          }
+          ClawPlainIconButton(icon = ClawIcons.ArrowLeft, contentDescription = nativeString("Back"), onClick = onBack)
           Column(verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxxs)) {
             Text(text = nativeString("Providers & Models"), style = ClawTheme.type.display, color = ClawTheme.colors.text)
             Text(
@@ -305,15 +288,13 @@ private fun ProviderMetricTile(
 
 @Composable
 private fun ProviderListRow(row: ProviderRow) {
-  ClawPanel(contentPadding = PaddingValues(horizontal = ClawTheme.spacing.xs, vertical = ClawTheme.spacing.xxs)) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
-      ProviderBadge(text = row.name)
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxxs)) {
-        Text(text = row.name, style = ClawTheme.type.body, color = ClawTheme.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(text = configuredModelsCountText(row.modelCount), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = 1)
-      }
-      AvailabilityPill(availability = row.availability, label = row.status)
-    }
+  ClawGroupedCard {
+    ClawGroupedRow(
+      title = row.name,
+      subtitle = configuredModelsCountText(row.modelCount),
+      leading = { ProviderBadge(text = row.name) },
+      trailing = { AvailabilityPill(availability = row.availability, label = row.status) },
+    )
   }
 }
 
@@ -333,20 +314,13 @@ internal fun configuredModelsCountText(count: Int): String =
 
 @Composable
 private fun ProviderModelRow(model: GatewayModelSummary) {
-  Surface(shape = RoundedCornerShape(ClawTheme.radii.row), color = ClawTheme.colors.surface, border = BorderStroke(1.dp, ClawTheme.colors.border)) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = ClawTheme.spacing.xxs, vertical = ClawTheme.spacing.xxs), verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs), verticalAlignment = Alignment.Top) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxxs)) {
-          Text(text = model.name, style = ClawTheme.type.body, color = ClawTheme.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-          Text(text = model.id, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        val availability = model.available.toProviderAvailability()
-        AvailabilityPill(availability = availability, label = availability.modelLabel.resolveNativeText())
-      }
-      modelCapabilities(model).takeIf { it.isNotEmpty() }?.let { capabilities ->
-        Text(text = capabilities, style = ClawTheme.type.caption, color = ClawTheme.colors.textSubtle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-      }
-    }
+  val availability = model.available.toProviderAvailability()
+  ClawGroupedCard {
+    ClawGroupedRow(
+      title = model.name,
+      subtitle = listOf(model.id, modelCapabilities(model)).filter { it.isNotEmpty() }.joinToString("\n"),
+      trailing = { AvailabilityPill(availability = availability, label = availability.modelLabel.resolveNativeText()) },
+    )
   }
 }
 

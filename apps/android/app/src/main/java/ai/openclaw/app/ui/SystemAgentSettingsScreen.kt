@@ -7,6 +7,7 @@ import ai.openclaw.app.systemagent.SystemAgentChatMessage
 import ai.openclaw.app.systemagent.SystemAgentChatQuestion
 import ai.openclaw.app.systemagent.SystemAgentChatQuestionOption
 import ai.openclaw.app.systemagent.SystemAgentChatState
+import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPanel
 import ai.openclaw.app.ui.design.ClawPlainIconButton
@@ -29,11 +30,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -81,7 +77,7 @@ internal fun SystemAgentSettingsScreen(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         ClawPlainIconButton(
-          icon = Icons.AutoMirrored.Filled.ArrowBack,
+          icon = ClawIcons.ArrowLeft,
           contentDescription = nativeString("Back"),
           onClick = onBack,
         )
@@ -91,11 +87,11 @@ internal fun SystemAgentSettingsScreen(
           color = ClawTheme.colors.text,
           modifier = Modifier.weight(1f),
         )
-        Icon(
-          imageVector = ClawIcons.OpenClaw,
+        ClawIcon(
+          icon = ClawIcons.OpenClaw,
           contentDescription = null,
           tint = ClawTheme.colors.primary,
-          modifier = Modifier.size(24.dp),
+          size = 24.dp,
         )
       }
 
@@ -146,11 +142,11 @@ private fun SystemAgentAccessGate(access: SystemAgentChatAccess) {
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Icon(
-        imageVector = if (access == SystemAgentChatAccess.Disconnected) Icons.Default.Lock else ClawIcons.OpenClaw,
+      ClawIcon(
+        icon = if (access == SystemAgentChatAccess.Disconnected) ClawIcons.Lock else ClawIcons.OpenClaw,
         contentDescription = null,
         tint = ClawTheme.colors.warning,
-        modifier = Modifier.size(42.dp),
+        size = 42.dp,
       )
       Text(text = title, style = ClawTheme.type.title, color = ClawTheme.colors.text)
       Text(
@@ -277,7 +273,7 @@ private fun SystemAgentConversation(
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Text(error, style = ClawTheme.type.caption, color = ClawTheme.colors.warning, modifier = Modifier.weight(1f))
-          ClawSecondaryButton(text = nativeString("Restart"), onClick = onRestart, icon = Icons.Default.Refresh)
+          ClawSecondaryButton(text = nativeString("Restart"), onClick = onRestart, icon = ClawIcons.Refresh)
         }
       }
     }

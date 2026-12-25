@@ -4,8 +4,8 @@ import ai.openclaw.app.GatewayChannelSummary
 import ai.openclaw.app.GatewayChannelsSummary
 import ai.openclaw.app.GatewaySummaryState
 import ai.openclaw.app.i18n.nativeString
-import ai.openclaw.app.ui.design.ClawListItem
-import ai.openclaw.app.ui.design.ClawListPanel
+import ai.openclaw.app.ui.design.ClawGroupedCard
+import ai.openclaw.app.ui.design.ClawGroupedRow
 import ai.openclaw.app.ui.design.ClawStatus
 import ai.openclaw.app.ui.design.ClawStatusPill
 import ai.openclaw.app.ui.design.ClawTextBadge
@@ -49,7 +49,7 @@ internal fun ChannelsSettingsScreen(
           text = nativeString("Telegram, WhatsApp, email, and other channels appear here after setup."),
         )
       } else {
-        ClawListPanel(items = channels) { channel -> ChannelRow(channel) }
+        ClawGroupedCard(items = channels) { channel -> ChannelRow(channel) }
       }
     }
   }
@@ -66,7 +66,7 @@ private fun ChannelRow(channel: GatewayChannelSummary) {
       channel.enabled -> nativeString("Setup") to ClawStatus.Warning
       else -> nativeString("Off") to ClawStatus.Neutral
     }
-  ClawListItem(
+  ClawGroupedRow(
     title = channel.label,
     subtitle = channelSubtitle(channel),
     leading = { ClawTextBadge(text = badgeInitials(channel.label, fallback = "C")) },

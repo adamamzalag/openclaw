@@ -12,8 +12,8 @@ import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.canApproveGatewayDevicePairing
 import ai.openclaw.app.currentAppLanguage
 import ai.openclaw.app.i18n.nativeString
-import ai.openclaw.app.ui.design.ClawListItem
-import ai.openclaw.app.ui.design.ClawListPanel
+import ai.openclaw.app.ui.design.ClawGroupedCard
+import ai.openclaw.app.ui.design.ClawGroupedRow
 import ai.openclaw.app.ui.design.ClawPanel
 import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawStatus
@@ -421,7 +421,7 @@ private fun <T> NodesSection(
       style = ClawTheme.type.caption,
       color = ClawTheme.colors.textMuted,
     )
-    ClawListPanel(items = items, row = row)
+    ClawGroupedCard(items = items, row = row)
   }
 }
 
@@ -468,7 +468,7 @@ private fun DeviceListRow(
   statusText: String,
   status: ClawStatus,
 ) {
-  ClawListItem(
+  ClawGroupedRow(
     title = title,
     subtitle = subtitle,
     leading = { ClawTextBadge(text = badge) },

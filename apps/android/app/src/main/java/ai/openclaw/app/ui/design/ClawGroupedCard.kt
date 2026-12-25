@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
@@ -11,6 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
@@ -70,6 +73,14 @@ internal fun ClawGroupedCard(
 }
 
 @Composable
+internal fun <T> ClawGroupedCard(
+  items: List<T>,
+  row: @Composable (T) -> Unit,
+) {
+  ClawGroupedCard { items.forEach { row(it) } }
+}
+
+@Composable
 internal fun ClawGroupedRow(
   title: String,
   modifier: Modifier = Modifier,
@@ -79,6 +90,7 @@ internal fun ClawGroupedRow(
   needsAttention: Boolean = false,
   enabled: Boolean = true,
   onClick: (() -> Unit)? = null,
+  leading: (@Composable () -> Unit)? = null,
   trailing: (@Composable () -> Unit)? = null,
 ) {
   val colors = ClawTheme.colors
@@ -88,6 +100,7 @@ internal fun ClawGroupedRow(
     subtitle = subtitle,
     subtitleColor = statusColor,
     icon = icon,
+    leading = leading,
     enabled = enabled,
     interaction = if (onClick == null) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick),
     modifier = modifier,
@@ -121,6 +134,31 @@ internal fun ClawGroupedRow(
 }
 
 @Composable
+internal fun ClawGroupedSelectionRow(
+  title: String,
+  selected: Boolean,
+  subtitle: String?,
+  icon: ImageVector? = null,
+  value: String? = null,
+  enabled: Boolean = true,
+  onClick: () -> Unit,
+) {
+  ClawGroupedRow(
+    title = title,
+    subtitle = subtitle,
+    icon = icon,
+    value = value,
+    enabled = enabled,
+    modifier = Modifier.selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
+    trailing = {
+      Box(Modifier.size(ClawTheme.spacing.iconV3)) {
+        if (selected) ClawIcon(ClawIcons.Check, contentDescription = null, tint = ClawTheme.colors.text)
+      }
+    },
+  )
+}
+
+@Composable
 internal fun ClawGroupedSwitchRow(
   title: String,
   checked: Boolean,
@@ -129,11 +167,13 @@ internal fun ClawGroupedSwitchRow(
   subtitle: String? = null,
   icon: ImageVector? = null,
   enabled: Boolean = true,
+  leading: (@Composable () -> Unit)? = null,
 ) {
   GroupedRowFrame(
     title = title,
     subtitle = subtitle,
     icon = icon,
+    leading = leading,
     enabled = enabled,
     interaction = Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
     modifier = modifier,
@@ -148,6 +188,7 @@ private fun GroupedRowFrame(
   subtitle: String?,
   subtitleColor: Color = ClawTheme.colors.captionColor,
   icon: ImageVector?,
+  leading: (@Composable () -> Unit)? = null,
   enabled: Boolean,
   interaction: Modifier,
   modifier: Modifier,
@@ -156,7 +197,8 @@ private fun GroupedRowFrame(
   val colors = ClawTheme.colors
   val gutter = ClawTheme.spacing.sm
   val iconSize = ClawTheme.spacing.iconV3
-  val textStart = if (icon == null) gutter else gutter + iconSize + gutter
+  val leadingSize = if (leading != null) ClawTheme.spacing.iconSlot else iconSize
+  val textStart = if (icon == null && leading == null) gutter else gutter + leadingSize + gutter
   val line = colors.hairline
   Row(
     modifier =
@@ -174,7 +216,9 @@ private fun GroupedRowFrame(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(gutter),
   ) {
-    if (icon != null) {
+    if (leading != null) {
+      Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) { leading() }
+    } else if (icon != null) {
       ClawIcon(icon = icon, contentDescription = null, size = iconSize, tint = colors.textMuted)
     }
     FlowRow(

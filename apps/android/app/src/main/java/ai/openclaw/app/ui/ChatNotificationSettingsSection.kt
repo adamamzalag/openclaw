@@ -10,6 +10,7 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.selectableAgents
 import ai.openclaw.app.ui.design.ClawGroupedCard
 import ai.openclaw.app.ui.design.ClawGroupedRow
+import ai.openclaw.app.ui.design.ClawGroupedSelectionRow
 import ai.openclaw.app.ui.design.ClawGroupedSwitchRow
 import ai.openclaw.app.ui.design.ClawTextField
 import ai.openclaw.app.ui.design.ClawTheme
@@ -19,9 +20,7 @@ import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,9 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -160,8 +156,8 @@ private fun ChatNotificationScopePanel(
 ) {
   ClawGroupedCard(header = nativeString("Which chats"), modifier = Modifier.selectableGroup()) {
     ChatNotificationSessionScope.entries.forEach { scope ->
-      val selected = scope == preferences.sessionScope
-      ClawGroupedRow(
+      ClawGroupedSelectionRow(
+        selected = scope == preferences.sessionScope,
         title =
           when (scope) {
             ChatNotificationSessionScope.InvolvingMe -> nativeString("Only chats involving me")
@@ -182,8 +178,7 @@ private fun ChatNotificationScopePanel(
             }
           },
         enabled = preferences.enabled,
-        modifier = Modifier.selectable(selected = selected, enabled = preferences.enabled, role = Role.RadioButton) { edit { it.copy(sessionScope = scope) } },
-        trailing = { RadioButton(selected = selected, onClick = null) },
+        onClick = { edit { it.copy(sessionScope = scope) } },
       )
     }
   }
