@@ -194,20 +194,22 @@ class SessionsScreenGestureTest {
     composeRule.waitUntil(10_000) { lists.size == before + 1 }
     composeRule.onNode(refreshSpinner).assertExists()
 
-    prefs.gatewayRegistry.upsert(GatewayRegistryEntry("other-gateway", GatewayRegistryEntryKind.MANUAL, "Other Gateway"))
-    composeRule.runOnIdle { prefs.gatewayRegistry.setActive("other-gateway") }
-    composeRule.waitUntil(10_000) { composeRule.onAllNodes(refreshSpinner).fetchSemanticsNodes().isEmpty() }
-    assertTrue("The old request is still unanswered", oldRequest.isActive)
-
-    // The new Gateway accepts its own pull, and the old answer cannot end that one.
+    // Reads after the switch wait on their own answer, so only the old Gateway stays stalled on the old one.
     val newRequest = CompletableDeferred<Unit>()
     held = newRequest
     val switched = lists.size
+    prefs.gatewayRegistry.upsert(GatewayRegistryEntry("other-gateway", GatewayRegistryEntryKind.MANUAL, "Other Gateway"))
+    composeRule.runOnIdle { prefs.gatewayRegistry.setActive("other-gateway") }
+    composeRule.waitUntil(10_000) { composeRule.onAllNodes(refreshSpinner).fetchSemanticsNodes().isEmpty() }
+
+    // Roster loads are serialized, so the new read can only start if the switch ended the stalled one.
     pull(300f)
     composeRule.onNode(refreshSpinner).assertExists()
-    oldRequest.complete(Unit)
-    // Roster loads are serialized, so the new read starts once the old one ends.
     composeRule.waitUntil(10_000) { lists.size > switched }
+    assertTrue("The new read must not need the old answer", oldRequest.isActive)
+
+    // A late old answer cannot end the new Gateway's refresh.
+    oldRequest.complete(Unit)
     composeRule.mainClock.advanceTimeBy(2_000)
     composeRule.waitForIdle()
     composeRule.onNode(refreshSpinner).assertExists()

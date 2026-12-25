@@ -5898,9 +5898,15 @@ class ChatController internal constructor(
     scope.launch { fetchSessionsForCurrentWindow() }
   }
 
+  /** Cancelling the caller also ends the load, so a stalled Gateway cannot keep holding the roster lock. */
   internal suspend fun reloadSessionsForCurrentWindow(): Boolean {
     refreshSessionGroups()
-    return scope.async { fetchSessionsForCurrentWindow() }.await()
+    val load = scope.async { fetchSessionsForCurrentWindow() }
+    return try {
+      load.await()
+    } finally {
+      load.cancel()
+    }
   }
 
   private suspend fun pollHealthIfNeeded(
