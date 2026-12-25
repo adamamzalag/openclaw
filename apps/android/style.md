@@ -187,6 +187,32 @@ Callers pass localized labels; these components contain no copy of their own.
 to an instant change when system animations are off. Material does not expose the timing of
 its modal sheet, so `ClawSheetContainer` keeps Material's own sheet motion.
 
+- Collapsible sections use `ClawExpandable`. It clips only while moving, so a row dragged out
+  of an open section stays visible.
+- Lists that reorder use `animateItem` with `ClawMotion.itemSpec` and stable keys. The spec is
+  null when system animations are off, which skips the animation.
+- Disclosures inside the chat transcript use `ClawReveal`: full height at once with a fade,
+  and an instant close. Animating height there leaves blank space in the reversed list.
+- Open and close the drawer with `DrawerState.moveTo` and the shared drawer spec.
+- Secondary routes and the command palette preview system Back through
+  `rememberPredictiveBackPreview`. Back always closes a moving or open drawer first.
+- A swipe on a table or code block opens the drawer only when that block was already at its
+  leading edge when the finger went down.
+- Threads refreshes with `PullToRefreshBox`, a `surfaceRaised` indicator, and a matching
+  TalkBack action.
+
+### Haptics
+
+Use `rememberClawHaptics`: `commit` for pin, archive, and accepted sends; `select` for a
+changed filter. Long-press menus already get feedback from `combinedClickable`. Never add
+haptics to scrolling, pulling, or a tap that changes nothing.
+
+### Launch
+
+The system splash uses the canvas color of the chosen appearance and stays up until the first
+screen is ready, for at most 1.5 seconds. Do not draw a separate startup screen. Splash colors
+in `res/values*/colors.xml` must match the `canvas` token.
+
 ## 7. Inputs And Forms
 
 - Always show explicit label or clear context title.
@@ -224,7 +250,8 @@ Tokens and shared components:
 - `app/src/main/java/ai/openclaw/app/ui/design/ClawSurfaces.kt`
 - `app/src/main/java/ai/openclaw/app/ui/design/ClawComponents.kt`
 - `app/src/main/java/ai/openclaw/app/ui/design/ClawNavigation.kt`
-- `app/src/main/java/ai/openclaw/app/ui/design/ClawRoles.kt` and `ClawMotion.kt`
+- `app/src/main/java/ai/openclaw/app/ui/design/ClawRoles.kt`, `ClawMotion.kt`, and
+  `ClawHaptics.kt`
 - `app/src/main/java/ai/openclaw/app/ui/design/ClawIcons.kt` and `ClawControls.kt`
 - `app/src/main/java/ai/openclaw/app/ui/design/ClawTopBar.kt`
 - `app/src/main/java/ai/openclaw/app/ui/design/ClawSessionRow.kt`
@@ -237,6 +264,7 @@ Shell and screens:
 - `app/src/main/java/ai/openclaw/app/ui/SidebarShell.kt`
 - `app/src/main/java/ai/openclaw/app/ui/SidebarContent.kt`
 - `app/src/main/java/ai/openclaw/app/ui/ShellScreen.kt`
+- `app/src/main/java/ai/openclaw/app/ui/PredictiveBack.kt`
 - `app/src/main/java/ai/openclaw/app/ui/SettingsScreens.kt`
 - `app/src/main/java/ai/openclaw/app/ui/OnboardingFlow.kt`
 - `app/src/main/java/ai/openclaw/app/MainViewModel.kt`

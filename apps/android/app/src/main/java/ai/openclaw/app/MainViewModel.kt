@@ -574,6 +574,8 @@ class MainViewModel internal constructor(
 
   internal fun refreshCurrentChatSessionWindow(): Unit = ensureRuntime().chat.refreshSessionsForCurrentWindow()
 
+  internal suspend fun reloadChatSessionWindow(): Boolean = ensureRuntime().chat.reloadSessionsForCurrentWindow()
+
   internal suspend fun loadMoreChatSessions(): Boolean = ensureRuntime().chat.loadMoreSessions()
 
   val sessionCustomGroups: StateFlow<List<String>> = prefs.sessionCustomGroups

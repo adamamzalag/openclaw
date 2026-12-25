@@ -1,6 +1,11 @@
 package ai.openclaw.app.ui
 
+import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.rememberClawMotionSpec
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,6 +16,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.recalculateWindowInsets
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.runtime.Composable
@@ -18,12 +24,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -33,7 +47,56 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.window.layout.DisplayFeature
 import androidx.window.layout.FoldingFeature
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+internal val DrawerSwipeThreshold = 48.dp
+
+/** Material deprecates the spec overload, but `open()` and `close()` cannot use the shared drawer timing. */
+@Suppress("DEPRECATION")
+internal suspend fun DrawerState.moveTo(
+  target: DrawerValue,
+  spec: FiniteAnimationSpec<Float>,
+) = animateTo(target, spec)
+
+internal class DrawerSwipeConnection(
+  private val thresholdPx: Float,
+  private val openingSign: Float,
+  private val canOpen: () -> Boolean,
+  private val onOpen: () -> Unit,
+) : NestedScrollConnection {
+  private var tracking = false
+  private var travel = 0f
+
+  fun startGesture() {
+    tracking = true
+    travel = 0f
+  }
+
+  fun endGesture() {
+    tracking = false
+  }
+
+  override fun onPostScroll(
+    consumed: Offset,
+    available: Offset,
+    source: NestedScrollSource,
+  ): Offset {
+    if (!tracking || source != NestedScrollSource.UserInput) return Offset.Zero
+    if (consumed.x != 0f || !canOpen()) {
+      endGesture()
+      return Offset.Zero
+    }
+    if (available.x == 0f) return Offset.Zero
+    travel = (travel + available.x * openingSign).coerceAtLeast(0f)
+    if (travel == 0f) return Offset.Zero
+    if (travel >= thresholdPx) {
+      endGesture()
+      onOpen()
+    }
+    return Offset(available.x, 0f)
+  }
+}
 
 internal data class SidebarPaneBounds(
   val start: IntRect,
@@ -90,6 +153,20 @@ internal fun SidebarNavigationShell(
 ) {
   val currentSidebar by rememberUpdatedState(drawerContent)
   val sidebar = remember { movableContentOf { currentSidebar() } }
+  val swipeScope = rememberCoroutineScope()
+  val openingSign = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
+  val swipeThresholdPx = with(LocalDensity.current) { DrawerSwipeThreshold.toPx() }
+  val swipeEnabled by rememberUpdatedState(sidebarPanes == null && gesturesEnabled)
+  val drawerSpec by rememberUpdatedState(rememberClawMotionSpec<Float>(ClawMotion.DrawerDurationMs))
+  val drawerSwipe =
+    remember(drawerState, openingSign, swipeThresholdPx) {
+      DrawerSwipeConnection(
+        thresholdPx = swipeThresholdPx,
+        openingSign = openingSign,
+        canOpen = { swipeEnabled && drawerState.isClosed },
+        onOpen = { swipeScope.launch { drawerState.moveTo(DrawerValue.Open, drawerSpec) } },
+      )
+    }
 
   BoxWithConstraints(Modifier.fillMaxSize()) {
     val density = LocalDensity.current
@@ -145,7 +222,21 @@ internal fun SidebarNavigationShell(
         Layout(
           content = {
             // Keep the focused destination attached to the same parents across mode changes.
-            Box(Modifier.recalculateWindowInsets().clipToBounds()) { content() }
+            Box(
+              Modifier
+                .recalculateWindowInsets()
+                .clipToBounds()
+                .pointerInput(drawerSwipe) {
+                  awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    drawerSwipe.startGesture()
+                    do {
+                      val event = awaitPointerEvent(PointerEventPass.Final)
+                    } while (event.changes.any { it.pressed })
+                    drawerSwipe.endGesture()
+                  }
+                }.nestedScroll(drawerSwipe),
+            ) { content() }
             if (sidebarPanes != null) {
               Box(Modifier.recalculateWindowInsets().clipToBounds().testTag("sidebar-permanent")) { sidebar() }
             }

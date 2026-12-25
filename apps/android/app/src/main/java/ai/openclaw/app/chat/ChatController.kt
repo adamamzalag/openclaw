@@ -5898,6 +5898,11 @@ class ChatController internal constructor(
     scope.launch { fetchSessionsForCurrentWindow() }
   }
 
+  internal suspend fun reloadSessionsForCurrentWindow(): Boolean {
+    refreshSessionGroups()
+    return scope.async { fetchSessionsForCurrentWindow() }.await()
+  }
+
   private suspend fun pollHealthIfNeeded(
     sessionKey: String = _sessionKey.value,
     historyGeneration: Long? = null,

@@ -27,6 +27,7 @@ import ai.openclaw.app.ui.design.ClawEmptyState
 import ai.openclaw.app.ui.design.ClawIconBadge
 import ai.openclaw.app.ui.design.ClawListItem
 import ai.openclaw.app.ui.design.ClawListPanel
+import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawPanel
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawPrimaryButton
@@ -37,6 +38,7 @@ import ai.openclaw.app.ui.design.ClawStatus
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.OpenClawMascot
 import ai.openclaw.app.ui.design.agentAvatarSource
+import ai.openclaw.app.ui.design.rememberClawMotionSpec
 import ai.openclaw.app.ui.design.statusColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -149,11 +151,12 @@ fun ShellScreen(
       val sidebarDrawerState = key(permanentSidebar) { rememberDrawerState(initialValue = DrawerValue.Closed) }
       var sidebarRowDragging by remember(sidebarDrawerState) { mutableStateOf(false) }
       val drawerScope = key(sidebarDrawerState) { rememberCoroutineScope() }
+      val drawerSpec = rememberClawMotionSpec<Float>(ClawMotion.DrawerDurationMs)
       val openSidebar: () -> Unit = {
-        if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.open() }
+        if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.moveTo(DrawerValue.Open, drawerSpec) }
       }
       val closeSidebar: () -> Unit = {
-        if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.close() }
+        if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.moveTo(DrawerValue.Closed, drawerSpec) }
       }
       val openChat: () -> Unit = {
         nav.selectTab(Tab.Chat)
@@ -198,23 +201,16 @@ fun ShellScreen(
         conversationScreenWasActive = conversationScreenActive
       }
 
-      BackHandler(
-        enabled =
-          (
-            permanentSidebar ||
-              (
-                sidebarDrawerState.currentValue == DrawerValue.Closed &&
-                  sidebarDrawerState.targetValue == DrawerValue.Closed
-              )
-          ) &&
-            nav.activeTab != Tab.Overview,
-      ) {
-        nav.back()
-      }
+      val drawerAtRest =
+        permanentSidebar ||
+          (sidebarDrawerState.currentValue == DrawerValue.Closed && sidebarDrawerState.targetValue == DrawerValue.Closed)
+      val routeBack = rememberPredictiveBackPreview(enabled = drawerAtRest && nav.activeTab != Tab.Overview, onBack = nav::back)
 
-      BackHandler(enabled = commandOpen) {
-        commandOpen = false
-      }
+      // Material handles Back only once the drawer is open. Without this, Back while it is still
+      // sliding reaches the system and closes the app.
+      BackHandler(enabled = !drawerAtRest, onBack = closeSidebar)
+
+      val commandBack = rememberPredictiveBackPreview(enabled = commandOpen) { commandOpen = false }
 
       val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -294,113 +290,117 @@ fun ShellScreen(
             )
           },
         ) {
-          when (nav.activeTab) {
-            Tab.Overview -> {
-              OverviewScreen(
-                viewModel = viewModel,
-                showSidebarButton = !permanentSidebar,
-                onOpenSidebar = openSidebar,
-                onSelectTab = nav::selectTab,
-                onOpenSettingsRoute = nav::openSettingsRoute,
-                onOpenCommand = { commandOpen = true },
-              )
-            }
+          Box(Modifier.fillMaxSize().predictiveBackPreview(routeBack)) {
+            when (nav.activeTab) {
+              Tab.Overview -> {
+                OverviewScreen(
+                  viewModel = viewModel,
+                  showSidebarButton = !permanentSidebar,
+                  onOpenSidebar = openSidebar,
+                  onSelectTab = nav::selectTab,
+                  onOpenSettingsRoute = nav::openSettingsRoute,
+                  onOpenCommand = { commandOpen = true },
+                )
+              }
 
-            Tab.Chat -> {
-              UnifiedChatShellScreen(
-                viewModel = viewModel,
-                tabletopPanes = foldBounds.tabletop,
-                features = features,
-                showSidebarButton = !permanentSidebar,
-                onOpenSidebar = openSidebar,
-                onOpenDashboard = nav::openSessionDashboard,
-                onOpenGatewaySettings = { nav.openSettingsRoute(SettingsRoute.Gateway) },
-                onOpenProvidersModels = { nav.openDetailTab(Tab.ProvidersModels) },
-                allowDesktopHandoffPresentation =
-                  !commandOpen && pendingTrust == null && gatewayAddition == null &&
-                    (permanentSidebar || (sidebarDrawerState.currentValue == DrawerValue.Closed && sidebarDrawerState.targetValue == DrawerValue.Closed)),
-              )
-            }
+              Tab.Chat -> {
+                UnifiedChatShellScreen(
+                  viewModel = viewModel,
+                  tabletopPanes = foldBounds.tabletop,
+                  features = features,
+                  showSidebarButton = !permanentSidebar,
+                  onOpenSidebar = openSidebar,
+                  onOpenDashboard = nav::openSessionDashboard,
+                  onOpenGatewaySettings = { nav.openSettingsRoute(SettingsRoute.Gateway) },
+                  onOpenProvidersModels = { nav.openDetailTab(Tab.ProvidersModels) },
+                  allowDesktopHandoffPresentation =
+                    !commandOpen && pendingTrust == null && gatewayAddition == null &&
+                      (permanentSidebar || (sidebarDrawerState.currentValue == DrawerValue.Closed && sidebarDrawerState.targetValue == DrawerValue.Closed)),
+                )
+              }
 
-            Tab.ProvidersModels -> {
-              ProvidersModelsScreen(
-                viewModel = viewModel,
-                onBack = nav::back,
-              )
-            }
+              Tab.ProvidersModels -> {
+                ProvidersModelsScreen(
+                  viewModel = viewModel,
+                  onBack = nav::back,
+                )
+              }
 
-            Tab.Sessions -> {
-              SessionsScreen(
-                viewModel = viewModel,
-                showSidebarButton = !permanentSidebar,
-                onOpenSidebar = openSidebar,
-                onOpenChat = { nav.selectTab(Tab.Chat) },
-              )
-            }
+              Tab.Sessions -> {
+                SessionsScreen(
+                  viewModel = viewModel,
+                  showSidebarButton = !permanentSidebar,
+                  onOpenSidebar = openSidebar,
+                  onOpenChat = { nav.selectTab(Tab.Chat) },
+                )
+              }
 
-            Tab.Files -> {
-              WorkspaceFilesScreen(
-                viewModel = viewModel,
-                onBack = nav::back,
-              )
-            }
+              Tab.Files -> {
+                WorkspaceFilesScreen(
+                  viewModel = viewModel,
+                  onBack = nav::back,
+                )
+              }
 
-            Tab.Dashboard -> {
-              SessionDashboardScreen(
-                viewModel = viewModel,
-                sessionKey = nav.dashboardSessionKey,
-                onBack = nav::back,
-              )
-            }
+              Tab.Dashboard -> {
+                SessionDashboardScreen(
+                  viewModel = viewModel,
+                  sessionKey = nav.dashboardSessionKey,
+                  onBack = nav::back,
+                )
+              }
 
-            Tab.Settings -> {
-              SettingsShellScreen(
-                viewModel = viewModel,
-                route = nav.settingsRoute,
-                showSidebarButton = !permanentSidebar,
-                onOpenSidebar = openSidebar,
-                onRouteChange = nav::openSettingsRouteFromHome,
-                onBack = nav::back,
-                onOpenCommand = { commandOpen = true },
-              )
+              Tab.Settings -> {
+                SettingsShellScreen(
+                  viewModel = viewModel,
+                  route = nav.settingsRoute,
+                  showSidebarButton = !permanentSidebar,
+                  onOpenSidebar = openSidebar,
+                  onRouteChange = nav::openSettingsRouteFromHome,
+                  onBack = nav::back,
+                  onOpenCommand = { commandOpen = true },
+                )
+              }
             }
           }
         }
 
         if (commandOpen) {
-          CommandPalette(
-            viewModel = viewModel,
-            onDismiss = { commandOpen = false },
-            onOpen = { action ->
-              when (action) {
-                CommandAction.Chat, CommandAction.Voice -> {
-                  nav.selectTab(Tab.Chat)
-                }
+          Box(Modifier.fillMaxSize().predictiveBackPreview(commandBack)) {
+            CommandPalette(
+              viewModel = viewModel,
+              onDismiss = { commandOpen = false },
+              onOpen = { action ->
+                when (action) {
+                  CommandAction.Chat, CommandAction.Voice -> {
+                    nav.selectTab(Tab.Chat)
+                  }
 
-                CommandAction.Sessions -> {
-                  nav.openDetailTab(Tab.Sessions)
-                }
+                  CommandAction.Sessions -> {
+                    nav.openDetailTab(Tab.Sessions)
+                  }
 
-                is CommandAction.Settings -> {
-                  when {
-                    // Keep the provider command on its standalone screen; entering
-                    // Settings detail would also start the Home summary refreshes.
-                    action.route == SettingsRoute.ProvidersModels -> nav.openDetailTab(Tab.ProvidersModels)
+                  is CommandAction.Settings -> {
+                    when {
+                      // Keep the provider command on its standalone screen; entering
+                      // Settings detail would also start the Home summary refreshes.
+                      action.route == SettingsRoute.ProvidersModels -> nav.openDetailTab(Tab.ProvidersModels)
 
-                    action.route != SettingsRoute.Home && nav.activeTab == Tab.Settings && nav.settingsRoute == SettingsRoute.Home -> nav.openSettingsRouteFromHome(action.route)
+                      action.route != SettingsRoute.Home && nav.activeTab == Tab.Settings && nav.settingsRoute == SettingsRoute.Home -> nav.openSettingsRouteFromHome(action.route)
 
-                    else -> nav.openSettingsRoute(action.route)
+                      else -> nav.openSettingsRoute(action.route)
+                    }
                   }
                 }
-              }
-              commandOpen = false
-            },
-            onOpenSession = { sessionKey, ownerAgentId ->
-              viewModel.switchChatSession(sessionKey, ownerAgentId)
-              nav.selectTab(Tab.Chat)
-              commandOpen = false
-            },
-          )
+                commandOpen = false
+              },
+              onOpenSession = { sessionKey, ownerAgentId ->
+                viewModel.switchChatSession(sessionKey, ownerAgentId)
+                nav.selectTab(Tab.Chat)
+                commandOpen = false
+              },
+            )
+          }
         }
 
         gatewayAddition?.let { request ->

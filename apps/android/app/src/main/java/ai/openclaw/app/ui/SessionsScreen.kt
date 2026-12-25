@@ -9,13 +9,17 @@ import ai.openclaw.app.chat.isSessionRunActive
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawEmptyState
 import ai.openclaw.app.ui.design.ClawLoadingState
+import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawPrimaryButton
 import ai.openclaw.app.ui.design.ClawScaffold
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.design.sessionColorNames
 import ai.openclaw.app.ui.design.sessionColorStripe
+import android.widget.Toast
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -56,6 +60,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.MicNone
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +68,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -82,12 +90,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -100,6 +112,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
+private const val PULL_REFRESH_MINIMUM_MS = 400L
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SessionsScreen(
   viewModel: MainViewModel,
@@ -112,6 +127,13 @@ internal fun SessionsScreen(
   val activeGatewayStableId by viewModel.activeGatewayStableId.collectAsState()
   val isConnected by viewModel.isConnected.collectAsState()
   val coroutineScope = rememberCoroutineScope()
+  val context = LocalContext.current
+  val haptics = rememberClawHaptics()
+  val animationsEnabled = rememberSystemAnimationsEnabled()
+  val rowFade = remember(animationsEnabled) { ClawMotion.itemSpec<Float>(animationsEnabled) }
+  val rowPlacement: FiniteAnimationSpec<IntOffset>? = remember(animationsEnabled) { ClawMotion.itemSpec(animationsEnabled) }
+  val pullToRefreshState = rememberPullToRefreshState()
+  var refreshing by remember { mutableStateOf(false) }
   val searchFocusRequester = remember { FocusRequester() }
   val keyboardController = LocalSoftwareKeyboardController.current
   var filter by rememberSaveable { mutableStateOf(SessionFilter.Recent) }
@@ -190,6 +212,30 @@ internal fun SessionsScreen(
     }
   }
 
+  val selectFilter: (SessionFilter) -> Unit = { next ->
+    if (next != filter) {
+      filter = next
+      haptics.select()
+    }
+  }
+  val refreshThreads: () -> Unit = {
+    if (!refreshing) {
+      refreshing = true
+      coroutineScope.launch {
+        try {
+          val minimum = launch { delay(PULL_REFRESH_MINIMUM_MS) }
+          val refreshed = viewModel.reloadChatSessionWindow()
+          minimum.join()
+          if (!refreshed && !viewModel.isConnected.value) {
+            Toast.makeText(context, nativeString("Check the Gateway connection and try again."), Toast.LENGTH_SHORT).show()
+          }
+        } finally {
+          refreshing = false
+        }
+      }
+    }
+  }
+
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   LaunchedEffect(nextAttentionExpiry, nextWake, personalPins, activeGatewayStableId, filter, lifecycle) {
     val expiry = nextAttentionExpiry ?: return@LaunchedEffect
@@ -209,237 +255,272 @@ internal fun SessionsScreen(
       ),
     contentWindowInsets = WindowInsets.safeDrawing,
   ) {
-    LazyColumn(
-      modifier = Modifier.fillMaxSize(),
-      verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
-      contentPadding = PaddingValues(bottom = ClawTheme.spacing.xxxs),
+    PullToRefreshBox(
+      isRefreshing = refreshing,
+      onRefresh = refreshThreads,
+      modifier = Modifier.fillMaxSize().testTag("threads-pull-to-refresh"),
+      state = pullToRefreshState,
+      indicator = {
+        PullToRefreshDefaults.Indicator(
+          state = pullToRefreshState,
+          isRefreshing = refreshing,
+          modifier = Modifier.align(Alignment.TopCenter),
+          containerColor = ClawTheme.colors.surfaceRaised,
+          color = ClawTheme.colors.text,
+        )
+      },
     ) {
-      item {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
-        ) {
-          if (showSidebarButton) {
+      LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
+        contentPadding = PaddingValues(bottom = ClawTheme.spacing.xxxs),
+      ) {
+        item {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
+          ) {
+            if (showSidebarButton) {
+              ClawPlainIconButton(
+                icon = Icons.Default.Menu,
+                contentDescription = nativeString("Show Sidebar"),
+                onClick = onOpenSidebar,
+                modifier = Modifier.testTag("sidebar-open-sessions"),
+              )
+            }
+            val refreshLabel = nativeString("Refresh")
+            Text(
+              text = nativeString("Threads"),
+              style = ClawTheme.type.display,
+              color = ClawTheme.colors.text,
+              modifier =
+                Modifier.weight(1f).semantics {
+                  customActions =
+                    listOf(
+                      CustomAccessibilityAction(refreshLabel) {
+                        refreshThreads()
+                        true
+                      },
+                    )
+                },
+            )
             ClawPlainIconButton(
-              icon = Icons.Default.Menu,
-              contentDescription = nativeString("Show Sidebar"),
-              onClick = onOpenSidebar,
-              modifier = Modifier.testTag("sidebar-open-sessions"),
+              icon = Icons.Default.Search,
+              contentDescription = nativeString("Focus thread search"),
+              onClick = {
+                searchFocusRequester.requestFocus()
+                keyboardController?.show()
+              },
             )
           }
-          Text(text = nativeString("Threads"), style = ClawTheme.type.display, color = ClawTheme.colors.text, modifier = Modifier.weight(1f))
-          ClawPlainIconButton(
-            icon = Icons.Default.Search,
-            contentDescription = nativeString("Focus thread search"),
-            onClick = {
-              searchFocusRequester.requestFocus()
-              keyboardController?.show()
+        }
+
+        item {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxxs),
+            verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxxs),
+          ) {
+            FilterPill(text = nativeString("Recent"), icon = Icons.Outlined.AccessTime, active = filter == SessionFilter.Recent, onClick = { selectFilter(SessionFilter.Recent) })
+            FilterPill(text = nativeString("Current"), icon = Icons.Outlined.MicNone, active = filter == SessionFilter.Current, showDot = sessions.any { it.key == chatSessionKey }, onClick = { selectFilter(SessionFilter.Current) })
+            FilterPill(text = nativeString("Snoozed"), icon = Icons.Outlined.AccessTime, active = filter == SessionFilter.Snoozed, onClick = { selectFilter(SessionFilter.Snoozed) })
+            FilterPill(text = nativeString("Archived"), icon = Icons.Outlined.Archive, active = filter == SessionFilter.Archived, onClick = { selectFilter(SessionFilter.Archived) })
+            FilterPill(text = nativeString("Automations"), icon = Icons.Outlined.Schedule, active = filter == SessionFilter.Automations, onClick = { selectFilter(SessionFilter.Automations) })
+          }
+        }
+
+        item {
+          OutlinedTextField(
+            value = searchText,
+            onValueChange = { searchText = it },
+            modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
+            placeholder = { Text(text = nativeString("Search threads"), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted) },
+            singleLine = true,
+            trailingIcon = {
+              if (searchText.isNotEmpty()) {
+                IconButton(onClick = { searchText = "" }) {
+                  Icon(imageVector = Icons.Default.Close, contentDescription = nativeString("Clear thread search"))
+                }
+              }
             },
           )
         }
-      }
 
-      item {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxxs),
-          verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxxs),
-        ) {
-          FilterPill(text = nativeString("Recent"), icon = Icons.Outlined.AccessTime, active = filter == SessionFilter.Recent, onClick = { filter = SessionFilter.Recent })
-          FilterPill(text = nativeString("Current"), icon = Icons.Outlined.MicNone, active = filter == SessionFilter.Current, showDot = sessions.any { it.key == chatSessionKey }, onClick = { filter = SessionFilter.Current })
-          FilterPill(text = nativeString("Snoozed"), icon = Icons.Outlined.AccessTime, active = filter == SessionFilter.Snoozed, onClick = { filter = SessionFilter.Snoozed })
-          FilterPill(text = nativeString("Archived"), icon = Icons.Outlined.Archive, active = filter == SessionFilter.Archived, onClick = { filter = SessionFilter.Archived })
-          FilterPill(text = nativeString("Automations"), icon = Icons.Outlined.Schedule, active = filter == SessionFilter.Automations, onClick = { filter = SessionFilter.Automations })
-        }
-      }
-
-      item {
-        OutlinedTextField(
-          value = searchText,
-          onValueChange = { searchText = it },
-          modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
-          placeholder = { Text(text = nativeString("Search threads"), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted) },
-          singleLine = true,
-          trailingIcon = {
-            if (searchText.isNotEmpty()) {
-              IconButton(onClick = { searchText = "" }) {
-                Icon(imageVector = Icons.Default.Close, contentDescription = nativeString("Clear thread search"))
-              }
-            }
-          },
-        )
-      }
-
-      item {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-          Surface(
-            modifier = Modifier.widthIn(min = 140.dp, max = 180.dp).heightIn(min = 36.dp),
-            shape = RoundedCornerShape(ClawTheme.radii.row),
-            color = Color.Transparent,
-            contentColor = ClawTheme.colors.textMuted,
-            border = BorderStroke(1.dp, ClawTheme.colors.border),
-          ) {
-            Column {
-              Surface(
-                onClick = { sortMenuExpanded = !sortMenuExpanded },
-                color = Color.Transparent,
-                contentColor = ClawTheme.colors.textMuted,
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxxs),
+        item {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+            Surface(
+              modifier = Modifier.widthIn(min = 140.dp, max = 180.dp).heightIn(min = 36.dp),
+              shape = RoundedCornerShape(ClawTheme.radii.row),
+              color = Color.Transparent,
+              contentColor = ClawTheme.colors.textMuted,
+              border = BorderStroke(1.dp, ClawTheme.colors.border),
+            ) {
+              Column {
+                Surface(
+                  onClick = { sortMenuExpanded = !sortMenuExpanded },
+                  color = Color.Transparent,
+                  contentColor = ClawTheme.colors.textMuted,
                 ) {
-                  val sortOrder =
-                    if (recentFirst) {
-                      nativeString("Newest first")
-                    } else {
-                      nativeString("Oldest first")
-                    }
-                  Text(
-                    text = nativeString("Sort: \$sortOrder", sortOrder),
-                    style = ClawTheme.type.body,
-                    color = ClawTheme.colors.textMuted,
-                  )
-                  Icon(
-                    imageVector = if (sortMenuExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                    contentDescription = null,
-                    modifier = Modifier.size(13.dp),
-                    tint = ClawTheme.colors.textMuted,
-                  )
-                }
-              }
-              if (sortMenuExpanded) {
-                HorizontalDivider(color = ClawTheme.colors.border, thickness = 1.dp)
-                listOf(true to nativeString("Newest first"), false to nativeString("Oldest first")).forEach { (value, label) ->
-                  Surface(
-                    onClick = {
-                      recentFirst = value
-                      sortMenuExpanded = false
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color.Transparent,
-                    contentColor = if (recentFirst == value) ClawTheme.colors.text else ClawTheme.colors.textMuted,
+                  Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxxs),
                   ) {
+                    val sortOrder =
+                      if (recentFirst) {
+                        nativeString("Newest first")
+                      } else {
+                        nativeString("Oldest first")
+                      }
                     Text(
-                      text = label,
-                      modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                      text = nativeString("Sort: \$sortOrder", sortOrder),
                       style = ClawTheme.type.body,
-                      color = if (recentFirst == value) ClawTheme.colors.text else ClawTheme.colors.textMuted,
+                      color = ClawTheme.colors.textMuted,
+                    )
+                    Icon(
+                      imageVector = if (sortMenuExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                      contentDescription = null,
+                      modifier = Modifier.size(13.dp),
+                      tint = ClawTheme.colors.textMuted,
                     )
                   }
                 }
-              }
-            }
-          }
-          Surface(
-            onClick = { compactLayout = !compactLayout },
-            modifier = Modifier.size(ClawTheme.spacing.touchTarget).semantics { stateDescription = layoutDescription },
-            shape = RoundedCornerShape(7.dp),
-            color = Color.Transparent,
-            contentColor = ClawTheme.colors.text,
-            border = BorderStroke(1.dp, ClawTheme.colors.borderStrong),
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(imageVector = Icons.Default.Storage, contentDescription = nativeString("Toggle thread layout"), modifier = Modifier.size(14.dp))
-            }
-          }
-        }
-      }
-
-      item {
-        Text(text = layoutDescription, style = ClawTheme.type.caption, color = ClawTheme.colors.textSubtle)
-      }
-
-      if (visibleSessions.isEmpty()) {
-        item {
-          Box(
-            modifier = Modifier.fillParentMaxHeight(0.56f).fillMaxWidth(),
-            contentAlignment = Alignment.Center,
-          ) {
-            when (sessionEmptyMode(searchState.query, searchState.loading, searchState.unavailable)) {
-              SessionEmptyMode.Loading -> {
-                ClawLoadingState(title = nativeString("Loading threads…"))
-              }
-
-              SessionEmptyMode.SearchLoading -> {
-                ClawLoadingState(title = nativeString("Searching threads"))
-              }
-
-              SessionEmptyMode.Unavailable -> {
-                ClawEmptyState(
-                  title = nativeString("Threads unavailable"),
-                  body = nativeString("Check the Gateway connection and try again."),
-                  // A window refresh advances the browser revision, which reruns this query.
-                  action = { ClawPrimaryButton(text = nativeString("Retry"), onClick = viewModel::refreshCurrentChatSessionWindow) },
-                )
-              }
-
-              SessionEmptyMode.SearchNoMatches -> {
-                ClawEmptyState(
-                  title = nativeString("No matching threads"),
-                  body = nativeString("Try a different search or clear the current query."),
-                  action = { ClawPrimaryButton(text = nativeString("Clear Search"), onClick = { searchText = "" }) },
-                )
-              }
-
-              SessionEmptyMode.Filter -> {
-                ClawEmptyState(
-                  title = emptySessionTitle(filter),
-                  body = emptySessionBody(filter),
-                  action = { ClawPrimaryButton(text = nativeString("Start Chat"), onClick = onOpenChat) },
-                )
-              }
-            }
-          }
-        }
-      } else {
-        sections.forEachIndexed { index, section ->
-          section.title?.let { title ->
-            item(key = "section:$index:$title") {
-              if (section.isCategory) {
-                SessionGroupHeader(
-                  title = title,
-                  onRename = { renameGroupTarget = SessionGroupActionTarget(activeGatewayStableId, title) },
-                  onNewGroup = { newGroupDialogVisible = true },
-                  onDelete = { deleteGroupTarget = SessionGroupActionTarget(activeGatewayStableId, title) },
-                )
-              } else {
-                Text(
-                  text = title,
-                  style = ClawTheme.type.label,
-                  color = ClawTheme.colors.textMuted,
-                  modifier = Modifier.padding(top = 6.dp),
-                )
-              }
-            }
-          }
-          items(section.entries, key = { it.session.key }) { treeEntry ->
-            val session = treeEntry.session
-            SessionRow(
-              entry = treeEntry,
-              currentSessionKey = chatSessionKey,
-              filter = filter,
-              nowMs = sessionStatusNowMs,
-              compact = compactLayout,
-              pinAccess = if (isConnected) pinAccess else PersonalSessionPinAccess.ReadOnly,
-              categories = categories,
-              expanded = session.key !in collapsedSessionKeys,
-              onToggleExpanded = {
-                collapsedSessionKeys =
-                  if (session.key in collapsedSessionKeys) {
-                    collapsedSessionKeys - session.key
-                  } else {
-                    collapsedSessionKeys + session.key
+                if (sortMenuExpanded) {
+                  HorizontalDivider(color = ClawTheme.colors.border, thickness = 1.dp)
+                  listOf(true to nativeString("Newest first"), false to nativeString("Oldest first")).forEach { (value, label) ->
+                    Surface(
+                      onClick = {
+                        recentFirst = value
+                        sortMenuExpanded = false
+                      },
+                      modifier = Modifier.fillMaxWidth(),
+                      color = Color.Transparent,
+                      contentColor = if (recentFirst == value) ClawTheme.colors.text else ClawTheme.colors.textMuted,
+                    ) {
+                      Text(
+                        text = label,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                        style = ClawTheme.type.body,
+                        color = if (recentFirst == value) ClawTheme.colors.text else ClawTheme.colors.textMuted,
+                      )
+                    }
                   }
-              },
-              viewModel = viewModel,
-              coroutineScope = coroutineScope,
-              onOpenChat = onOpenChat,
-              onRename = { renameSessionTarget = session.toActionTarget(activeGatewayStableId) },
-              onNewGroup = { groupSessionTarget = session.toActionTarget(activeGatewayStableId) },
-              onDelete = { deleteSessionTarget = session.toActionTarget(activeGatewayStableId) },
-            )
+                }
+              }
+            }
+            Surface(
+              onClick = { compactLayout = !compactLayout },
+              modifier = Modifier.size(ClawTheme.spacing.touchTarget).semantics { stateDescription = layoutDescription },
+              shape = RoundedCornerShape(7.dp),
+              color = Color.Transparent,
+              contentColor = ClawTheme.colors.text,
+              border = BorderStroke(1.dp, ClawTheme.colors.borderStrong),
+            ) {
+              Box(contentAlignment = Alignment.Center) {
+                Icon(imageVector = Icons.Default.Storage, contentDescription = nativeString("Toggle thread layout"), modifier = Modifier.size(14.dp))
+              }
+            }
+          }
+        }
+
+        item {
+          Text(text = layoutDescription, style = ClawTheme.type.caption, color = ClawTheme.colors.textSubtle)
+        }
+
+        if (visibleSessions.isEmpty()) {
+          item {
+            Box(
+              modifier = Modifier.fillParentMaxHeight(0.56f).fillMaxWidth(),
+              contentAlignment = Alignment.Center,
+            ) {
+              when (sessionEmptyMode(searchState.query, searchState.loading, searchState.unavailable)) {
+                SessionEmptyMode.Loading -> {
+                  ClawLoadingState(title = nativeString("Loading threads…"))
+                }
+
+                SessionEmptyMode.SearchLoading -> {
+                  ClawLoadingState(title = nativeString("Searching threads"))
+                }
+
+                SessionEmptyMode.Unavailable -> {
+                  ClawEmptyState(
+                    title = nativeString("Threads unavailable"),
+                    body = nativeString("Check the Gateway connection and try again."),
+                    // A window refresh advances the browser revision, which reruns this query.
+                    action = { ClawPrimaryButton(text = nativeString("Retry"), onClick = viewModel::refreshCurrentChatSessionWindow) },
+                  )
+                }
+
+                SessionEmptyMode.SearchNoMatches -> {
+                  ClawEmptyState(
+                    title = nativeString("No matching threads"),
+                    body = nativeString("Try a different search or clear the current query."),
+                    action = { ClawPrimaryButton(text = nativeString("Clear Search"), onClick = { searchText = "" }) },
+                  )
+                }
+
+                SessionEmptyMode.Filter -> {
+                  ClawEmptyState(
+                    title = emptySessionTitle(filter),
+                    body = emptySessionBody(filter),
+                    action = { ClawPrimaryButton(text = nativeString("Start Chat"), onClick = onOpenChat) },
+                  )
+                }
+              }
+            }
+          }
+        } else {
+          sections.forEach { section ->
+            section.title?.let { title ->
+              item(key = "section:${if (section.isCategory) "category" else "structural"}:$title") {
+                val headerMotion = Modifier.animateItem(fadeInSpec = rowFade, placementSpec = rowPlacement, fadeOutSpec = rowFade)
+                if (section.isCategory) {
+                  SessionGroupHeader(
+                    title = title,
+                    modifier = headerMotion,
+                    onRename = { renameGroupTarget = SessionGroupActionTarget(activeGatewayStableId, title) },
+                    onNewGroup = { newGroupDialogVisible = true },
+                    onDelete = { deleteGroupTarget = SessionGroupActionTarget(activeGatewayStableId, title) },
+                  )
+                } else {
+                  Text(
+                    text = title,
+                    style = ClawTheme.type.label,
+                    color = ClawTheme.colors.textMuted,
+                    modifier = headerMotion.padding(top = 6.dp),
+                  )
+                }
+              }
+            }
+            items(section.entries, key = { it.session.key }) { treeEntry ->
+              val session = treeEntry.session
+              SessionRow(
+                entry = treeEntry,
+                modifier = Modifier.animateItem(fadeInSpec = rowFade, placementSpec = rowPlacement, fadeOutSpec = rowFade),
+                onCommitHaptic = haptics::commit,
+                currentSessionKey = chatSessionKey,
+                filter = filter,
+                nowMs = sessionStatusNowMs,
+                compact = compactLayout,
+                pinAccess = if (isConnected) pinAccess else PersonalSessionPinAccess.ReadOnly,
+                categories = categories,
+                expanded = session.key !in collapsedSessionKeys,
+                onToggleExpanded = {
+                  collapsedSessionKeys =
+                    if (session.key in collapsedSessionKeys) {
+                      collapsedSessionKeys - session.key
+                    } else {
+                      collapsedSessionKeys + session.key
+                    }
+                },
+                viewModel = viewModel,
+                coroutineScope = coroutineScope,
+                onOpenChat = onOpenChat,
+                onRename = { renameSessionTarget = session.toActionTarget(activeGatewayStableId) },
+                onNewGroup = { groupSessionTarget = session.toActionTarget(activeGatewayStableId) },
+                onDelete = { deleteSessionTarget = session.toActionTarget(activeGatewayStableId) },
+              )
+            }
           }
         }
       }
@@ -629,6 +710,8 @@ private fun SessionRow(
   onRename: () -> Unit,
   onNewGroup: () -> Unit,
   onDelete: () -> Unit,
+  onCommitHaptic: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   val session = entry.session
   val active = session.key == currentSessionKey
@@ -674,6 +757,7 @@ private fun SessionRow(
   }
 
   fun setArchived(archived: Boolean) {
+    onCommitHaptic()
     coroutineScope.launch {
       viewModel.patchChatSession(
         ChatSessionPatch(
@@ -686,7 +770,7 @@ private fun SessionRow(
     }
   }
 
-  Surface(color = Color.Transparent, contentColor = ClawTheme.colors.text) {
+  Surface(modifier = modifier, color = Color.Transparent, contentColor = ClawTheme.colors.text) {
     Box {
       Column {
         Row(
@@ -889,6 +973,7 @@ private fun SessionRow(
           SessionMenuItem(pinLabel, enabled = nextPinned != null) {
             if (nextPinned == null) return@SessionMenuItem
             menuExpanded = false
+            onCommitHaptic()
             coroutineScope.launch {
               viewModel.patchChatSession(ChatSessionPatch(key = session.key, ownerAgentId = session.ownerAgentId, pinned = nextPinned))
             }
@@ -971,9 +1056,10 @@ private fun SessionGroupHeader(
   onRename: () -> Unit,
   onNewGroup: () -> Unit,
   onDelete: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
-  Box(modifier = Modifier.padding(top = 6.dp)) {
+  Box(modifier = modifier.padding(top = 6.dp)) {
     Text(
       text = title,
       style = ClawTheme.type.label,

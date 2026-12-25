@@ -81,17 +81,21 @@ import ai.openclaw.app.ui.TabletopPaneBounds
 import ai.openclaw.app.ui.copyGatewayDiagnosticsReport
 import ai.openclaw.app.ui.design.ClawAgentAvatar
 import ai.openclaw.app.ui.design.ClawLoadingState
+import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawPanel
 import ai.openclaw.app.ui.design.ClawPrimaryButton
+import ai.openclaw.app.ui.design.ClawReveal
 import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ProviderBrandIcon
 import ai.openclaw.app.ui.design.agentAvatarSource
+import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.foldAwareSheet
 import ai.openclaw.app.ui.gatewayDiagnosticsEndpoint
 import ai.openclaw.app.ui.localizedUppercase
 import ai.openclaw.app.ui.relativeSessionTime
+import ai.openclaw.app.ui.rememberSystemAnimationsEnabled
 import ai.openclaw.app.ui.rememberWindowDisplayFeatureState
 import ai.openclaw.app.ui.sessionPresentationTitle
 import ai.openclaw.app.ui.sidebarAttentionSessionKey
@@ -267,6 +271,7 @@ import androidx.window.layout.DisplayFeature
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -673,6 +678,7 @@ internal fun ChatScreen(
   val currentPickerOwner by rememberUpdatedState(composerOwner)
   val currentPickerMainSessionKey by rememberUpdatedState(mainSessionKey)
   val sendInFlight = composerOwner in sendStates
+  val haptics = rememberClawHaptics()
 
   // Admission reads current settings, not the last composed enabled state.
   fun currentEffortSession() =
@@ -1371,6 +1377,7 @@ internal fun ChatScreen(
             owner = ownerSnapshot,
             thinking = thinkingLevel,
           )
+        if (result == ChatComposerSendStartResult.Started) haptics.commit()
         sendMessageTooLong = result == ChatComposerSendStartResult.MessageTooLong
         sendCheckpointFull = result == ChatComposerSendStartResult.CheckpointFull
       },
@@ -1981,6 +1988,13 @@ private fun ChatMessageList(
     fullMessageOwner,
     stateSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() }),
   ) { mutableStateOf(emptySet()) }
+  val animationsEnabled = rememberSystemAnimationsEnabled()
+  var rowsBeforeReveal by remember(sessionKey) { mutableStateOf<Set<String>?>(null) }
+  LaunchedEffect(rowsBeforeReveal) {
+    if (rowsBeforeReveal == null) return@LaunchedEffect
+    delay(ClawMotion.ExpandDurationMs.toLong())
+    rowsBeforeReveal = null
+  }
   val timeline =
     remember(history, turnRecap, expandedWorkKeys, activeRunCount, activeRunId, presentedTools, questions, streamingAssistantText, outboxItems, recoveryOutboxItems) {
       history
@@ -2060,159 +2074,170 @@ private fun ChatMessageList(
                 }
               }
               itemsIndexed(items = timeline.items, key = { _, item -> chatTimelineItemKey(item) }) { _, item ->
-                ChatReaderItem(chatTimelineItemKey(item)) {
-                  when (item) {
-                    is ChatTimelineItem.Message -> {
-                      val messageBubble: @Composable () -> Unit = {
+                val rowKey = chatTimelineItemKey(item)
+                val revealed = rowsBeforeReveal?.let { rowKey !in it } == true
+                Column(
+                  Modifier.animateItem(
+                    fadeInSpec = if (revealed) ClawMotion.itemSpec(animationsEnabled) else null,
+                    placementSpec = null,
+                    fadeOutSpec = null,
+                  ),
+                ) {
+                  ChatReaderItem(rowKey) {
+                    when (item) {
+                      is ChatTimelineItem.Message -> {
+                        val messageBubble: @Composable () -> Unit = {
+                          ChatBubble(
+                            codeReaders = codeReaderFor(item),
+                            messageId = item.message.id,
+                            entryId = item.message.entryId,
+                            role = item.message.role,
+                            live = false,
+                            content = visibleContent(item.message).filter { it.toolActivity == null },
+                            timestampMs = item.message.timestampMs,
+                            metadata = chatMessageMetadata(item.message),
+                            reactions = messageReactions[item.message.entryId].orEmpty(),
+                            reactionViewerId = reactionViewerId,
+                            onReact = onReact,
+                            onReplyMessage = onReplyMessage,
+                            sessionActionsEnabled = sessionActionsEnabled,
+                            onRewindMessage = onRewindMessage,
+                            onForkMessage = onForkMessage,
+                            speechState = speechState,
+                            onToggleListen = onToggleListen,
+                            inlineMediaPlaybackBlocked = inlineMediaPlaybackBlocked,
+                            inlineWidgetResolverReady = healthOk,
+                            resolveInlineWidgetResource = resolveInlineWidgetResource,
+                            loadImageArtifact = loadImageArtifact,
+                            loadMediaArtifact = loadMediaArtifact,
+                            sourcePreviews =
+                              remember(messages, item.message, sourcePreviewConfig, activeRunId) {
+                                if (item.message.runId == activeRunId || item.hasUnresolvedTools) {
+                                  emptyList()
+                                } else {
+                                  extractChatSourcePreviews(
+                                    messages,
+                                    item.message,
+                                    ChatSourceLinkContext(sourcePreviewConfig?.gatewayUrl, sourcePreviewConfig?.basePath.orEmpty(), sourcePreviewConfig?.publicOrigin),
+                                  )
+                                }
+                              },
+                            sourcePreviewConfig = sourcePreviewConfig,
+                            loadSourceFavicon = loadSourceFavicon,
+                            senderLabel = item.message.senderLabel,
+                            disclosure = { disclosure(item.message) },
+                          )
+                        }
+                        key(fullMessageOwner, selectionGeneration) {
+                          val answer = sideAnswers[item.message.id]
+                          if (answer == null) {
+                            messageBubble()
+                          } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                              messageBubble()
+                              val label = nativeString("Side answer")
+                              ChatBubbleContainer(
+                                user = false,
+                                speaker = label,
+                                messageActions = { modifier, body -> ChatMessageActionHost(answer, onReplyMessage, modifier, content = body) },
+                              ) {
+                                Text(label, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
+                                ChatMarkdown(text = answer, textColor = ClawTheme.colors.text)
+                              }
+                            }
+                          }
+                        }
+                      }
+
+                      is ChatTimelineItem.OutboxCommand -> {
+                        ChatOutboxBubble(
+                          item = item.item,
+                          loadImagePreview = loadOutboxImagePreview,
+                          onRetry = { onRetryOutbox(item.item.id) },
+                          onDelete = { onDeleteOutbox(item.item.id) },
+                        )
+                      }
+
+                      is ChatTimelineItem.RecoveryOutboxCommand -> {
+                        ChatOutboxBubble(
+                          item = item.item,
+                          loadImagePreview = loadOutboxImagePreview,
+                          retryEnabled = false,
+                          onRetry = { onRetryOutbox(item.item.id) },
+                          onDelete = { onDeleteOutbox(item.item.id) },
+                        )
+                      }
+
+                      is ChatTimelineItem.OutboxRecoveryHeader -> {
+                        ChatNotice(
+                          title = nativeString("Messages to recover"),
+                          body =
+                            nativeString(
+                              "\${item.count} message(s) need recovery. Re-enter anything you want to keep, then delete these rows.",
+                              item.count,
+                            ),
+                        )
+                      }
+
+                      is ChatTimelineItem.ToolActivity -> {
+                        key(toolBridge) { ToolActivityDisclosure(item, sessionKey, waitingForApproval, animationsEnabled) }
+                      }
+
+                      is ChatTimelineItem.QuestionPrompt -> {
+                        ChatQuestionCard(prompt = item.prompt, onDraftChanged = onQuestionDraftChanged, onSubmit = onResolveQuestion, onSkip = onSkipQuestion, onOpenDesktop = onOpenDesktop)
+                      }
+
+                      is ChatTimelineItem.WorkedSummary -> {
+                        ChatWorkedSummary(item) {
+                          rowsBeforeReveal = if (item.expanded) null else timeline.items.mapTo(mutableSetOf(), ::chatTimelineItemKey)
+                          expandedWorkKeys = if (item.expanded) expandedWorkKeys - item.key else expandedWorkKeys + item.key
+                        }
+                      }
+
+                      is ChatTimelineItem.TurnRecapSummary -> {
+                        ChatTurnRecapRow(item.recap)
+                      }
+
+                      is ChatTimelineItem.SystemNotice -> {
+                        ChatSystemNoticeRow(item)
+                      }
+
+                      is ChatTimelineItem.SystemDivider -> {
+                        ChatSystemDividerRow(item)
+                      }
+
+                      is ChatTimelineItem.StreamingAssistant -> {
                         ChatBubble(
                           codeReaders = codeReaderFor(item),
-                          messageId = item.message.id,
-                          entryId = item.message.entryId,
-                          role = item.message.role,
-                          live = false,
-                          content = visibleContent(item.message).filter { it.toolActivity == null },
-                          timestampMs = item.message.timestampMs,
-                          metadata = chatMessageMetadata(item.message),
-                          reactions = messageReactions[item.message.entryId].orEmpty(),
-                          reactionViewerId = reactionViewerId,
-                          onReact = onReact,
+                          messageId = null,
+                          entryId = null,
+                          role = "assistant",
+                          live = true,
+                          content = listOf(ChatMessageContent(text = item.text)),
+                          timestampMs = null,
                           onReplyMessage = onReplyMessage,
-                          sessionActionsEnabled = sessionActionsEnabled,
+                          sessionActionsEnabled = false,
                           onRewindMessage = onRewindMessage,
                           onForkMessage = onForkMessage,
-                          speechState = speechState,
+                          speechState = null,
                           onToggleListen = onToggleListen,
                           inlineMediaPlaybackBlocked = inlineMediaPlaybackBlocked,
                           inlineWidgetResolverReady = healthOk,
                           resolveInlineWidgetResource = resolveInlineWidgetResource,
                           loadImageArtifact = loadImageArtifact,
                           loadMediaArtifact = loadMediaArtifact,
-                          sourcePreviews =
-                            remember(messages, item.message, sourcePreviewConfig, activeRunId) {
-                              if (item.message.runId == activeRunId || item.hasUnresolvedTools) {
-                                emptyList()
-                              } else {
-                                extractChatSourcePreviews(
-                                  messages,
-                                  item.message,
-                                  ChatSourceLinkContext(sourcePreviewConfig?.gatewayUrl, sourcePreviewConfig?.basePath.orEmpty(), sourcePreviewConfig?.publicOrigin),
-                                )
-                              }
-                            },
-                          sourcePreviewConfig = sourcePreviewConfig,
-                          loadSourceFavicon = loadSourceFavicon,
-                          senderLabel = item.message.senderLabel,
-                          disclosure = { disclosure(item.message) },
                         )
                       }
-                      key(fullMessageOwner, selectionGeneration) {
-                        val answer = sideAnswers[item.message.id]
-                        if (answer == null) {
-                          messageBubble()
-                        } else {
-                          Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            messageBubble()
-                            val label = nativeString("Side answer")
-                            ChatBubbleContainer(
-                              user = false,
-                              speaker = label,
-                              messageActions = { modifier, body -> ChatMessageActionHost(answer, onReplyMessage, modifier, content = body) },
-                            ) {
-                              Text(label, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
-                              ChatMarkdown(text = answer, textColor = ClawTheme.colors.text)
-                            }
-                          }
+
+                      ChatTimelineItem.Thinking -> {
+                        val run = workingRun
+                        if (run != null && !waitingForApproval) {
+                          ChatTypingIndicatorBubble(
+                            runKey = run.clockKey,
+                            observedAtElapsedMs = run.observedAtElapsedMs,
+                            outputTokens = run.outputTokens,
+                          )
                         }
-                      }
-                    }
-
-                    is ChatTimelineItem.OutboxCommand -> {
-                      ChatOutboxBubble(
-                        item = item.item,
-                        loadImagePreview = loadOutboxImagePreview,
-                        onRetry = { onRetryOutbox(item.item.id) },
-                        onDelete = { onDeleteOutbox(item.item.id) },
-                      )
-                    }
-
-                    is ChatTimelineItem.RecoveryOutboxCommand -> {
-                      ChatOutboxBubble(
-                        item = item.item,
-                        loadImagePreview = loadOutboxImagePreview,
-                        retryEnabled = false,
-                        onRetry = { onRetryOutbox(item.item.id) },
-                        onDelete = { onDeleteOutbox(item.item.id) },
-                      )
-                    }
-
-                    is ChatTimelineItem.OutboxRecoveryHeader -> {
-                      ChatNotice(
-                        title = nativeString("Messages to recover"),
-                        body =
-                          nativeString(
-                            "\${item.count} message(s) need recovery. Re-enter anything you want to keep, then delete these rows.",
-                            item.count,
-                          ),
-                      )
-                    }
-
-                    is ChatTimelineItem.ToolActivity -> {
-                      key(toolBridge) { ToolActivityDisclosure(item, sessionKey, waitingForApproval) }
-                    }
-
-                    is ChatTimelineItem.QuestionPrompt -> {
-                      ChatQuestionCard(prompt = item.prompt, onDraftChanged = onQuestionDraftChanged, onSubmit = onResolveQuestion, onSkip = onSkipQuestion, onOpenDesktop = onOpenDesktop)
-                    }
-
-                    is ChatTimelineItem.WorkedSummary -> {
-                      ChatWorkedSummary(item) {
-                        expandedWorkKeys = if (item.expanded) expandedWorkKeys - item.key else expandedWorkKeys + item.key
-                      }
-                    }
-
-                    is ChatTimelineItem.TurnRecapSummary -> {
-                      ChatTurnRecapRow(item.recap)
-                    }
-
-                    is ChatTimelineItem.SystemNotice -> {
-                      ChatSystemNoticeRow(item)
-                    }
-
-                    is ChatTimelineItem.SystemDivider -> {
-                      ChatSystemDividerRow(item)
-                    }
-
-                    is ChatTimelineItem.StreamingAssistant -> {
-                      ChatBubble(
-                        codeReaders = codeReaderFor(item),
-                        messageId = null,
-                        entryId = null,
-                        role = "assistant",
-                        live = true,
-                        content = listOf(ChatMessageContent(text = item.text)),
-                        timestampMs = null,
-                        onReplyMessage = onReplyMessage,
-                        sessionActionsEnabled = false,
-                        onRewindMessage = onRewindMessage,
-                        onForkMessage = onForkMessage,
-                        speechState = null,
-                        onToggleListen = onToggleListen,
-                        inlineMediaPlaybackBlocked = inlineMediaPlaybackBlocked,
-                        inlineWidgetResolverReady = healthOk,
-                        resolveInlineWidgetResource = resolveInlineWidgetResource,
-                        loadImageArtifact = loadImageArtifact,
-                        loadMediaArtifact = loadMediaArtifact,
-                      )
-                    }
-
-                    ChatTimelineItem.Thinking -> {
-                      val run = workingRun
-                      if (run != null && !waitingForApproval) {
-                        ChatTypingIndicatorBubble(
-                          runKey = run.clockKey,
-                          observedAtElapsedMs = run.observedAtElapsedMs,
-                          outputTokens = run.outputTokens,
-                        )
                       }
                     }
                   }
@@ -2827,6 +2852,7 @@ private fun ToolActivityDisclosure(
   item: ChatTimelineItem.ToolActivity,
   sessionKey: String,
   waitingForApproval: Boolean,
+  animationsEnabled: Boolean,
 ) {
   val tools = item.tools.map { it.activity }
   val stableKey = "$sessionKey:${item.disclosureKey}"
@@ -2903,7 +2929,7 @@ private fun ToolActivityDisclosure(
         )
       }
     }
-    if (expanded) {
+    ClawReveal(expanded, animationsEnabled) {
       val guideColor = ClawTheme.colors.border
       Column(
         modifier =
@@ -2931,6 +2957,7 @@ private fun ToolActivityDisclosure(
               liveDiff = live?.liveDiff,
               saveableKey = rowKey,
               parentStableKey = stableKey,
+              animationsEnabled = animationsEnabled,
             )
           }
         }
@@ -2972,6 +2999,7 @@ private fun ToolActivityItem(
   liveDiff: ChatDiffStat?,
   saveableKey: Pair<String, String?>,
   parentStableKey: String,
+  animationsEnabled: Boolean,
 ) {
   val kind = completedToolKind(tool.name)
   if (kind == CompletedToolKind.Progress) {
@@ -3066,44 +3094,48 @@ private fun ToolActivityItem(
         }
       }
     }
-    if (expanded && kind == CompletedToolKind.Command) {
-      CompletedCommandOutput(tool)
-    } else if (expanded) {
-      tool.detail?.let { detail ->
-        Text(
-          text = detail,
-          modifier = Modifier.padding(start = 2.dp, end = 8.dp),
-          style = ClawTheme.type.caption,
-          color = ClawTheme.colors.textMuted,
-          maxLines = 4,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      resultPresentation.output?.let { result ->
-        resultPresentation.outputLabel?.let { label ->
-          Text(
-            text = label,
-            modifier = Modifier.padding(start = 2.dp, end = 8.dp),
-            style = ClawTheme.type.caption.copy(fontWeight = FontWeight.SemiBold),
-            color = ClawTheme.colors.textMuted,
-          )
+    ClawReveal(expanded, animationsEnabled) {
+      Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (kind == CompletedToolKind.Command) {
+          CompletedCommandOutput(tool)
+        } else {
+          tool.detail?.let { detail ->
+            Text(
+              text = detail,
+              modifier = Modifier.padding(start = 2.dp, end = 8.dp),
+              style = ClawTheme.type.caption,
+              color = ClawTheme.colors.textMuted,
+              maxLines = 4,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          resultPresentation.output?.let { result ->
+            resultPresentation.outputLabel?.let { label ->
+              Text(
+                text = label,
+                modifier = Modifier.padding(start = 2.dp, end = 8.dp),
+                style = ClawTheme.type.caption.copy(fontWeight = FontWeight.SemiBold),
+                color = ClawTheme.colors.textMuted,
+              )
+            }
+            Text(
+              text = result,
+              modifier = Modifier.padding(start = 2.dp, end = 8.dp, bottom = 5.dp),
+              style = ClawTheme.type.caption,
+              color = ClawTheme.colors.textSubtle,
+              maxLines = 12,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          resultPresentation.outcome?.let { outcome ->
+            Text(
+              text = outcome,
+              modifier = Modifier.padding(start = 2.dp, end = 8.dp, bottom = 5.dp),
+              style = ClawTheme.type.caption,
+              color = ClawTheme.colors.textMuted,
+            )
+          }
         }
-        Text(
-          text = result,
-          modifier = Modifier.padding(start = 2.dp, end = 8.dp, bottom = 5.dp),
-          style = ClawTheme.type.caption,
-          color = ClawTheme.colors.textSubtle,
-          maxLines = 12,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      resultPresentation.outcome?.let { outcome ->
-        Text(
-          text = outcome,
-          modifier = Modifier.padding(start = 2.dp, end = 8.dp, bottom = 5.dp),
-          style = ClawTheme.type.caption,
-          color = ClawTheme.colors.textMuted,
-        )
       }
     }
   }

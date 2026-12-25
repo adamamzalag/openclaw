@@ -56,6 +56,7 @@ import ai.openclaw.app.ui.UnifiedChatShellScreen
 import ai.openclaw.app.ui.WindowDisplayFeatureSnapshot
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.RecordingHaptics
 import ai.openclaw.app.ui.testFold
 import ai.openclaw.app.voice.TalkModeManager
 import android.Manifest
@@ -108,8 +109,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -249,6 +252,7 @@ import kotlin.math.roundToInt
 class ChatComposerLayoutTest {
   @get:Rule
   val composeRule = createComposeRule()
+  private val haptics = RecordingHaptics()
 
   private val imageDecodeDispatcher = StandardTestDispatcher(TestCoroutineScheduler())
   private lateinit var app: NodeApp
@@ -5972,6 +5976,7 @@ class ChatComposerLayoutTest {
         composeRule.runOnIdle { owner !in viewModel.chatComposerState.sendStates.value }
       }
       assertEquals(List(expectedSends) { JsonPrimitive(draft) }, sent.map { it["message"] })
+      assertEquals("Only an accepted send confirms", List(expectedSends) { HapticFeedbackType.Confirm }, haptics.performed)
       editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(if (expectedSends == 0) draft else "")))
     }
   }
@@ -6068,6 +6073,7 @@ class ChatComposerLayoutTest {
       val message = "Readiness recovery control"
       val editor = composerEditor()
       editor.performTextReplacement(message)
+      assertTrue(haptics.performed.isEmpty())
       composeRule.onNodeWithContentDescription(nativeString("Send")).assertIsEnabled().performClick()
       composeRule.waitUntil {
         composeRule.runOnIdle {
@@ -6077,6 +6083,7 @@ class ChatComposerLayoutTest {
               ?.status == ChatOutboxStatus.Queued
         }
       }
+      assertEquals(listOf(HapticFeedbackType.Confirm), haptics.performed)
       assertTrue(sent.isEmpty())
       editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
       assertTrue(model.gatewayConnectionDisplay.value.isConnected)
@@ -6732,6 +6739,7 @@ class ChatComposerLayoutTest {
       DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale())) {
         CompositionLocalProvider(
           LocalLayoutDirection provides layoutDirection(),
+          LocalHapticFeedback provides haptics,
           LocalChatImageDecodeDispatcher provides imageDecodeDispatcher,
         ) {
           ClawDesignTheme {

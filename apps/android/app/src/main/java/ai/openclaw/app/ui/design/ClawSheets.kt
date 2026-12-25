@@ -398,6 +398,7 @@ private fun FilterChip(
   onSelect: () -> Unit,
 ) {
   val colors = ClawTheme.colors
+  val haptics = rememberClawHaptics()
   val interactionSource = remember { MutableInteractionSource() }
   val interaction =
     if (singleChoice) {
@@ -406,7 +407,10 @@ private fun FilterChip(
         interactionSource = interactionSource,
         indication = null,
         role = Role.RadioButton,
-        onClick = onSelect,
+        onClick = {
+          if (!choice.selected) haptics.select()
+          onSelect()
+        },
       )
     } else {
       Modifier.toggleable(
@@ -414,7 +418,10 @@ private fun FilterChip(
         interactionSource = interactionSource,
         indication = null,
         role = Role.Checkbox,
-        onValueChange = { onSelect() },
+        onValueChange = {
+          haptics.select()
+          onSelect()
+        },
       )
     }
   ClawPillFrame(
