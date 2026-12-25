@@ -5,9 +5,11 @@ import ai.openclaw.app.NodeApp
 import ai.openclaw.app.NodeRuntime
 import ai.openclaw.app.NodeRuntimeGatewayTestFixture
 import ai.openclaw.app.SecurePrefs
+import ai.openclaw.app.VoiceCaptureMode
 import ai.openclaw.app.bindNodeRuntimeTestFixture
 import ai.openclaw.app.ui.ShellScreen
 import ai.openclaw.app.voice.TalkChime
+import ai.openclaw.app.voice.TalkModeManager
 import android.Manifest
 import android.content.Context
 import androidx.activity.ComponentActivity
@@ -130,6 +132,46 @@ class TalkHostTest {
     ui.onNodeWithText("OK").assertDoesNotExist()
     assertFalse(model.talkModeEnabled.value)
     assertEquals(1, creates().size)
+  }
+
+  @Test
+  fun closingAfterTryAgainCancelsTheQueuedStart() = leavingAfterTryAgainKeepsTalkOff("Close")
+
+  @Test
+  fun showingChatAfterTryAgainCancelsTheQueuedStart() = leavingAfterTryAgainKeepsTalkOff("Show chat")
+
+  private fun leavingAfterTryAgainKeepsTalkOff(exit: String) {
+    startTalk()
+    val retirement = ReflectionHelpers.getField<Lazy<TalkModeManager>>(runtime, "talkMode\$delegate").value.audioRetirement
+    talkEvent(""""type":"close","reason":"error"""")
+    awaitUi { ui.onAllNodesWithText("Talk stopped").fetchSemanticsNodes().isNotEmpty() }
+
+    // The failed call's blocked microphone read holds audio retirement open.
+    ui.onNodeWithText("Try again").performClick()
+    ui.waitForIdle()
+    assertTrue(retirement.pending)
+    assertEquals(VoiceCaptureMode.TalkMode, runtime.voiceCaptureMode.value)
+    assertFalse(model.talkModeEnabled.value)
+
+    ui.onNodeWithText(exit).performClick()
+    ui.waitForIdle()
+    assertTrue("Leaving must not depend on retirement finishing", retirement.pending)
+    assertEquals(VoiceCaptureMode.Off, runtime.voiceCaptureMode.value)
+    ui.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+
+    stoppedReads.release(10)
+    awaitUi { !retirement.pending }
+    val settled = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500)
+    while (System.nanoTime() < settled) {
+      ShadowLooper.idleMainLooper()
+      assertFalse("A dismissed retry must not start Talk", model.talkModeEnabled.value)
+      Thread.sleep(10)
+    }
+    ui.waitForIdle()
+    assertFalse(model.talkModeListening.value)
+    assertEquals(VoiceCaptureMode.Off, runtime.voiceCaptureMode.value)
+    assertEquals(1, creates().size)
+    ui.onNodeWithTag("talk-full-screen").assertDoesNotExist()
   }
 
   @Test

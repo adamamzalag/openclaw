@@ -132,8 +132,13 @@ internal fun TalkHost(
   val voice by viewModel.talkVoice.collectAsState()
   val voiceSheet = rememberClawSheetController()
   TalkVoicePickerSheet(voiceSheet, voice, viewModel::selectTalkVoice, viewModel::refreshTalkVoices)
-  val showChat = {
+  val dismissFailure = {
+    // Try again keeps this screen up until audio retires; leaving it must revoke that start.
+    if (recovering) viewModel.cancelTalkStart()
     failure = null
+  }
+  val showChat = {
+    dismissFailure()
     onShowChat()
   }
   val state = currentTalkState(viewModel)
@@ -214,7 +219,7 @@ internal fun TalkHost(
               showChat()
             }
           },
-          onDismiss = { failure = null },
+          onDismiss = dismissFailure,
         )
       },
   )

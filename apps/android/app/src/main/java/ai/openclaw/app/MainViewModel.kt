@@ -1540,6 +1540,8 @@ class MainViewModel internal constructor(
 
   internal fun startTalkAfterPermission(target: SelectedTalkTarget): Unit = ensureRuntime().startTalkAfterPermission(target)
 
+  internal fun cancelTalkStart(): Unit = ensureRuntime().cancelTalkStart()
+
   internal data class TalkAudioState(
     val microphoneMuted: Boolean,
     val playbackEnabled: Boolean,

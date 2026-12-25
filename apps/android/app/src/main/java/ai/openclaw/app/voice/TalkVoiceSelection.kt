@@ -73,6 +73,8 @@ internal class TalkVoiceSelection {
     val call: TalkCallVoices? = null,
     val choices: Map<TalkVoiceRoute, Choice> = emptyMap(),
     val refreshes: Int = 0,
+    /** Never reused. Calls, gateway changes and saves advance it, so a superseded save cannot settle. */
+    val generation: Long = 0,
     val savingVoiceId: String? = null,
     val error: NativeText? = null,
   ) {
@@ -140,9 +142,16 @@ internal class TalkVoiceSelection {
   fun callStarted(
     route: TalkVoiceRoute,
     acceptsChanges: Boolean = false,
-  ) = snapshot.update { it.copy(callRoute = route, callAcceptsChanges = acceptsChanges, call = null) }
+  ) = supersedeCall(route, acceptsChanges)
 
-  fun callEnded() = snapshot.update { it.copy(callRoute = null, callAcceptsChanges = false, call = null) }
+  fun callEnded() = supersedeCall(route = null, acceptsChanges = false)
+
+  private fun supersedeCall(
+    route: TalkVoiceRoute?,
+    acceptsChanges: Boolean,
+  ) = snapshot.update {
+    it.copy(callRoute = route, callAcceptsChanges = acceptsChanges, call = null, generation = it.generation + 1, savingVoiceId = null)
+  }
 
   fun publishCall(call: TalkCallVoices) = snapshot.update { if (it.callRoute == TalkVoiceRoute.Realtime) it.copy(call = call) else it }
 
@@ -155,16 +164,26 @@ internal class TalkVoiceSelection {
       }
     }
 
-  fun beginSaving(voiceId: String): Boolean {
-    var claimed = false
+  /** Returns the generation that owns this save, or null while another save is pending. */
+  fun beginSaving(voiceId: String): Long? {
+    var claimed: Long? = null
     snapshot.update { current ->
-      claimed = current.savingVoiceId == null
-      if (claimed) current.copy(savingVoiceId = voiceId, error = null) else current
+      if (current.savingVoiceId != null) {
+        claimed = null
+        current
+      } else {
+        current.copy(generation = current.generation + 1, savingVoiceId = voiceId, error = null).also { claimed = it.generation }
+      }
     }
     return claimed
   }
 
-  fun finishSaving(error: NativeText? = null) = snapshot.update { it.copy(savingVoiceId = null, error = error) }
+  fun isSaving(generation: Long): Boolean = snapshot.value.let { it.savingVoiceId != null && it.generation == generation }
+
+  fun finishSaving(
+    generation: Long,
+    error: NativeText? = null,
+  ) = snapshot.update { if (it.savingVoiceId != null && it.generation == generation) it.copy(savingVoiceId = null, error = error) else it }
 
   fun report(error: NativeText) = snapshot.update { it.copy(error = error) }
 
@@ -179,9 +198,7 @@ internal class TalkVoiceSelection {
     )
   }
 
-  fun reset() {
-    snapshot.value = Snapshot()
-  }
+  fun reset() = snapshot.update { Snapshot(generation = it.generation + 1) }
 
   private fun present(current: Snapshot): TalkVoiceState {
     val catalog = current.catalogs[current.route]

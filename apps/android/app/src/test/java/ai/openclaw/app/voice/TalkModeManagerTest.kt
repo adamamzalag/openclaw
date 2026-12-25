@@ -104,6 +104,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -3914,6 +3915,73 @@ class TalkModeManagerTest {
       } finally {
         org.robolectric.shadows.ShadowAudioRecord
           .clearSource()
+      }
+    }
+
+  @Test
+  fun pendingVoiceSaveDoesNotOutliveItsCall() =
+    runBlocking {
+      for (lateSuccess in listOf(false, true)) {
+        val creates = AtomicInteger()
+        val saves = ConcurrentLinkedQueue<Pair<JsonObject, WebSocket>>()
+
+        fun reply(
+          save: Pair<JsonObject, WebSocket>,
+          result: String,
+        ) = save.second.send("""{"type":"res","id":"${save.first.getValue("id").jsonPrimitive.content}",$result}""")
+
+        fun applied(
+          call: String,
+          voice: String,
+        ) = """"ok":true,"payload":{"voiceSessionId":"$call","provider":"openai","voice":"$voice","voices":["alloy","cedar"],"canChange":true}"""
+        withStartedTalk(
+          responseForRequest = { request, _ ->
+            if (request["method"]?.jsonPrimitive?.content == "talk.session.create") """{"relaySessionId":"call-${creates.incrementAndGet()}"}""" else null
+          },
+          interceptRequest = { request, socket ->
+            (request["method"]?.jsonPrimitive?.content == "talk.voice.set").also { if (it) saves += request to socket }
+          },
+        ) { proof ->
+          val voice = proof.manager.voiceSelection.state
+          val work = readPrivateField(proof.manager, "gatewayWorkJob") as Job
+
+          fun save(voiceId: String): Job {
+            val before = work.children.toSet()
+            proof.manager.selectVoice(voiceId)
+            return (work.children.toSet() - before).single()
+          }
+
+          val oldSave = save("cedar")
+          awaitTalkWork(proof) { saves.size == 1 }
+          assertEquals("cedar", voice.value.savingVoiceId)
+
+          proof.manager.setEnabled(false)
+          assertFalse("Ending the call releases its picker", voice.value.saving)
+          awaitTalkWork(proof) {
+            proof.drainCancelledCapture()
+            !proof.manager.audioRetirement.pending
+          }
+          proof.manager.setEnabled(true)
+          awaitTalkWork(proof) { creates.get() == 2 && proof.manager.isListening.value }
+          assertTrue("The dead call's request is still in flight", oldSave.isActive)
+          assertFalse(voice.value.saving)
+
+          val newSave = save("alloy")
+          awaitTalkWork(proof) { saves.size == 2 }
+          val (oldRequest, newRequest) = saves.toList()
+          reply(oldRequest, if (lateSuccess) applied("call-1", "cedar") else """"ok":false,"error":{"code":"UNAVAILABLE","message":"Old call ended"}""")
+          awaitTalkWork(proof) { oldSave.isCompleted }
+          assertEquals("The new call still owns its save", "alloy", voice.value.savingVoiceId)
+          assertNull(voice.value.errorText)
+          assertFalse("The old voice must not reach the new call", voice.value.activeVoiceId == "cedar")
+
+          reply(newRequest, applied("call-2", "alloy"))
+          awaitTalkWork(proof) { newSave.isCompleted }
+          assertFalse(voice.value.saving)
+          assertNull(voice.value.errorText)
+          assertEquals("alloy", voice.value.activeVoiceId)
+          assertEquals("call-2", readPrivateField(proof.manager, "realtimeSessionId"))
+        }
       }
     }
 

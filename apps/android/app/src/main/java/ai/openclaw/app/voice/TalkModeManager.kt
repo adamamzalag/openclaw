@@ -1579,12 +1579,16 @@ class TalkModeManager internal constructor(
       voiceSelection.report(nativeText("A voice change is already in progress."))
       return
     }
-    val call = currentVoiceCall()
-    if (call == null || !voiceSelection.changesCurrentCall) {
-      voiceSelection.choose(voiceId)
-      return
-    }
-    if (!voiceSelection.beginSaving(voiceId)) return
+    // Claim the save while its call is still current; the call's end then supersedes it.
+    val (call, save) =
+      synchronized(realtimeCapturePauseLock) {
+        val call = currentVoiceCall()
+        if (call == null || !voiceSelection.changesCurrentCall) {
+          voiceSelection.choose(voiceId)
+          return
+        }
+        call to (voiceSelection.beginSaving(voiceId) ?: return)
+      }
     val request =
       gatewayWorkScope.launch {
         val params =
@@ -1596,21 +1600,21 @@ class TalkModeManager internal constructor(
           val payload = call.lease.request("talk.voice.set", params.toString(), timeoutMs = 75_000)
           val applied = checkNotNull(parseTalkCallVoices(payload)) { "Gateway did not confirm the voice change" }
           synchronized(realtimeCapturePauseLock) {
-            if (realtimeSessionId == applied.sessionId) {
+            if (voiceSelection.isSaving(save) && realtimeSessionId == applied.sessionId) {
               voiceSelection.publishCall(applied)
               voiceSelection.callVoiceChanged(applied.sessionId, applied.activeVoiceId ?: voiceId)
             }
+            voiceSelection.finishSaving(save)
           }
-          voiceSelection.finishSaving()
         } catch (error: CancellationException) {
           throw error
         } catch (error: Exception) {
           Log.w(tag, "talk.voice.set failed: ${error.message ?: error::class.simpleName}")
           val message = nativeText("Could not change voice: \$message", error.message ?: error::class.simpleName.orEmpty())
-          voiceSelection.finishSaving(message.takeIf { _isEnabled.value })
+          voiceSelection.finishSaving(save, message.takeIf { _isEnabled.value })
         }
       }
-    request.invokeOnCompletion { error -> if (error is CancellationException) voiceSelection.finishSaving() }
+    request.invokeOnCompletion { error -> if (error is CancellationException) voiceSelection.finishSaving(save) }
   }
 
   private suspend fun completeRealtimeVoiceChange(change: RealtimeVoiceChange) {

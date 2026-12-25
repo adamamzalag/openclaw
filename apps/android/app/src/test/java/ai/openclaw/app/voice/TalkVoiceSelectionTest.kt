@@ -124,13 +124,13 @@ class TalkVoiceSelectionTest {
   fun onlyOneChangeRunsAndResetClearsEverything() =
     runTest {
       selection.publish(realtimeCatalog(""""voices":["alloy","cedar"]"""), realtimeConfig(""""voice":"alloy""""))
-      assertTrue(selection.beginSaving("cedar"))
-      assertFalse(selection.beginSaving("alloy"))
+      val save = checkNotNull(selection.beginSaving("cedar"))
+      assertNull(selection.beginSaving("alloy"))
       selection.choose("alloy")
       assertTrue(state.saving)
       assertEquals("cedar", state.savingVoiceId)
       assertNull(selection.realtimeVoice())
-      selection.finishSaving(nativeText("Could not load voices."))
+      selection.finishSaving(save, nativeText("Could not load voices."))
       assertFalse(state.saving)
       assertEquals("Could not load voices.", state.errorText)
 
@@ -146,6 +146,32 @@ class TalkVoiceSelectionTest {
       selection.reset()
       assertEquals(TalkVoiceState(), state)
     }
+
+  @Test
+  fun aSaveCannotOutliveItsCallOrGateway() {
+    val boundaries =
+      mapOf<String, () -> Unit>(
+        "call ended" to { selection.callEnded() },
+        "call started" to { selection.callStarted(TalkVoiceRoute.Realtime, acceptsChanges = true) },
+        "gateway changed" to { selection.reset() },
+      )
+    for ((boundary, supersede) in boundaries) {
+      selection.callStarted(TalkVoiceRoute.Realtime, acceptsChanges = true)
+      val stale = checkNotNull(selection.beginSaving("cedar"))
+      supersede()
+      assertFalse(boundary, state.saving)
+      assertNull(boundary, state.savingVoiceId)
+
+      val current = checkNotNull(selection.beginSaving("alloy"))
+      assertTrue(boundary, current > stale)
+      assertFalse(boundary, selection.isSaving(stale))
+      selection.finishSaving(stale, nativeText("Could not load voices."))
+      assertEquals(boundary, "alloy", state.savingVoiceId)
+      assertNull(boundary, state.errorText)
+      selection.finishSaving(current)
+      assertFalse(boundary, state.saving)
+    }
+  }
 
   private fun json(text: String): JsonObject = Json.parseToJsonElement(text.trimIndent()).jsonObject
 

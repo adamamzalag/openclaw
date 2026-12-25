@@ -1434,6 +1434,9 @@ class NodeRuntime internal constructor(
 
   private val voiceLifecycleEpoch = AtomicLong()
   private val voiceCaptureOwnershipEpoch = AtomicLong()
+
+  /** Ownership epoch claimed by the latest continuous Talk start. */
+  @Volatile private var talkStartEpoch = 0L
   private val talkPttCommandEpoch = AtomicLong()
   private val talkPttOwnership = AtomicReference<TalkPttOwnership?>()
 
@@ -4408,6 +4411,9 @@ class NodeRuntime internal constructor(
 
   internal fun startTalkAfterPermission(target: SelectedTalkTarget): Unit = setVoiceCaptureMode(VoiceCaptureMode.TalkMode, expectedTalkTarget = target)
 
+  /** Revokes the latest Talk start, even while it waits for audio retirement. Newer capture owners are untouched. */
+  internal fun cancelTalkStart(): Unit = setVoiceCaptureMode(VoiceCaptureMode.Off, expectedOwnershipEpoch = talkStartEpoch)
+
   private var liveCameraSession: ai.openclaw.app.voice.LiveCameraSession? = null
 
   internal suspend fun shouldStartWebRtcTalk(target: SelectedTalkTarget): Boolean {
@@ -4926,6 +4932,7 @@ class NodeRuntime internal constructor(
     persistManualMic: Boolean = true,
     userEndedTalk: Boolean = false,
     expectedTalkTarget: SelectedTalkTarget? = null,
+    expectedOwnershipEpoch: Long? = null,
   ) {
     // Microphone handoff can suspend while the user switches chats.
     val target = if (mode == VoiceCaptureMode.TalkMode) chat.selectedTalkTarget() else null
@@ -4939,6 +4946,7 @@ class NodeRuntime internal constructor(
     var ownershipEpoch = 0L
     val suppressionUpdate =
       synchronized(voiceCaptureOwnershipLock) {
+        if (expectedOwnershipEpoch != null && voiceCaptureOwnershipEpoch.get() != expectedOwnershipEpoch) return
         if (mode != VoiceCaptureMode.Off && (gatewayConnectionHandoff.value.pending || localMicOwner != null)) return
         // Every mode command cancels queued PTT intent; only a real transition replaces the capture owner.
         talkPttCommandEpoch.incrementAndGet()
@@ -4978,6 +4986,7 @@ class NodeRuntime internal constructor(
           }
 
           VoiceCaptureMode.TalkMode -> {
+            talkStartEpoch = ownershipEpoch
             if (persistManualMic) {
               prefs.setVoiceMicEnabled(false)
             }
