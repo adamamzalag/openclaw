@@ -18,6 +18,7 @@ import ai.openclaw.app.ui.design.assertCompleteText
 import ai.openclaw.app.ui.design.clawColorsForTheme
 import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.renderedLabelContrast
+import ai.openclaw.app.ui.sessions.SessionViewOptions
 import android.content.Context
 import android.graphics.Bitmap
 import android.provider.Settings
@@ -34,6 +35,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -273,6 +275,30 @@ class OverviewLayoutTest {
     composeRule.onNodeWithText("Done").performClick()
     composeRule.onNodeWithTag("threads-search-toggle").assertIsDisplayed().performClick()
     composeRule.onNodeWithTag("search-results").assertIsDisplayed()
+  }
+
+  @Test
+  fun filteredThreadsSearchInPlaceWhileActiveOpensGlobalSearch() {
+    composeRule.setContent { ShellScreen(model) }
+    composeRule.onNodeWithText("All threads").performScrollTo().performClick()
+    val toggle = composeRule.onNodeWithTag("threads-search-toggle")
+    val globalSearch = composeRule.onNodeWithTag("search-results")
+    for (status in SessionFilter.entries - SessionFilter.Recent) {
+      composeRule.runOnIdle { model.setSessionViewOptions(SessionViewOptions(status = status)) }
+      toggle.performClick()
+      globalSearch.assertDoesNotExist()
+      composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
+      toggle.performClick()
+      composeRule.onNode(hasSetTextAction()).assertDoesNotExist()
+    }
+    // Sorting and grouping still list every active thread, so only the status decides.
+    for (options in listOf(SessionViewOptions(newest = false, folders = false), SessionViewOptions())) {
+      composeRule.runOnIdle { model.setSessionViewOptions(options) }
+      toggle.performClick()
+      globalSearch.assertIsDisplayed()
+      composeRule.onNodeWithContentDescription("Close search").performClick()
+      globalSearch.assertDoesNotExist()
+    }
   }
 
   @Test
