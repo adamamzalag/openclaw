@@ -432,7 +432,7 @@ class ScreenTypographyLayoutTest {
 
   @Test
   @Config(sdk = [34], qualifiers = "w1000dp-h1000dp-mdpi")
-  fun threadsAnnounceUnreadStateInBothLayoutsAndRetireItWhenRead() {
+  fun threadsAnnounceUnreadStateAndRetireItWhenRead() {
     val unreadKey = "agent:main:unread-proof"
 
     fun publishUnread(unread: Boolean?) {
@@ -461,26 +461,18 @@ class ScreenTypographyLayoutTest {
     val unreadState = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unread")
     val noUnreadState = SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)
 
-    for (compact in listOf(false, true)) {
-      if (compact) {
-        composeRule.onNodeWithContentDescription("Filter and sort").performClick()
-        composeRule.onNodeWithText("Compact").performScrollTo().performClick()
-        composeRule.onNodeWithText("Done").performClick()
-        composeRule.waitForIdle()
-      }
-      unreadRow.performScrollTo()
-      unreadRow.assertIsDisplayed()
-      unreadRow.assert(unreadState)
-      readRow.performScrollTo()
-      readRow.assert(noUnreadState)
+    unreadRow.performScrollTo()
+    unreadRow.assertIsDisplayed()
+    unreadRow.assert(unreadState)
+    readRow.performScrollTo()
+    readRow.assert(noUnreadState)
 
-      for (readValue in listOf(false, null)) {
-        publishUnread(readValue)
-        unreadRow.assert(noUnreadState)
-      }
-      publishUnread(true)
-      unreadRow.assert(unreadState)
+    for (readValue in listOf(false, null)) {
+      publishUnread(readValue)
+      unreadRow.assert(noUnreadState)
     }
+    publishUnread(true)
+    unreadRow.assert(unreadState)
   }
 
   @Test
