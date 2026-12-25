@@ -196,7 +196,7 @@ class ChatMarkdownTableLayoutTest {
     var bubble = Color.Unspecified
     composeRule.setContent {
       ClawDesignTheme(dark = true) {
-        bubble = ClawTheme.colors.userMessageSurface
+        bubble = ClawTheme.colors.chatUserBubble
         Box(Modifier.width(VIEWPORT.dp).testTag("viewport")) {
           ChatMessageTextSurface(user = true) {
             ChatMarkdown(text = WIDE_TABLE.trimIndent(), textColor = ClawTheme.colors.text)

@@ -5,6 +5,8 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.node.CameraCaptureManager
 import ai.openclaw.app.ui.OpenClawTheme
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import android.Manifest
 import android.annotation.SuppressLint
@@ -41,14 +43,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FlipCameraAndroid
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -353,7 +348,7 @@ class ChatCameraActivity : ComponentActivity() {
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         IconButton(onClick = ::cancelCapture) {
-          Icon(Icons.Default.Close, nativeString("Close"), tint = Color.White)
+          ClawIcon(ClawIcons.Close, contentDescription = nativeString("Close"), tint = Color.White)
         }
         Text(nativeString("Camera"), color = Color.White, style = ClawTheme.type.title)
         IconButton(
@@ -363,7 +358,7 @@ class ChatCameraActivity : ComponentActivity() {
             bindCamera()
           },
         ) {
-          Icon(Icons.Default.FlipCameraAndroid, nativeString("Switch camera"), tint = Color.White)
+          ClawIcon(ChatIcons.SwitchCamera, contentDescription = nativeString("Switch camera"), tint = Color.White)
         }
       }
       Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -416,11 +411,11 @@ class ChatCameraActivity : ComponentActivity() {
         ) {
           val (icon, label) =
             when {
-              recording != null -> Icons.Default.Stop to nativeString("Stop recording")
-              mode == Mode.Photo -> Icons.Default.PhotoCamera to nativeString("Take photo")
-              else -> Icons.Default.Videocam to nativeString("Record video")
+              recording != null -> ClawIcons.Stop to nativeString("Stop recording")
+              mode == Mode.Photo -> ClawIcons.Camera to nativeString("Take photo")
+              else -> ChatIcons.Video to nativeString("Record video")
             }
-          Icon(icon, label, modifier = Modifier.size(32.dp), tint = if (mode == Mode.Photo) Color.Black else Color.White)
+          ClawIcon(icon, contentDescription = label, tint = if (mode == Mode.Photo) Color.Black else Color.White, size = 32.dp)
         }
       }
     }

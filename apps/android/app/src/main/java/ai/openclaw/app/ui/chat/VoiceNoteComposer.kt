@@ -7,9 +7,13 @@ import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.chat.VoiceNoteRecorderController
 import ai.openclaw.app.chat.VoiceNoteRecorderState
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.TalkWaveform
 import ai.openclaw.app.ui.design.TalkWaveformPhase
+import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.hairlineStrong
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -22,11 +26,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -134,19 +134,19 @@ internal fun VoiceNoteControls(
   modifier: Modifier = Modifier,
 ) {
   Surface(
-    modifier = modifier.fillMaxWidth().heightIn(min = ClawTheme.spacing.touchTarget),
-    shape = RoundedCornerShape(ClawTheme.radii.control),
-    color = ClawTheme.colors.surfaceRaised,
+    modifier = modifier.fillMaxWidth().heightIn(min = 54.dp),
+    shape = RoundedCornerShape(27.dp),
+    color = ClawTheme.colors.surface,
     contentColor = if (preparing) ClawTheme.colors.textSubtle else ClawTheme.colors.text,
-    border = BorderStroke(1.dp, ClawTheme.colors.border),
+    border = BorderStroke(1.dp, ClawTheme.colors.hairlineStrong),
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = if (preparing) 12.dp else 10.dp, vertical = if (preparing) 8.dp else 6.dp),
+      modifier = Modifier.padding(start = 18.dp, end = if (preparing) 18.dp else 3.dp, top = 3.dp, bottom = 3.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       if (preparing) {
-        Icon(imageVector = Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+        ClawIcon(ClawIcons.Mic, contentDescription = null, size = 18.dp)
         Text(text = nativeString("Preparing voice note…"), style = ClawTheme.type.label)
       } else {
         Box(modifier = Modifier.size(8.dp).background(ClawTheme.colors.danger, CircleShape))
@@ -158,11 +158,11 @@ internal fun VoiceNoteControls(
           phase = TalkWaveformPhase.Listening(level = level, speechActive = false),
           modifier = Modifier.weight(1f).height(30.dp),
         )
-        ChatRoundButton(onCancel, contentColor = ClawTheme.colors.text, background = ClawTheme.colors.canvas) {
-          Icon(imageVector = Icons.Default.Close, contentDescription = nativeString("Cancel voice note"), modifier = Modifier.size(17.dp))
+        ChatRoundButton(onCancel, contentColor = ClawTheme.colors.text, background = ClawTheme.colors.fill) {
+          ClawIcon(ClawIcons.Close, contentDescription = nativeString("Cancel voice note"), size = 17.dp)
         }
-        ChatRoundButton(onDone, contentColor = ClawTheme.colors.primaryText, background = ClawTheme.colors.primary) {
-          Icon(imageVector = Icons.Default.Check, contentDescription = nativeString("Finish voice note"), modifier = Modifier.size(17.dp))
+        ChatRoundButton(onDone, contentColor = ClawTheme.colors.canvas, background = ClawTheme.colors.text) {
+          ClawIcon(ClawIcons.Check, contentDescription = nativeString("Finish voice note"), size = 17.dp)
         }
       }
     }
@@ -184,6 +184,7 @@ internal fun ChatRoundButton(
   background: Color,
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
+  circle: Dp = 32.dp,
   content: @Composable () -> Unit,
 ) {
   Surface(
@@ -194,7 +195,7 @@ internal fun ChatRoundButton(
     color = Color.Transparent,
     contentColor = contentColor,
   ) {
-    Box(modifier = Modifier.padding(8.dp).background(background, CircleShape), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.padding((ClawTheme.spacing.touchTarget - circle) / 2).background(background, CircleShape), contentAlignment = Alignment.Center) {
       content()
     }
   }

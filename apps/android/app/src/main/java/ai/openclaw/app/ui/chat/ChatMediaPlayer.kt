@@ -5,6 +5,8 @@ import ai.openclaw.app.gateway.GatewayLoadedMedia
 import ai.openclaw.app.gateway.GatewayMediaKind
 import ai.openclaw.app.gateway.GatewayPreparingPlaybackInterceptor
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import android.content.Context
 import android.media.AudioFocusRequest
@@ -25,13 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -504,22 +500,22 @@ private fun MediaPlaybackPresentation.AudioPlayerSurface(
           onClick = onToggle,
           enabled = !playbackBlocked && !loading,
           shape = CircleShape,
-          color = ClawTheme.colors.primary,
+          color = ClawTheme.colors.text,
           contentColor = ClawTheme.colors.primaryText,
         ) {
           Box(modifier = Modifier.size(ClawTheme.spacing.touchTarget), contentAlignment = Alignment.Center) {
             if (loading) {
               CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
             } else {
-              Icon(
-                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+              ClawIcon(
+                if (isPlaying) ChatIcons.Pause else ChatIcons.Play,
                 contentDescription = if (isPlaying) nativeString("Pause audio") else nativeString("Play audio"),
-                modifier = Modifier.size(19.dp),
+                size = 19.dp,
               )
             }
           }
         }
-        Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp), tint = ClawTheme.colors.textMuted)
+        ClawIcon(ClawIcons.Mic, contentDescription = null, tint = ClawTheme.colors.textMuted, size = 16.dp)
         Column(modifier = Modifier.weight(1f)) {
           Text(
             text = content.fileName?.takeIf { it.isNotBlank() && !isGeneratedVoiceNoteName(it) } ?: nativeString("Voice note"),
@@ -577,7 +573,7 @@ private fun MediaPlaybackPresentation.VideoPlayerSurface(player: ExoPlayer?) {
           modifier = Modifier.matchParentSize(),
         )
       } else {
-        Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(36.dp), tint = ClawTheme.colors.textMuted)
+        ClawIcon(ChatIcons.Video, contentDescription = null, tint = ClawTheme.colors.textMuted, size = 36.dp)
       }
       Box(
         modifier = Modifier.matchParentSize().clickable(enabled = !playbackBlocked && !loading, onClick = onToggle),
@@ -586,8 +582,8 @@ private fun MediaPlaybackPresentation.VideoPlayerSurface(player: ExoPlayer?) {
         if (loading) {
           CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
         } else if (!isPlaying) {
-          Surface(shape = CircleShape, color = ClawTheme.colors.primary, contentColor = ClawTheme.colors.primaryText) {
-            Icon(Icons.Default.PlayArrow, contentDescription = nativeString("Play video"), modifier = Modifier.padding(10.dp).size(24.dp))
+          Surface(shape = CircleShape, color = ClawTheme.colors.text, contentColor = ClawTheme.colors.canvas) {
+            ClawIcon(ChatIcons.Play, contentDescription = nativeString("Play video"), modifier = Modifier.padding(10.dp), size = 24.dp)
           }
         }
       }
@@ -716,11 +712,11 @@ internal fun ChatMediaAttachmentLabel(content: ChatMessageContent) {
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Icon(
-      imageVector = if (isAudio) Icons.Default.Mic else Icons.Default.Videocam,
+    ClawIcon(
+      if (isAudio) ClawIcons.Mic else ChatIcons.Video,
       contentDescription = null,
-      modifier = Modifier.size(16.dp),
       tint = ClawTheme.colors.textMuted,
+      size = 16.dp,
     )
     Text(
       text =

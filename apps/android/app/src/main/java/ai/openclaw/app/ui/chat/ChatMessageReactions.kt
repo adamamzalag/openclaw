@@ -5,8 +5,13 @@ import ai.openclaw.app.chat.isReactionEmoji
 import ai.openclaw.app.i18n.nativeStringResource
 import ai.openclaw.app.ui.AppModalBottomSheet
 import ai.openclaw.app.ui.design.ClawIconButton
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPill
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.captionColorOn
+import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.hairlineStrongOn
+import ai.openclaw.app.ui.design.tabularNumerals
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,12 +21,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddReaction
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -38,6 +43,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -69,9 +76,9 @@ internal fun ChatMessageReactions(
       val reactorNames = if (names.size > 3) nativeStringResource("\$names and \$count others", shown, names.size - 3) else shown
       val reactors = nativeStringResource("\$names reacted with \$emoji", reactorNames, reaction.emoji)
       val description = nativeStringResource("\$emoji \$count. \$reactors", reaction.emoji, reaction.count, reactors)
-      ClawPill(
+      ReactionChip(
         text = nativeStringResource("\$emoji \$count", reaction.emoji, reaction.count),
-        selected = own,
+        own = own,
         modifier =
           Modifier.semantics {
             contentDescription = description
@@ -81,8 +88,33 @@ internal fun ChatMessageReactions(
       )
     }
     onAddReaction?.let {
-      ClawIconButton(Icons.Default.AddReaction, nativeStringResource("Add reaction"), it)
+      ClawIconButton(ClawIcons.Smile, nativeStringResource("Add reaction"), it)
     }
+  }
+}
+
+/** Your own reaction reads as a stronger outline, not as an alert color. */
+@Composable
+private fun ReactionChip(
+  text: String,
+  own: Boolean,
+  onClick: (() -> Unit)?,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ClawTheme.colors
+  Surface(
+    modifier = if (onClick == null) modifier else modifier.selectable(selected = own, role = Role.Button, onClick = onClick),
+    shape = RoundedCornerShape(ClawTheme.radii.pill),
+    color = if (own) colors.fill else Color.Transparent,
+    contentColor = if (own) colors.text else colors.captionColorOn(colors.canvas),
+    border = BorderStroke(1.dp, if (own) colors.captionColorOn(colors.canvas) else colors.hairlineStrongOn(colors.canvas)),
+  ) {
+    Text(
+      text = text,
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+      style = ClawTheme.type.caption.tabularNumerals(),
+      maxLines = 1,
+    )
   }
 }
 
@@ -158,8 +190,8 @@ internal fun ChatReactionPicker(
               onClick = { select(emoji) },
               modifier = Modifier.size(48.dp).semantics { selected = own },
               shape = CircleShape,
-              color = if (own) ClawTheme.colors.accentSoft else ClawTheme.colors.surfaceRaised,
-              border = BorderStroke(1.dp, if (own) ClawTheme.colors.accent else ClawTheme.colors.border),
+              color = if (own) ClawTheme.colors.fill else Color.Transparent,
+              border = BorderStroke(1.dp, if (own) ClawTheme.colors.text else ClawTheme.colors.hairlineStrongOn(ClawTheme.colors.canvas)),
             ) {
               Box(contentAlignment = Alignment.Center) { Text(emoji, fontSize = 26.sp) }
             }

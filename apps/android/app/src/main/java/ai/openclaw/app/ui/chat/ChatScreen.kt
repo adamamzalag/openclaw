@@ -86,8 +86,10 @@ import ai.openclaw.app.ui.TabletopPaneBounds
 import ai.openclaw.app.ui.alertsMuted
 import ai.openclaw.app.ui.copyGatewayDiagnosticsReport
 import ai.openclaw.app.ui.design.ClawAgentAvatar
+import ai.openclaw.app.ui.design.ClawCapsuleComposerChrome
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
+import ai.openclaw.app.ui.design.ClawJumpToLatestPill
 import ai.openclaw.app.ui.design.ClawLoadingState
 import ai.openclaw.app.ui.design.ClawPanel
 import ai.openclaw.app.ui.design.ClawPrimaryButton
@@ -96,8 +98,11 @@ import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ProviderBrandIcon
 import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.captionColor
+import ai.openclaw.app.ui.design.captionColorOn
+import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.rememberClawSheetRequests
 import ai.openclaw.app.ui.design.sessionColor
+import ai.openclaw.app.ui.design.statusColorOn
 import ai.openclaw.app.ui.foldAwareSheet
 import ai.openclaw.app.ui.gatewayDiagnosticsEndpoint
 import ai.openclaw.app.ui.localizedUppercase
@@ -141,11 +146,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -163,48 +170,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.Compress
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.Difference
-import androidx.compose.material.icons.filled.GppMaybe
-import androidx.compose.material.icons.filled.HourglassEmpty
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Policy
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Slider
@@ -231,11 +199,13 @@ import androidx.compose.runtime.saveable.autoSaver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -254,7 +224,9 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -1836,7 +1808,7 @@ private fun ChatHeader(
     ) {
       if (showSidebarButton) {
         HeaderIcon(
-          icon = Icons.Default.Menu,
+          icon = ClawIcons.MenuTwoLine,
           contentDescription = nativeString("Show Sidebar"),
           onClick = onOpenSidebar,
         )
@@ -1934,7 +1906,7 @@ private fun ChatHeader(
     Row(modifier = Modifier.align(Alignment.CenterEnd)) {
       Box {
         HeaderIcon(
-          icon = Icons.Default.MoreVert,
+          icon = ClawIcons.MoreHorizontal,
           contentDescription = nativeString("Chat actions"),
           onClick = { actionsMenuExpanded = true },
         )
@@ -1948,7 +1920,7 @@ private fun ChatHeader(
                   "refresh",
                   if (modelDiscoveryRetrying) nativeString("Refreshing") else nativeString("Refresh chat"),
                   onRefresh,
-                  Icons.Default.Refresh,
+                  ClawIcons.Refresh,
                   enabled = !modelDiscoveryRetrying,
                 ),
               )
@@ -1976,7 +1948,7 @@ private fun ChatHeader(
                     "compact-context",
                     if (compactingContext) nativeString("Compacting context…") else nativeString("Compact context"),
                     onCompactContext,
-                    Icons.Default.Compress,
+                    ClawIcons.Compact,
                     enabled = compactContextEnabled && !compactingContext,
                   ),
                 )
@@ -1987,20 +1959,20 @@ private fun ChatHeader(
                     "branches",
                     nativeString("Switch branch"),
                     onOpenBranchSwitcher,
-                    Icons.Default.ArrowDropDown,
+                    ClawIcons.Fork,
                     enabled = branchSwitchEnabled,
                   ),
                 )
               }
               if (sessionDiffAvailable) {
-                add(FoldAwareMenuItem("review-diff", nativeString("Review changes"), onOpenReviewDiff, Icons.Default.Difference))
+                add(FoldAwareMenuItem("review-diff", nativeString("Review changes"), onOpenReviewDiff, ChatIcons.FileDiff))
               }
-              add(FoldAwareMenuItem("dashboard", nativeString("Dashboard"), onOpenDashboard, Icons.Default.Dashboard))
-              onOpenBrowser?.let { add(FoldAwareMenuItem("browser", nativeString("Agent browser"), it, Icons.Default.Language)) }
+              add(FoldAwareMenuItem("dashboard", nativeString("Dashboard"), onOpenDashboard, ChatIcons.LayoutDashboard))
+              onOpenBrowser?.let { add(FoldAwareMenuItem("browser", nativeString("Agent browser"), it, ChatIcons.Globe)) }
               if (workspaceGit) {
-                add(FoldAwareMenuItem("worktree", newChatInWorktreeLabel, onNewChatInWorktree, Icons.Default.CreateNewFolder, enabled = newChatEnabled))
+                add(FoldAwareMenuItem("worktree", newChatInWorktreeLabel, onNewChatInWorktree, ClawIcons.FolderPlus, enabled = newChatEnabled))
               }
-              onManageChat?.takeIf { offerManageChat }?.let { add(FoldAwareMenuItem("manage", nativeString("Manage chat…"), it, Icons.Default.Tune)) }
+              onManageChat?.takeIf { offerManageChat }?.let { add(FoldAwareMenuItem("manage", nativeString("Manage chat…"), it, ChatIcons.SlidersHorizontal)) }
             },
         )
       }
@@ -2022,7 +1994,7 @@ private fun HeaderIcon(
     contentColor = ClawTheme.colors.text,
   ) {
     Box(contentAlignment = Alignment.Center) {
-      Icon(imageVector = icon, contentDescription = contentDescription, modifier = Modifier.size(20.dp))
+      ClawIcon(icon, contentDescription = contentDescription, size = 20.dp)
     }
   }
 }
@@ -2140,7 +2112,7 @@ private fun ChatMessageList(
 
   val density = LocalDensity.current
   val headerTextHeight = minimumChatLineHeight(chatProjectStyle()) + minimumChatLineHeight(chatTitleStyle())
-  val readerLineHeight = minimumChatLineHeight(ClawTheme.type.body)
+  val readerLineHeight = minimumChatLineHeight(ClawTheme.type.reading)
   val minimumHeaderHeight =
     with(density) {
       maxOf(ClawTheme.spacing.touchTarget.roundToPx(), headerTextHeight).toDp()
@@ -2178,7 +2150,6 @@ private fun ChatMessageList(
               modifier = Modifier.fillMaxSize().nestedScroll(readerScroll.nestedScrollConnection).onGloballyPositioned(readerScroll.navigation.anchors::viewportPlaced),
               state = readerScroll.listState,
               reverseLayout = true,
-              verticalArrangement = Arrangement.spacedBy(12.dp),
               contentPadding = PaddingValues(top = 6.dp, bottom = 3.dp),
             ) {
               if (historyPaging.hasNewer) {
@@ -2189,162 +2160,175 @@ private fun ChatMessageList(
                   }
                 }
               }
-              itemsIndexed(items = timeline.items, key = { _, item -> chatTimelineItemKey(item) }) { _, item ->
-                ChatReaderItem(chatTimelineItemKey(item)) {
-                  when (item) {
-                    is ChatTimelineItem.Message -> {
-                      val messageBubble: @Composable () -> Unit = {
+              itemsIndexed(items = timeline.items, key = { _, item -> chatTimelineItemKey(item) }) { index, item ->
+                val newer = timeline.items.getOrNull(index - 1)
+                val gap = if (newer == null && historyPaging.hasNewer) 12.dp else chatTimelineGap(item, newer, timeline.workRowKeys)
+                val workRow = chatTimelineItemKey(item) in timeline.workRowKeys
+                val rowModifier =
+                  Modifier.padding(bottom = gap).then(
+                    if (workRow) {
+                      Modifier.chatWorkRail(extendBelow = if (newer != null && chatTimelineItemKey(newer) in timeline.workRowKeys) gap else 0.dp)
+                    } else {
+                      Modifier
+                    },
+                  )
+                Box(rowModifier) {
+                  ChatReaderItem(chatTimelineItemKey(item)) {
+                    when (item) {
+                      is ChatTimelineItem.Message -> {
+                        val messageBubble: @Composable () -> Unit = {
+                          ChatBubble(
+                            codeReaders = codeReaderFor(item),
+                            messageId = item.message.id,
+                            entryId = item.message.entryId,
+                            role = item.message.role,
+                            live = false,
+                            content = visibleContent(item.message).filter { it.toolActivity == null },
+                            timestampMs = item.message.timestampMs,
+                            metadata = chatMessageMetadata(item.message),
+                            reactions = messageReactions[item.message.entryId].orEmpty(),
+                            reactionViewerId = reactionViewerId,
+                            onReact = onReact,
+                            onReplyMessage = onReplyMessage,
+                            sessionActionsEnabled = sessionActionsEnabled,
+                            onRewindMessage = onRewindMessage,
+                            onRetryMessage = onRetryMessage,
+                            onForkMessage = onForkMessage,
+                            speechState = speechState,
+                            onToggleListen = onToggleListen,
+                            inlineMediaPlaybackBlocked = inlineMediaPlaybackBlocked,
+                            inlineWidgetResolverReady = healthOk,
+                            resolveInlineWidgetResource = resolveInlineWidgetResource,
+                            loadImageArtifact = loadImageArtifact,
+                            loadMediaArtifact = loadMediaArtifact,
+                            sourcePreviews =
+                              remember(messages, item.message, sourcePreviewConfig, activeRunId) {
+                                if (item.message.runId == activeRunId || item.hasUnresolvedTools) {
+                                  emptyList()
+                                } else {
+                                  extractChatSourcePreviews(
+                                    messages,
+                                    item.message,
+                                    ChatSourceLinkContext(sourcePreviewConfig?.gatewayUrl, sourcePreviewConfig?.basePath.orEmpty(), sourcePreviewConfig?.publicOrigin),
+                                  )
+                                }
+                              },
+                            sourcePreviewConfig = sourcePreviewConfig,
+                            loadSourceFavicon = loadSourceFavicon,
+                            senderLabel = item.message.senderLabel,
+                            disclosure = { disclosure(item.message) },
+                          )
+                        }
+                        key(fullMessageOwner, selectionGeneration) {
+                          val answer = sideAnswers[item.message.id]
+                          if (answer == null) {
+                            messageBubble()
+                          } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                              messageBubble()
+                              val label = nativeString("Side answer")
+                              ChatBubbleContainer(
+                                user = false,
+                                speaker = label,
+                                messageActions = { modifier, body -> ChatMessageActionHost(answer, onReplyMessage, modifier, content = body) },
+                              ) {
+                                Text(label, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
+                                ChatMarkdown(text = answer, textColor = ClawTheme.colors.text, bodyStyle = ClawTheme.type.reading)
+                              }
+                            }
+                          }
+                        }
+                      }
+
+                      is ChatTimelineItem.OutboxCommand -> {
+                        ChatOutboxBubble(
+                          item = item.item,
+                          loadImagePreview = loadOutboxImagePreview,
+                          onRetry = { onRetryOutbox(item.item.id) },
+                          onDelete = { onDeleteOutbox(item.item.id) },
+                        )
+                      }
+
+                      is ChatTimelineItem.RecoveryOutboxCommand -> {
+                        ChatOutboxBubble(
+                          item = item.item,
+                          loadImagePreview = loadOutboxImagePreview,
+                          retryEnabled = false,
+                          onRetry = { onRetryOutbox(item.item.id) },
+                          onDelete = { onDeleteOutbox(item.item.id) },
+                        )
+                      }
+
+                      is ChatTimelineItem.OutboxRecoveryHeader -> {
+                        ChatNotice(
+                          title = nativeString("Messages to recover"),
+                          body =
+                            nativeString(
+                              "\${item.count} message(s) need recovery. Re-enter anything you want to keep, then delete these rows.",
+                              item.count,
+                            ),
+                        )
+                      }
+
+                      is ChatTimelineItem.ToolActivity -> {
+                        key(toolBridge) { ToolActivityDisclosure(item, sessionKey, waitingForApproval) }
+                      }
+
+                      is ChatTimelineItem.QuestionPrompt -> {
+                        ChatQuestionCard(prompt = item.prompt, onDraftChanged = onQuestionDraftChanged, onSubmit = onResolveQuestion, onSkip = onSkipQuestion, onOpenDesktop = onOpenDesktop)
+                      }
+
+                      is ChatTimelineItem.WorkedSummary -> {
+                        ChatWorkedSummary(item) {
+                          expandedWorkKeys = if (item.expanded) expandedWorkKeys - item.key else expandedWorkKeys + item.key
+                        }
+                      }
+
+                      is ChatTimelineItem.TurnRecapSummary -> {
+                        ChatTurnRecapRow(item.recap)
+                      }
+
+                      is ChatTimelineItem.SystemNotice -> {
+                        ChatSystemNoticeRow(item)
+                      }
+
+                      is ChatTimelineItem.SystemDivider -> {
+                        ChatSystemDividerRow(item)
+                      }
+
+                      is ChatTimelineItem.StreamingAssistant -> {
                         ChatBubble(
                           codeReaders = codeReaderFor(item),
-                          messageId = item.message.id,
-                          entryId = item.message.entryId,
-                          role = item.message.role,
-                          live = false,
-                          content = visibleContent(item.message).filter { it.toolActivity == null },
-                          timestampMs = item.message.timestampMs,
-                          metadata = chatMessageMetadata(item.message),
-                          reactions = messageReactions[item.message.entryId].orEmpty(),
-                          reactionViewerId = reactionViewerId,
-                          onReact = onReact,
+                          messageId = null,
+                          entryId = null,
+                          role = "assistant",
+                          live = true,
+                          content = listOf(ChatMessageContent(text = item.text)),
+                          timestampMs = null,
                           onReplyMessage = onReplyMessage,
-                          sessionActionsEnabled = sessionActionsEnabled,
+                          sessionActionsEnabled = false,
                           onRewindMessage = onRewindMessage,
                           onRetryMessage = onRetryMessage,
                           onForkMessage = onForkMessage,
-                          speechState = speechState,
+                          speechState = null,
                           onToggleListen = onToggleListen,
                           inlineMediaPlaybackBlocked = inlineMediaPlaybackBlocked,
                           inlineWidgetResolverReady = healthOk,
                           resolveInlineWidgetResource = resolveInlineWidgetResource,
                           loadImageArtifact = loadImageArtifact,
                           loadMediaArtifact = loadMediaArtifact,
-                          sourcePreviews =
-                            remember(messages, item.message, sourcePreviewConfig, activeRunId) {
-                              if (item.message.runId == activeRunId || item.hasUnresolvedTools) {
-                                emptyList()
-                              } else {
-                                extractChatSourcePreviews(
-                                  messages,
-                                  item.message,
-                                  ChatSourceLinkContext(sourcePreviewConfig?.gatewayUrl, sourcePreviewConfig?.basePath.orEmpty(), sourcePreviewConfig?.publicOrigin),
-                                )
-                              }
-                            },
-                          sourcePreviewConfig = sourcePreviewConfig,
-                          loadSourceFavicon = loadSourceFavicon,
-                          senderLabel = item.message.senderLabel,
-                          disclosure = { disclosure(item.message) },
                         )
                       }
-                      key(fullMessageOwner, selectionGeneration) {
-                        val answer = sideAnswers[item.message.id]
-                        if (answer == null) {
-                          messageBubble()
-                        } else {
-                          Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            messageBubble()
-                            val label = nativeString("Side answer")
-                            ChatBubbleContainer(
-                              user = false,
-                              speaker = label,
-                              messageActions = { modifier, body -> ChatMessageActionHost(answer, onReplyMessage, modifier, content = body) },
-                            ) {
-                              Text(label, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
-                              ChatMarkdown(text = answer, textColor = ClawTheme.colors.text)
-                            }
-                          }
+
+                      ChatTimelineItem.Thinking -> {
+                        val run = workingRun
+                        if (run != null && !waitingForApproval) {
+                          ChatTypingIndicatorBubble(
+                            runKey = run.clockKey,
+                            observedAtElapsedMs = run.observedAtElapsedMs,
+                            outputTokens = run.outputTokens,
+                          )
                         }
-                      }
-                    }
-
-                    is ChatTimelineItem.OutboxCommand -> {
-                      ChatOutboxBubble(
-                        item = item.item,
-                        loadImagePreview = loadOutboxImagePreview,
-                        onRetry = { onRetryOutbox(item.item.id) },
-                        onDelete = { onDeleteOutbox(item.item.id) },
-                      )
-                    }
-
-                    is ChatTimelineItem.RecoveryOutboxCommand -> {
-                      ChatOutboxBubble(
-                        item = item.item,
-                        loadImagePreview = loadOutboxImagePreview,
-                        retryEnabled = false,
-                        onRetry = { onRetryOutbox(item.item.id) },
-                        onDelete = { onDeleteOutbox(item.item.id) },
-                      )
-                    }
-
-                    is ChatTimelineItem.OutboxRecoveryHeader -> {
-                      ChatNotice(
-                        title = nativeString("Messages to recover"),
-                        body =
-                          nativeString(
-                            "\${item.count} message(s) need recovery. Re-enter anything you want to keep, then delete these rows.",
-                            item.count,
-                          ),
-                      )
-                    }
-
-                    is ChatTimelineItem.ToolActivity -> {
-                      key(toolBridge) { ToolActivityDisclosure(item, sessionKey, waitingForApproval) }
-                    }
-
-                    is ChatTimelineItem.QuestionPrompt -> {
-                      ChatQuestionCard(prompt = item.prompt, onDraftChanged = onQuestionDraftChanged, onSubmit = onResolveQuestion, onSkip = onSkipQuestion, onOpenDesktop = onOpenDesktop)
-                    }
-
-                    is ChatTimelineItem.WorkedSummary -> {
-                      ChatWorkedSummary(item) {
-                        expandedWorkKeys = if (item.expanded) expandedWorkKeys - item.key else expandedWorkKeys + item.key
-                      }
-                    }
-
-                    is ChatTimelineItem.TurnRecapSummary -> {
-                      ChatTurnRecapRow(item.recap)
-                    }
-
-                    is ChatTimelineItem.SystemNotice -> {
-                      ChatSystemNoticeRow(item)
-                    }
-
-                    is ChatTimelineItem.SystemDivider -> {
-                      ChatSystemDividerRow(item)
-                    }
-
-                    is ChatTimelineItem.StreamingAssistant -> {
-                      ChatBubble(
-                        codeReaders = codeReaderFor(item),
-                        messageId = null,
-                        entryId = null,
-                        role = "assistant",
-                        live = true,
-                        content = listOf(ChatMessageContent(text = item.text)),
-                        timestampMs = null,
-                        onReplyMessage = onReplyMessage,
-                        sessionActionsEnabled = false,
-                        onRewindMessage = onRewindMessage,
-                        onRetryMessage = onRetryMessage,
-                        onForkMessage = onForkMessage,
-                        speechState = null,
-                        onToggleListen = onToggleListen,
-                        inlineMediaPlaybackBlocked = inlineMediaPlaybackBlocked,
-                        inlineWidgetResolverReady = healthOk,
-                        resolveInlineWidgetResource = resolveInlineWidgetResource,
-                        loadImageArtifact = loadImageArtifact,
-                        loadMediaArtifact = loadMediaArtifact,
-                      )
-                    }
-
-                    ChatTimelineItem.Thinking -> {
-                      val run = workingRun
-                      if (run != null && !waitingForApproval) {
-                        ChatTypingIndicatorBubble(
-                          runKey = run.clockKey,
-                          observedAtElapsedMs = run.observedAtElapsedMs,
-                          outputTokens = run.outputTokens,
-                        )
                       }
                     }
                   }
@@ -2352,9 +2336,11 @@ private fun ChatMessageList(
               }
               item(key = "history-older") {
                 // Hiding a confirmed boundary during a refresh shifts the oldest visible row.
-                ChatHistoryOlderBoundary(historyPaging, enabled = !gatewayOffline, showBoundary = timeline.items.isNotEmpty()) {
-                  readerScroll.navigation.pause()
-                  onLoadHistoryPage(true)
+                Box(Modifier.padding(bottom = 12.dp)) {
+                  ChatHistoryOlderBoundary(historyPaging, enabled = !gatewayOffline, showBoundary = timeline.items.isNotEmpty()) {
+                    readerScroll.navigation.pause()
+                    onLoadHistoryPage(true)
+                  }
                 }
               }
             }
@@ -2371,40 +2357,20 @@ private fun ChatMessageList(
                 )
               }
             }
-            if (readerScroll.showJumpToLatest) {
-              JumpToLatestPill(onClick = readerScroll.jumpToLatest, modifier = Modifier.align(Alignment.BottomCenter))
-            }
+            // Floats over the transcript's lower edge, so it reaches the thumb without resizing the reader.
+            ClawJumpToLatestPill(
+              visible = readerScroll.showJumpToLatest,
+              contentDescription = nativeString("Jump to latest"),
+              onClick = readerScroll.jumpToLatest,
+              // Clear of the edge, so a swipe that starts there still scrolls the transcript.
+              modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
+              label = nativeString("Jump to latest"),
+            )
           }
         }
       }
     },
   )
-}
-
-/** Floats over the transcript's lower edge, so it reaches the thumb without resizing the reader. */
-@Composable
-private fun JumpToLatestPill(
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val label = nativeString("Jump to latest")
-  Surface(
-    onClick = onClick,
-    modifier = modifier.heightIn(min = 36.dp).semantics { contentDescription = label },
-    shape = CircleShape,
-    color = ClawTheme.colors.surfaceRaised,
-    contentColor = ClawTheme.colors.text,
-    border = BorderStroke(1.dp, ClawTheme.colors.borderStrong),
-  ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
-      Text(label, style = ClawTheme.type.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-  }
 }
 
 @Composable
@@ -2731,7 +2697,7 @@ internal fun ChatBubble(
     var transcriptShown = false
     val firstTextGroup = if (codeReaders == null) -1 else groups.indexOfFirst { parts -> parts.any { it.type == "text" } }
     caption?.let {
-      Text(it, modifier = Modifier.padding(horizontal = CHAT_MESSAGE_TEXT_INSET_DP.dp), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
+      Text(it, modifier = Modifier.padding(horizontal = if (isUser) 4.dp else 0.dp), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
     }
     groups.forEachIndexed { groupIndex, parts ->
       if (parts.first().isDetachedChatAttachment()) {
@@ -2766,7 +2732,7 @@ internal fun ChatBubble(
                     text = part.text.orEmpty(),
                     textColor = ClawTheme.colors.text,
                     isStreaming = live,
-                    bodyStyle = ClawTheme.type.body.copy(fontWeight = FontWeight.Normal),
+                    bodyStyle = ClawTheme.type.reading,
                   )
                 }
               }
@@ -2817,7 +2783,7 @@ internal fun ChatBubble(
       lastPage = lastImagePage,
       onPageChange = { imagePage = it },
     )
-    Column(Modifier.padding(horizontal = CHAT_MESSAGE_TEXT_INSET_DP.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.padding(horizontal = if (isUser) 4.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       if (messageId != null) {
         ChatSourcePreviews(sourcePreviews, sourcePreviewConfig, loadSourceFavicon)
         ChatMessageLinkPreview(messageId = messageId, role = normalizedRole, content = attachmentMessage.linkPreviewContent, excludedUrls = sourcePreviews.flatMap { it.aliases }.toSet())
@@ -2866,9 +2832,9 @@ private fun FullChatSpeechIndicator(
 ) {
   val (icon, label) =
     when (phase) {
-      MessageSpeechPhase.Preparing -> Icons.Default.HourglassEmpty to nativeString("Preparing audio…")
-      MessageSpeechPhase.Speaking -> Icons.AutoMirrored.Filled.VolumeUp to nativeString("Speaking…")
-      MessageSpeechPhase.Failed -> Icons.Default.Refresh to nativeString("Audio error · Retry")
+      MessageSpeechPhase.Preparing -> ClawIcons.Clock to nativeString("Preparing audio…")
+      MessageSpeechPhase.Speaking -> ClawIcons.Volume to nativeString("Speaking…")
+      MessageSpeechPhase.Failed -> ClawIcons.Refresh to nativeString("Audio error · Retry")
     }
   Surface(
     onClick = onToggle,
@@ -2880,11 +2846,11 @@ private fun FullChatSpeechIndicator(
       horizontalArrangement = Arrangement.spacedBy(6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Icon(
-        imageVector = icon,
+      ClawIcon(
+        icon,
         contentDescription = null,
-        modifier = Modifier.size(14.dp),
         tint = ClawTheme.colors.textMuted,
+        size = 14.dp,
       )
       Text(
         text = label,
@@ -2938,7 +2904,7 @@ private fun ChatUserMessageText(
       text = preview,
       modifier = anchor?.modifier ?: Modifier,
       onTextLayout = anchor?.onTextLayout,
-      style = ClawTheme.type.body.copy(fontWeight = FontWeight.Normal),
+      style = ClawTheme.type.reading,
       color = ClawTheme.colors.text,
     )
   } else {
@@ -2957,7 +2923,7 @@ private fun ChatUserMessageText(
           text = text,
           textColor = ClawTheme.colors.text,
           isStreaming = false,
-          bodyStyle = ClawTheme.type.body.copy(fontWeight = FontWeight.Normal),
+          bodyStyle = ClawTheme.type.reading,
         )
       }
     }
@@ -3001,6 +2967,8 @@ private fun ToolActivityDisclosure(
 
   fun ChatPendingToolCall.isRunning() = !isComplete && !(waitingForApproval && completedToolKind(name) == CompletedToolKind.Command)
   val running = item.liveTools.values.any { it.isRunning() }
+  val quiet = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas)
+  val failedColor = ClawTheme.colors.statusColorOn(ClawTheme.colors.danger, ClawTheme.colors.canvas)
   val state = if (expanded) nativeString("Expanded") else nativeString("Collapsed")
   // Remeasure disclosures immediately: nested size springs leave blank space
   // while the reverse-layout transcript readjusts its bottom anchor.
@@ -3028,17 +2996,17 @@ private fun ToolActivityDisclosure(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Icon(
-          imageVector = if (failure != null) Icons.Default.Close else Icons.AutoMirrored.Filled.List,
+        ClawIcon(
+          ChatIcons.ListTree,
           contentDescription = null,
-          modifier = Modifier.size(16.dp),
-          tint = if (failure != null) ClawTheme.colors.danger else ClawTheme.colors.textMuted,
+          tint = quiet,
+          size = 16.dp,
         )
         if (failure != null) {
           Text(
             text =
               buildAnnotatedString {
-                withStyle(SpanStyle(color = ClawTheme.colors.danger, fontWeight = FontWeight.SemiBold)) { append(failure.label) }
+                withStyle(SpanStyle(color = failedColor, fontWeight = FontWeight.SemiBold)) { append(failure.label) }
                 failure.context?.let { append(" · $it") }
               },
             modifier = Modifier.weight(1f, fill = false),
@@ -3053,7 +3021,7 @@ private fun ToolActivityDisclosure(
             Text(
               text = if (hasBlocked) nativeString("Blocked") else nativeString("OpenClaw is working"),
               style = ClawTheme.type.caption,
-              color = if (hasBlocked) ClawTheme.colors.danger else ClawTheme.colors.textMuted,
+              color = if (hasBlocked) ClawTheme.colors.text else ClawTheme.colors.textMuted,
             )
           }
           Text(
@@ -3065,28 +3033,17 @@ private fun ToolActivityDisclosure(
             overflow = TextOverflow.Ellipsis,
           )
         }
-        Icon(
-          imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+        ClawIcon(
+          if (expanded) ChatIcons.ChevronUp else ClawIcons.ChevronRight,
           contentDescription = null,
-          modifier = Modifier.size(16.dp),
           tint = ClawTheme.colors.textMuted,
+          size = 16.dp,
         )
       }
     }
     if (expanded) {
-      val guideColor = ClawTheme.colors.border
       Column(
-        modifier =
-          Modifier
-            .padding(start = 7.dp)
-            .drawBehind {
-              drawLine(
-                color = guideColor,
-                start = Offset(0f, 0f),
-                end = Offset(0f, size.height),
-                strokeWidth = 1.dp.toPx(),
-              )
-            }.padding(start = 12.dp),
+        modifier = Modifier.chatWorkRail(),
         verticalArrangement = Arrangement.spacedBy(2.dp),
       ) {
         (if (showAll) item.tools else item.tools.take(COMPLETED_TOOL_DETAIL_LIMIT)).forEach { entry ->
@@ -3122,10 +3079,10 @@ private fun ToolActivityDisclosure(
                 modifier = Modifier.weight(1f, fill = false),
                 style = ClawTheme.type.caption,
               )
-              Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
+              ClawIcon(
+                ClawIcons.ChevronDown,
                 contentDescription = null,
-                modifier = Modifier.size(16.dp),
+                size = 16.dp,
               )
             }
           }
@@ -3190,19 +3147,23 @@ private fun ToolActivityItem(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Icon(
-          imageVector =
-            if (isError) {
-              Icons.Default.Close
-            } else {
-              toolDisplayConfig.iconForTool(tool.name, kind)
-            },
+        ClawIcon(
+          toolDisplayConfig.iconForTool(tool.name, kind),
           contentDescription = null,
-          modifier = Modifier.size(16.dp),
-          tint = if (isError) ClawTheme.colors.danger else ClawTheme.colors.textMuted,
+          tint = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas),
+          size = 16.dp,
         )
         outcome?.let {
-          Text(text = it, style = ClawTheme.type.caption, color = if (isError || tool.activity?.status == "blocked") ClawTheme.colors.danger else ClawTheme.colors.textMuted)
+          Text(
+            text = it,
+            style = ClawTheme.type.caption.copy(fontWeight = if (isError) FontWeight.SemiBold else FontWeight.Medium),
+            color =
+              when {
+                isError -> ClawTheme.colors.statusColorOn(ClawTheme.colors.danger, ClawTheme.colors.canvas)
+                tool.activity?.status == "blocked" -> ClawTheme.colors.text
+                else -> ClawTheme.colors.textMuted
+              },
+          )
         }
         Row(
           modifier = Modifier.weight(1f),
@@ -3227,11 +3188,11 @@ private fun ToolActivityItem(
         }
         liveDiff?.let { DiffStatChips(it) }
         if (expandable) {
-          Icon(
-            imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+          ClawIcon(
+            if (expanded) ChatIcons.ChevronUp else ClawIcons.ChevronRight,
             contentDescription = null,
-            modifier = Modifier.size(15.dp),
             tint = ClawTheme.colors.textSubtle,
+            size = 15.dp,
           )
         }
       }
@@ -3300,11 +3261,11 @@ private fun ProgressToolReceipt(tool: ChatToolActivity) {
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Icon(
-      imageVector = Icons.Default.Checklist,
+    ClawIcon(
+      ChatIcons.ListChecks,
       contentDescription = null,
-      modifier = Modifier.size(16.dp),
       tint = ClawTheme.colors.textMuted,
+      size = 16.dp,
     )
     Text(
       text = progressReceiptLabel(tool),
@@ -3386,178 +3347,6 @@ private fun ChatNotice(
   }
 }
 
-internal fun progressCardIsComplete(
-  card: ChatProgressCard,
-  hasActiveRun: Boolean,
-): Boolean =
-  if (card.steps.isEmpty()) {
-    !hasActiveRun
-  } else {
-    card.steps.all { it.status == ChatPlanStepStatus.Completed }
-  }
-
-@Composable
-private fun ProgressCardPill(
-  card: ChatProgressCard,
-  hasActiveRun: Boolean,
-  modifier: Modifier = Modifier,
-  attachedToComposer: Boolean = false,
-) {
-  val steps = card.steps
-  val currentStep =
-    steps.firstOrNull { it.status == ChatPlanStepStatus.InProgress }
-      ?: steps.firstOrNull { it.status == ChatPlanStepStatus.Pending }
-      ?: steps.lastOrNull { it.status == ChatPlanStepStatus.Completed }
-  val complete = progressCardIsComplete(card, hasActiveRun)
-  val currentPosition = if (complete) steps.size else (steps.indexOf(currentStep) + 1).coerceAtLeast(1)
-  var expanded by rememberSaveable { mutableStateOf(false) }
-  LaunchedEffect(complete) {
-    if (complete) expanded = false
-  }
-  val activityTime = relativeSessionTime(card.updatedAt.takeIf { it > 0L } ?: System.currentTimeMillis())
-  val activityLabel =
-    if (complete) {
-      nativeString("Completed \$activityTime", activityTime)
-    } else {
-      nativeString("Updated \$activityTime", activityTime)
-    }
-  val expandedActivityLabel =
-    if (steps.isEmpty()) {
-      activityLabel
-    } else {
-      nativeString("\$activityLabel \u00b7 \$currentPosition/\${steps.size}", activityLabel, currentPosition, steps.size)
-    }
-
-  val attachedShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-  val baseModifier = modifier.fillMaxWidth().heightIn(max = 240.dp).testTag("chat-progress-card")
-  val progressModifier =
-    if (attachedToComposer) {
-      baseModifier
-        .clip(attachedShape)
-        .background(ClawTheme.colors.surface)
-        .border(1.dp, ClawTheme.colors.borderStrong, attachedShape)
-        .padding(bottom = 18.dp)
-    } else {
-      baseModifier
-    }
-  Column(modifier = progressModifier) {
-    Surface(
-      onClick = { expanded = !expanded },
-      modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
-      shape = RoundedCornerShape(0.dp),
-      color = Color.Transparent,
-      contentColor = ClawTheme.colors.text,
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 15.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        if (!expanded) {
-          when {
-            complete -> {
-              Icon(
-                imageVector = Icons.Default.Check,
-                contentDescription = nativeString("Completed"),
-                modifier = Modifier.size(14.dp),
-                tint = ClawTheme.colors.success,
-              )
-            }
-
-            currentStep != null -> {
-              PlanStepMarker(status = currentStep.status)
-            }
-
-            else -> {
-              Box(modifier = Modifier.width(14.dp))
-            }
-          }
-        }
-        Text(
-          text = if (expanded) nativeString("Task progress") else currentStep?.step ?: nativeString("Progress note"),
-          style = ClawTheme.type.caption.copy(fontWeight = if (expanded) FontWeight.SemiBold else FontWeight.Medium),
-          color = ClawTheme.colors.text,
-          modifier = Modifier.weight(1f),
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        if (expanded || steps.isNotEmpty()) {
-          Text(
-            text = if (expanded) expandedActivityLabel else nativeString("\$currentPosition/\${steps.size}", currentPosition, steps.size),
-            style = if (expanded) ClawTheme.type.caption.copy(fontWeight = FontWeight.Medium) else ClawTheme.type.caption,
-            color = ClawTheme.colors.textMuted,
-            maxLines = 1,
-          )
-        }
-        Icon(
-          imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-          contentDescription = if (expanded) nativeString("Collapse progress card") else nativeString("Expand progress card"),
-          modifier = Modifier.size(18.dp),
-          tint = ClawTheme.colors.textMuted,
-        )
-      }
-    }
-
-    if (expanded) {
-      Column(
-        modifier =
-          Modifier
-            .weight(1f, fill = false)
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 12.dp, end = 16.dp, bottom = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        card.markdown?.let { markdown ->
-          CompositionLocalProvider(LocalChatMarkdownSurface provides if (attachedToComposer) ClawTheme.colors.surface else null) {
-            ChatMarkdown(
-              text = markdown,
-              textColor = ClawTheme.colors.text,
-              isStreaming = false,
-              progressBars = true,
-            )
-          }
-        }
-        steps.forEach { step ->
-          val textColor =
-            when (step.status) {
-              ChatPlanStepStatus.Completed -> ClawTheme.colors.textMuted
-              ChatPlanStepStatus.InProgress -> ClawTheme.colors.text
-              ChatPlanStepStatus.Pending -> ClawTheme.colors.textSubtle
-            }
-          val textStyle =
-            when (step.status) {
-              ChatPlanStepStatus.InProgress -> ClawTheme.type.label
-              else -> ClawTheme.type.caption
-            }
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            PlanStepMarker(status = step.status)
-            Text(text = step.step, style = textStyle, color = textColor)
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun PlanStepMarker(status: ChatPlanStepStatus) {
-  Box(modifier = Modifier.width(14.dp), contentAlignment = Alignment.Center) {
-    if (status == ChatPlanStepStatus.Completed) {
-      Text(
-        text = "✓",
-        style = ClawTheme.type.caption.copy(fontWeight = FontWeight.Bold),
-        color = ClawTheme.colors.success,
-      )
-    } else {
-      Box(modifier = Modifier.size(8.dp).background(if (status == ChatPlanStepStatus.InProgress) ClawTheme.colors.primary else ClawTheme.colors.textSubtle, CircleShape))
-    }
-  }
-}
-
 @Composable
 private fun chatDraftStyle(): TextStyle = ClawTheme.type.body.copy(fontSize = 16.sp, lineHeight = 22.sp)
 
@@ -3581,13 +3370,15 @@ private fun minimumChatInputHeight(): Dp {
   // Multiline paragraph rounding can make a line one pixel taller than a single-line measurement.
   val lineHeight = maxOf(minimumChatLineHeight(style), ceil(wrapped.getLineBottom(0) - wrapped.getLineTop(0)).toInt())
   return with(LocalDensity.current) {
-    // Match each separately rounded editor/action padding and the text's full pixel line.
-    (
-      maxOf(ClawTheme.spacing.touchTarget.roundToPx(), lineHeight + 8.dp.roundToPx() + 4.dp.roundToPx()) +
-        ClawTheme.spacing.touchTarget.roundToPx() + 4.dp.roundToPx() * 2
-    ).toDp()
+    // The open capsule: chrome insets, one full editor line, and the toolbar row.
+    val editor = maxOf(COMPOSER_EDITOR_MIN_HEIGHT.roundToPx(), lineHeight + COMPOSER_EDITOR_INSET.roundToPx() * 2)
+    val chrome = 13.dp.roundToPx() + 5.dp.roundToPx() + 3.dp.roundToPx()
+    (editor + chrome + ClawTheme.spacing.touchTarget.roundToPx()).toDp()
   }
 }
+
+private val COMPOSER_EDITOR_MIN_HEIGHT = 28.dp
+private val COMPOSER_EDITOR_INSET = 2.dp
 
 @Composable
 private fun ChatComposer(
@@ -3665,13 +3456,31 @@ private fun ChatComposer(
       modelUnavailable = modelUnavailableMessage != null,
     )
 
-  val attachedProgress = progressCard != null && voiceNoteState !is VoiceNoteRecorderState.Recording && voiceNoteState !is VoiceNoteRecorderState.Preparing
+  var progressExpanded by rememberSaveable { mutableStateOf(false) }
+  val progressComplete = progressCard?.let { progressCardIsComplete(it, activeRunCount > 0) } == true
+  LaunchedEffect(progressComplete) {
+    if (progressComplete) progressExpanded = false
+  }
+  val stripVisible = chatComposerStripVisible(attachments, dictationState, shareStaging, sendInFlight, progressCard)
+  val activity = ChatComposerActivityState(dictationState, dictationPartialTranscript, preparingAttachments = shareStaging, queuingMessage = sendInFlight)
+  val pillStrip: @Composable () -> Unit = {
+    ChatComposerPillStrip(
+      attachments = attachments,
+      onRemoveAttachment = onRemoveAttachment,
+      // Compact panes move this strip into Details, so live activity stays beside the draft there.
+      activity = activity.takeUnless { compactHeight },
+      progressCard = progressCard,
+      hasActiveRun = activeRunCount > 0,
+      progressExpanded = progressExpanded,
+      onProgressExpandedChange = { progressExpanded = it },
+    )
+  }
   val auxiliaryContent: @Composable (Dp) -> Unit = { availableHeight ->
     composerNotices()
     if (shareImportNotice != null) {
       ComposerWarning(shareImportNotice) {
         IconButton(onClick = onDismissShareImportNotice, modifier = Modifier.size(32.dp)) {
-          Icon(Icons.Default.Close, contentDescription = nativeString("Dismiss attachment warning"))
+          ClawIcon(ClawIcons.Close, contentDescription = nativeString("Dismiss attachment warning"))
         }
       }
     }
@@ -3682,10 +3491,6 @@ private fun ChatComposer(
         }
       }
     }
-    if (attachments.isNotEmpty()) {
-      AttachmentStrip(attachments = attachments, onRemoveAttachment = onRemoveAttachment)
-    }
-
     if (shouldShowSlashCommandMenu(value)) {
       SlashCommandPanel(
         commands = slashCommands,
@@ -3709,30 +3514,99 @@ private fun ChatComposer(
         onCopyDiagnostics = onCopyDiagnostics,
       )
     }
-    progressCard?.let { card ->
-      ProgressCardPill(card, activeRunCount > 0, Modifier.fillMaxWidth().heightIn(max = availableHeight), attachedProgress && !detailsExpanded)
+    if (progressExpanded) {
+      progressCard?.let { card -> ChatProgressPanel(card, activeRunCount > 0, Modifier.heightIn(max = availableHeight)) }
     }
   }
 
-  val inputContent: @Composable RowScope.() -> Unit = {
+  var editorFocused by remember { mutableStateOf(false) }
+  // An empty, unfocused composer rests as one row; anything to edit or send opens its toolbar.
+  val composerOpen = editorFocused || value.isNotEmpty() || attachments.isNotEmpty()
+  CollapseIdleComposerWithKeyboard(idle = value.isEmpty() && attachments.isEmpty())
+  val inputContent: @Composable RowScope.(Dp) -> Unit = { composerWidth ->
     val inputEnabled = ownerReady && !detailsExpanded
     val onOpenDetails: (() -> Unit)? = if (compactHeight) ({ onDetailsExpandedChange(true) }) else null
     val hardwareEnterHandler = remember { PhysicalChatSendKeyHandler() }
     var voiceOptionsExpanded by remember { mutableStateOf(false) }
     val draftStyle = chatDraftStyle()
 
-    Surface(
+    ClawCapsuleComposerChrome(
+      expanded = composerOpen,
       modifier = Modifier.weight(1f).onGloballyPositioned(onInputPositioned).testTag("chat-composer-surface"),
-      shape = RoundedCornerShape(20.dp),
-      color = ClawTheme.colors.surfaceRaised,
-      contentColor = ClawTheme.colors.text,
-      border = BorderStroke(1.dp, ClawTheme.colors.borderStrong),
-      shadowElevation = 1.dp,
+      leading = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          if (onOpenDetails != null) {
+            IconButton(onClick = onOpenDetails, modifier = Modifier.size(ClawTheme.spacing.touchTarget)) {
+              ClawIcon(ClawIcons.MoreHorizontal, contentDescription = nativeString("Details"))
+            }
+          }
+          IconButton(onClick = onOpenAttachments, enabled = inputEnabled, modifier = Modifier.size(ClawTheme.spacing.touchTarget)) {
+            ClawIcon(ClawIcons.Plus, contentDescription = nativeString("Add attachment"), tint = ClawTheme.colors.textMuted, size = 22.dp)
+          }
+        }
+      },
+      options = {
+        val showEffort = thinkingSupported || fastModeEnabled || fastMode
+        // Below this the label would squeeze the model name out of the toolbar.
+        val labelWidth = if (onOpenDetails != null) composerWidth - ClawTheme.spacing.touchTarget else composerWidth
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          ChatComposerModelPicker(
+            label = selectedModelLabel,
+            enabled = ownerReady && modelPickerEnabled,
+            onClick = onOpenModelPicker,
+            modifier = Modifier.weight(1f, fill = false).widthIn(max = 160.dp),
+          )
+          if (showEffort) {
+            ChatThinkingLevelPicker(
+              showLabel = thinkingSupported && labelWidth >= 328.dp * LocalDensity.current.fontScale,
+              options = thinkingOptions,
+              selectedId = thinkingLevel,
+              thinkingSupported = thinkingSupported,
+              thinkingLevelEnabled = thinkingLevelEnabled,
+              fastMode = fastMode,
+              fastModeEnabled = fastModeEnabled,
+              onOpen = onOpenEffortPicker,
+            )
+          }
+        }
+      },
+      trailing = {
+        val primaryAction = resolveChatComposerPrimaryAction(talkActive, activeRunCount > 0, hasContent)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          if (talkActive) {
+            LiveTalkButton(active = true, onClick = { if (ownerReady) onToggleTalk() })
+          } else {
+            Box {
+              ChatComposerMicButton(
+                dictationState = dictationState,
+                dictationEnabled = ownerReady && dictationEnabled,
+                voiceNoteEnabled = ownerReady && recordVoiceNoteEnabled,
+                onToggleDictation = onToggleDictation,
+                onStartVoiceNote = onStartVoiceNote,
+                onOpenVoiceOptions = if (ownerReady && (dictationEnabled || recordVoiceNoteEnabled)) ({ voiceOptionsExpanded = true }) else null,
+              )
+              FoldAwareDropdownMenu(
+                expanded = voiceOptionsExpanded,
+                onDismissRequest = { voiceOptionsExpanded = false },
+                items =
+                  buildList {
+                    if (ownerReady && dictationEnabled) add(FoldAwareMenuItem("dictation", nativeString("Dictation"), onToggleDictation, ClawIcons.Mic))
+                    if (ownerReady && recordVoiceNoteEnabled) add(FoldAwareMenuItem("voice-note", voiceNoteRecordLabel(), onStartVoiceNote, ClawIcons.Mic))
+                  },
+              )
+            }
+          }
+          when (primaryAction) {
+            ChatComposerPrimaryAction.Send -> SendButton(enabled = inputEnabled && sendEnabled, onClick = onSend)
+            ChatComposerPrimaryAction.Stop -> StopButton(onClick = onAbort)
+            ChatComposerPrimaryAction.Talk -> LiveTalkButton(active = false, starting = talkStarting, enabled = inputEnabled && !dictationState.isActive && !talkStarting, onClick = { if (ownerReady) onToggleTalk() })
+            ChatComposerPrimaryAction.None -> Unit
+          }
+        }
+      },
     ) {
       Column {
-        Box(
-          modifier = Modifier.fillMaxWidth().weight(1f, fill = false).padding(horizontal = 14.dp, vertical = 4.dp),
-        ) {
+        Box(Modifier.fillMaxWidth().weight(1f, fill = false)) {
           ChatTextFieldValueAdapter(
             value = value,
             onValueChange = onValueChange,
@@ -3770,9 +3644,9 @@ private fun ChatComposer(
             Box(
               Modifier
                 .fillMaxWidth()
-                .heightIn(min = ClawTheme.spacing.touchTarget, max = with(LocalDensity.current) { sixLines.toDp() } + 12.dp)
-                .padding(vertical = 6.dp),
-              contentAlignment = Alignment.TopStart,
+                .heightIn(min = COMPOSER_EDITOR_MIN_HEIGHT, max = with(LocalDensity.current) { (sixLines + COMPOSER_EDITOR_INSET.roundToPx() * 2).toDp() })
+                .padding(vertical = COMPOSER_EDITOR_INSET),
+              contentAlignment = Alignment.CenterStart,
             ) {
               BasicTextField(
                 value = textFieldValue,
@@ -3781,13 +3655,14 @@ private fun ChatComposer(
                 // A pending IME callback must not edit the draft behind Details.
                 onValueChange = { if (inputEnabled) updateTextFieldValue(it) },
                 textStyle = draftStyle.copy(color = ClawTheme.colors.text),
-                cursorBrush = SolidColor(ClawTheme.colors.primary),
+                cursorBrush = SolidColor(ClawTheme.colors.text),
                 minLines = 1,
                 maxLines = Int.MAX_VALUE,
                 onTextLayout = { textLayout = it },
                 modifier =
                   Modifier
                     .fillMaxWidth()
+                    .onFocusChanged { editorFocused = it.isFocused }
                     .semantics(mergeDescendants = true) {}
                     .onPreInterceptKeyBeforeSoftKeyboard { event ->
                       inputEnabled &&
@@ -3806,7 +3681,7 @@ private fun ChatComposer(
                       Text(
                         text = agentName?.let { nativeString("Message \$agentName", it) } ?: nativeString("Message"),
                         style = draftStyle,
-                        color = ClawTheme.colors.textMuted,
+                        color = ClawTheme.colors.captionColorOn(ClawTheme.colors.surface),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                       )
@@ -3818,90 +3693,18 @@ private fun ChatComposer(
             }
           }
         }
-        ChatComposerActivity(
-          dictationState = dictationState,
-          partialTranscript = dictationPartialTranscript,
-          preparingAttachments = shareStaging,
-          queuingMessage = sendInFlight,
-          modifier = Modifier.padding(horizontal = 14.dp),
-        )
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-          val toolbarInset = if (maxWidth >= 360.dp) 4.dp else 0.dp
-          val showEffort = thinkingSupported || fastModeEnabled || fastMode
-          // Below this the label would squeeze the model name out of the toolbar.
-          val labelWidth = if (onOpenDetails != null) maxWidth - ClawTheme.spacing.touchTarget else maxWidth
-          val primaryAction = resolveChatComposerPrimaryAction(talkActive, activeRunCount > 0, hasContent)
-          Row(Modifier.fillMaxWidth().padding(horizontal = toolbarInset), verticalAlignment = Alignment.CenterVertically) {
-            if (onOpenDetails != null) {
-              IconButton(onClick = onOpenDetails, modifier = Modifier.size(ClawTheme.spacing.touchTarget)) {
-                Icon(Icons.Default.MoreVert, contentDescription = nativeString("Details"))
-              }
-            }
-            IconButton(onClick = onOpenAttachments, enabled = inputEnabled, modifier = Modifier.size(ClawTheme.spacing.touchTarget)) {
-              Icon(Icons.Default.Add, contentDescription = nativeString("Add attachment"), tint = ClawTheme.colors.textMuted, modifier = Modifier.size(24.dp))
-            }
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-              ChatComposerModelPicker(
-                label = selectedModelLabel,
-                enabled = ownerReady && modelPickerEnabled,
-                onClick = onOpenModelPicker,
-                modifier = Modifier.weight(1f, fill = false).widthIn(max = 160.dp),
-              )
-              if (showEffort) {
-                ChatThinkingLevelPicker(
-                  showLabel = thinkingSupported && labelWidth >= 328.dp * LocalDensity.current.fontScale,
-                  options = thinkingOptions,
-                  selectedId = thinkingLevel,
-                  thinkingSupported = thinkingSupported,
-                  thinkingLevelEnabled = thinkingLevelEnabled,
-                  fastMode = fastMode,
-                  fastModeEnabled = fastModeEnabled,
-                  onOpen = onOpenEffortPicker,
-                )
-              }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              if (talkActive) {
-                LiveTalkButton(active = true, onClick = { if (ownerReady) onToggleTalk() })
-              } else {
-                Box {
-                  ChatComposerMicButton(
-                    dictationState = dictationState,
-                    dictationEnabled = ownerReady && dictationEnabled,
-                    voiceNoteEnabled = ownerReady && recordVoiceNoteEnabled,
-                    onToggleDictation = onToggleDictation,
-                    onStartVoiceNote = onStartVoiceNote,
-                    onOpenVoiceOptions = if (ownerReady && (dictationEnabled || recordVoiceNoteEnabled)) ({ voiceOptionsExpanded = true }) else null,
-                  )
-                  FoldAwareDropdownMenu(
-                    expanded = voiceOptionsExpanded,
-                    onDismissRequest = { voiceOptionsExpanded = false },
-                    items =
-                      buildList {
-                        if (ownerReady && dictationEnabled) add(FoldAwareMenuItem("dictation", nativeString("Dictation"), onToggleDictation, Icons.Default.Mic))
-                        if (ownerReady && recordVoiceNoteEnabled) add(FoldAwareMenuItem("voice-note", voiceNoteRecordLabel(), onStartVoiceNote, Icons.Default.Mic))
-                      },
-                  )
-                }
-              }
-              when (primaryAction) {
-                ChatComposerPrimaryAction.Send -> SendButton(enabled = inputEnabled && sendEnabled, onClick = onSend)
-                ChatComposerPrimaryAction.Stop -> StopButton(onClick = onAbort)
-                ChatComposerPrimaryAction.Talk -> LiveTalkButton(active = false, starting = talkStarting, enabled = inputEnabled && !dictationState.isActive && !talkStarting, onClick = { if (ownerReady) onToggleTalk() })
-                ChatComposerPrimaryAction.None -> Unit
-              }
-            }
-          }
-        }
+        if (compactHeight) ChatComposerActivity(activity, Modifier.fillMaxWidth())
       }
     }
   }
 
   BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-    val inputHeightLimit = if (compactHeight) maxHeight else maxOf(minimumChatInputHeight(), maxHeight - ClawTheme.spacing.touchTarget)
+    val composerWidth = maxWidth
+    val aboveInput = ClawTheme.spacing.touchTarget * (if (stripVisible) 2 else 1)
+    val inputHeightLimit = if (compactHeight) maxHeight else maxOf(minimumChatInputHeight(), maxHeight - aboveInput)
     Column(
       modifier = if (detailsExpanded) Modifier.clearAndSetSemantics {} else Modifier,
-      verticalArrangement = Arrangement.spacedBy(if (attachedProgress && !compactHeight && !detailsExpanded) (-18).dp else 4.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       if (!compactHeight && !detailsExpanded) {
         BoxWithConstraints(Modifier.weight(1f, fill = false)) {
@@ -3913,6 +3716,7 @@ private fun ChatComposer(
             auxiliaryContent(auxiliaryHeight)
           }
         }
+        if (stripVisible) pillStrip()
       }
       Row(
         modifier = Modifier.fillMaxWidth().heightIn(max = inputHeightLimit),
@@ -3929,7 +3733,7 @@ private fun ChatComposer(
             modifier = Modifier.weight(1f),
           )
         } else {
-          inputContent()
+          inputContent(composerWidth)
         }
       }
     }
@@ -3946,7 +3750,7 @@ private fun ChatComposer(
           Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(detailsTitle, style = ClawTheme.type.label, modifier = Modifier.weight(1f))
             IconButton(onClick = { onDetailsExpandedChange(false) }, modifier = Modifier.size(ClawTheme.spacing.touchTarget)) {
-              Icon(Icons.Default.Close, contentDescription = nativeString("Close"))
+              ClawIcon(ClawIcons.Close, contentDescription = nativeString("Close"))
             }
           }
           BoxWithConstraints(Modifier.weight(1f)) {
@@ -3957,10 +3761,29 @@ private fun ChatComposer(
             ) {
               conversationHeader { onDetailsExpandedChange(false) }
               auxiliaryContent(auxiliaryHeight)
+              if (stripVisible) pillStrip()
             }
           }
         }
       }
+    }
+  }
+}
+
+/** Dismissing the keyboard returns an untouched composer to its resting row. */
+@Composable
+private fun CollapseIdleComposerWithKeyboard(idle: Boolean) {
+  val ime = WindowInsets.ime
+  val density = LocalDensity.current
+  val windowInfo = LocalWindowInfo.current
+  val focusManager = LocalFocusManager.current
+  val currentlyIdle by rememberUpdatedState(idle)
+  LaunchedEffect(ime, density, windowInfo, focusManager) {
+    var wasVisible = false
+    snapshotFlow { ime.getBottom(density) > 0 }.collect { visible ->
+      // Sheets and menus also hide the keyboard; they take window focus and must not cost the editor its own.
+      if (wasVisible && !visible && currentlyIdle && windowInfo.isWindowFocused) focusManager.clearFocus()
+      wasVisible = visible
     }
   }
 }
@@ -4040,8 +3863,8 @@ private fun ChatThinkingLevelPicker(
   val description = nativeString("Thinking")
   val dialColor = if (enabled) ClawTheme.colors.textMuted else ClawTheme.colors.textSubtle
   val needleColor = if (enabled) ClawTheme.colors.text else ClawTheme.colors.textSubtle
-  val fastZoneColor = ClawTheme.colors.danger.copy(alpha = if (enabled) 1f else 0.5f)
-  val boltColor = ClawTheme.colors.danger
+  val fastZoneColor = dialColor.copy(alpha = if (fastMode) 1f else 0.45f)
+  val boltColor = needleColor
   Surface(
     onClick = onOpen,
     enabled = enabled,
@@ -4068,7 +3891,7 @@ private fun ChatThinkingLevelPicker(
           for (start in listOf(180f, 225f, 270f)) {
             drawArc(dialColor, start, 39f, false, bounds, dialSize, style = stroke)
           }
-          // The red Fast zone remains part of the dial; the bolt separately marks Fast as active.
+          // The Fast zone remains part of the dial; the bolt separately marks Fast as active.
           drawArc(fastZoneColor, 315f, 45f, false, bounds, dialSize, style = stroke)
           chatEffortNeedleAngle(position)?.let { angle ->
             rotate(angle, pivot = hub) {
@@ -4201,7 +4024,7 @@ internal fun ChatEffortSliderControl(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(nativeString("Effort"), style = ClawTheme.type.label.copy(fontWeight = FontWeight.SemiBold))
-      Text(selectedLabel, style = ClawTheme.type.label, color = ClawTheme.colors.primary)
+      Text(selectedLabel, style = ClawTheme.type.label, color = ClawTheme.colors.text)
     }
     // Material treats two endpoints as continuous; use explicit choices for binary
     // profiles and unknown selections so accessibility can reach every option.
@@ -4249,7 +4072,7 @@ internal fun ChatEffortSliderControl(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Text(chatThinkingOptionLabel(option, languageTag), style = ClawTheme.type.body)
-            if (optionSelected) Icon(Icons.Default.Check, contentDescription = nativeString("Selected"))
+            if (optionSelected) ClawIcon(ClawIcons.Check, contentDescription = nativeString("Selected"))
           }
         }
       }
@@ -4336,7 +4159,7 @@ private fun ChatEffortPopover(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Icon(Icons.Default.Bolt, contentDescription = null, tint = ClawTheme.colors.primary, modifier = Modifier.size(20.dp))
+        ClawIcon(ChatIcons.Zap, contentDescription = null, tint = ClawTheme.colors.text, size = 20.dp)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text(nativeString("Fast mode"), style = ClawTheme.type.body.copy(fontWeight = FontWeight.Medium))
           Text(
@@ -4413,10 +4236,10 @@ private fun BranchSwitcherSheet(
               )
             }
             if (branch.active) {
-              Icon(
-                imageVector = Icons.Default.Check,
+              ClawIcon(
+                ClawIcons.Check,
                 contentDescription = nativeString("Current branch"),
-                tint = ClawTheme.colors.primary,
+                tint = ClawTheme.colors.text,
               )
             }
           }
@@ -4476,11 +4299,11 @@ private fun ChatModelPickerContent(
               .border(1.dp, ClawTheme.colors.border, RoundedCornerShape(6.dp))
               .semantics { contentDescription = nativeString("Search models") },
           textStyle = ClawTheme.type.body.copy(color = ClawTheme.colors.text),
-          cursorBrush = SolidColor(ClawTheme.colors.accent),
+          cursorBrush = SolidColor(ClawTheme.colors.text),
           singleLine = true,
           decorationBox = { editor ->
             Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              Icon(Icons.Default.Search, contentDescription = null, tint = ClawTheme.colors.textSubtle, modifier = Modifier.size(18.dp))
+              ClawIcon(ClawIcons.Search, contentDescription = null, tint = ClawTheme.colors.textSubtle, size = 18.dp)
               Box(Modifier.weight(1f)) {
                 if (query.isEmpty()) Text(nativeString("Search models"), color = ClawTheme.colors.textSubtle, style = ClawTheme.type.body)
                 editor()
@@ -4510,7 +4333,7 @@ private fun ChatModelPickerContent(
             ProviderBrandIcon(provider, size = 18.dp)
             Text(providerDisplayName(provider), style = ClawTheme.type.label)
             Text(entries.size.toString(), style = ClawTheme.type.caption)
-            Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(14.dp))
+            ClawIcon(if (expanded) ChatIcons.ChevronUp else ClawIcons.ChevronDown, contentDescription = null, size = 14.dp)
           }
         }
       }
@@ -4622,12 +4445,12 @@ private fun ChatModelPickerRow(
           Text(capabilities.joinToString(" · "), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
         }
       }
-      if (selected) Icon(Icons.Default.Check, contentDescription = nativeString("Selected"), tint = ClawTheme.colors.textMuted, modifier = Modifier.size(18.dp))
+      if (selected) ClawIcon(ClawIcons.Check, contentDescription = nativeString("Selected"), tint = ClawTheme.colors.textMuted, size = 18.dp)
       IconButton(onClick = onToggleFavorite, enabled = !unavailable) {
-        Icon(
-          imageVector = if (pinned) Icons.Default.Star else Icons.Default.StarBorder,
+        ClawIcon(
+          if (pinned) ChatIcons.StarFilled else ChatIcons.Star,
           contentDescription = if (pinned) nativeString("Unpin model") else nativeString("Pin model"),
-          tint = if (pinned) ClawTheme.colors.primary else ClawTheme.colors.textMuted,
+          tint = if (pinned) ClawTheme.colors.text else ClawTheme.colors.textMuted,
         )
       }
     }
@@ -4719,8 +4542,8 @@ private fun ChatOfflineNotice(
         overflow = TextOverflow.Ellipsis,
       )
       Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ClawPrimaryButton(text = nativeString("Fix connection"), icon = Icons.Default.Cloud, onClick = onFixConnection, modifier = Modifier.fillMaxWidth())
-        ClawSecondaryButton(text = nativeString("Copy diagnostics"), icon = Icons.Default.ContentCopy, onClick = onCopyDiagnostics, modifier = Modifier.fillMaxWidth())
+        ClawPrimaryButton(text = nativeString("Fix connection"), icon = ChatIcons.Cloud, onClick = onFixConnection, modifier = Modifier.fillMaxWidth())
+        ClawSecondaryButton(text = nativeString("Copy diagnostics"), icon = ClawIcons.Copy, onClick = onCopyDiagnostics, modifier = Modifier.fillMaxWidth())
       }
     }
   }
@@ -4768,17 +4591,17 @@ internal fun canSelectChatPermissionMode(
 internal fun ChatPermissionIcon(
   mode: ChatPermissionMode?,
   contentDescription: String?,
-  modifier: Modifier = Modifier,
+  size: Dp = 20.dp,
 ) {
   val icon =
     when (mode) {
-      null -> Icons.Default.Security
-      ChatPermissionMode.ReadOnly -> Icons.Default.GppMaybe
-      ChatPermissionMode.Guarded -> Icons.Default.Policy
-      ChatPermissionMode.Workspace -> Icons.Default.AdminPanelSettings
-      ChatPermissionMode.Full -> Icons.Default.Shield
+      null -> ChatIcons.Shield
+      ChatPermissionMode.ReadOnly -> ChatIcons.ShieldLock
+      ChatPermissionMode.Guarded -> ChatIcons.ShieldQuestion
+      ChatPermissionMode.Workspace -> ChatIcons.ShieldCog
+      ChatPermissionMode.Full -> ChatIcons.ShieldAlert
     }
-  Icon(icon, contentDescription = contentDescription, modifier = modifier)
+  ClawIcon(icon, contentDescription = contentDescription, size = size)
 }
 
 @Composable
@@ -4822,7 +4645,7 @@ private fun ChatPermissionPicker(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          ChatPermissionIcon(mode = option.mode, contentDescription = null, modifier = Modifier.size(18.dp))
+          ChatPermissionIcon(mode = option.mode, contentDescription = null, size = 18.dp)
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
               text = option.label,
@@ -4842,8 +4665,8 @@ private fun ChatPermissionPicker(
             }
           }
           when {
-            !selectable -> Icon(Icons.Default.Lock, contentDescription = nativeString("Requires operator.admin"))
-            selected -> Icon(Icons.Default.Check, contentDescription = nativeString("Selected"))
+            !selectable -> ClawIcon(ChatIcons.Lock, contentDescription = nativeString("Requires operator.admin"))
+            selected -> ClawIcon(ClawIcons.Check, contentDescription = nativeString("Selected"))
           }
         }
       }
@@ -4958,11 +4781,13 @@ private fun ChatComposerModelPicker(
           overflow = TextOverflow.MiddleEllipsis,
           modifier = Modifier.weight(1f, fill = false),
         )
-        if (showChevron) Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(12.dp), tint = ClawTheme.colors.textSubtle)
+        if (showChevron) ClawIcon(ClawIcons.ChevronDown, contentDescription = null, tint = ClawTheme.colors.textSubtle, size = 12.dp)
       }
     }
   }
 }
+
+private val COMPOSER_ACTION_CIRCLE = 38.dp
 
 @Composable
 private fun LiveTalkButton(
@@ -4976,18 +4801,19 @@ private fun LiveTalkButton(
     onClick = onClick,
     enabled = enabled,
     modifier = Modifier.semantics { contentDescription = buttonDescription },
-    contentColor = if (active) ClawTheme.colors.accent else ClawTheme.colors.text,
+    contentColor = ClawTheme.colors.text,
     // Primary fill belongs to Send; idle Talk stays available without competing with it.
-    background = if (active) Color.Transparent else ClawTheme.colors.surfacePressed,
+    background = if (active) Color.Transparent else ClawTheme.colors.fill,
+    circle = COMPOSER_ACTION_CIRCLE,
   ) {
-    if (starting) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) else LiveTalkWaveform(active = active, modifier = Modifier.size(20.dp))
+    if (starting) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = ClawTheme.colors.text) else LiveTalkWaveform(active = active, modifier = Modifier.size(20.dp))
   }
 }
 
 @Composable
 private fun StopButton(onClick: () -> Unit) {
-  ChatRoundButton(onClick, contentColor = ClawTheme.colors.danger, background = ClawTheme.colors.dangerSoft) {
-    Icon(imageVector = Icons.Default.Stop, contentDescription = nativeString("Stop"), modifier = Modifier.size(20.dp))
+  ChatRoundButton(onClick, contentColor = ClawTheme.colors.text, background = ClawTheme.colors.fill, circle = COMPOSER_ACTION_CIRCLE) {
+    ClawIcon(ClawIcons.Stop, contentDescription = nativeString("Stop"), size = 20.dp)
   }
 }
 
@@ -5023,82 +4849,6 @@ private fun LiveTalkWaveform(
         strokeWidth = strokeWidth,
         cap = StrokeCap.Round,
       )
-    }
-  }
-}
-
-@Composable
-private fun AttachmentStrip(
-  attachments: List<PendingAttachment>,
-  onRemoveAttachment: (String) -> Unit,
-) {
-  BoxWithConstraints(Modifier.fillMaxWidth()) {
-    // Capture the composer width before horizontal scrolling makes the row unbounded.
-    val chipMaxWidth = maxWidth
-    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-      attachments.forEach { attachment ->
-        if (attachment.mimeType.startsWith("image/")) {
-          Column(modifier = Modifier.width(minOf(160.dp, chipMaxWidth)), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            ChatBase64Image(base64 = attachment.base64, mimeType = attachment.mimeType, source = Base64ImageSource.Composer)
-            AttachmentChip(attachment = attachment, maxWidth = minOf(160.dp, chipMaxWidth), onRemove = { onRemoveAttachment(attachment.id) })
-          }
-        } else {
-          AttachmentChip(attachment = attachment, maxWidth = chipMaxWidth, onRemove = { onRemoveAttachment(attachment.id) })
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun AttachmentChip(
-  attachment: PendingAttachment,
-  maxWidth: Dp,
-  onRemove: () -> Unit,
-) {
-  val videoThumbnail =
-    remember(attachment.videoThumbnailBase64) {
-      attachment.videoThumbnailBase64?.let(::decodeBase64Bitmap)
-    }
-  Surface(
-    modifier = Modifier.widthIn(max = maxWidth),
-    shape = RoundedCornerShape(ClawTheme.radii.pill),
-    color = ClawTheme.colors.surfaceRaised,
-    contentColor = ClawTheme.colors.text,
-    border = BorderStroke(1.dp, ClawTheme.colors.border),
-  ) {
-    Row(
-      modifier = Modifier.padding(start = 9.dp, top = 5.dp, end = 5.dp, bottom = 5.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      if (attachment.mimeType.startsWith("audio/")) {
-        Icon(imageVector = Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(14.dp), tint = ClawTheme.colors.textMuted)
-      } else if (attachment.mimeType.startsWith("video/")) {
-        if (videoThumbnail != null) {
-          Image(
-            bitmap = videoThumbnail.asImageBitmap(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(5.dp)),
-          )
-        } else {
-          Icon(imageVector = Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(14.dp), tint = ClawTheme.colors.textMuted)
-        }
-      }
-      Text(
-        text =
-          attachment.durationMs?.let { duration -> nativeString("Voice note · \${formatVoiceNoteDuration(duration)}", formatVoiceNoteDuration(duration)) }
-            ?: attachment.fileName,
-        modifier = Modifier.weight(1f, fill = false),
-        style = ClawTheme.type.caption,
-        color = ClawTheme.colors.textMuted,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      ChatRoundButton(onRemove, contentColor = ClawTheme.colors.text, background = ClawTheme.colors.canvas) {
-        Icon(imageVector = Icons.Default.Close, contentDescription = nativeString("Remove attachment"), modifier = Modifier.size(13.dp))
-      }
     }
   }
 }
@@ -5156,9 +4906,10 @@ private fun SendButton(
     onClick,
     enabled = enabled,
     contentColor = if (enabled) ClawTheme.colors.primaryText else ClawTheme.colors.textSubtle,
-    background = if (enabled) ClawTheme.colors.primary else ClawTheme.colors.surfacePressed,
+    background = if (enabled) ClawTheme.colors.primary else ClawTheme.colors.fill,
+    circle = COMPOSER_ACTION_CIRCLE,
   ) {
-    Icon(imageVector = Icons.Default.ArrowUpward, contentDescription = nativeString("Send"), modifier = Modifier.size(20.dp))
+    ClawIcon(ClawIcons.ArrowUp, contentDescription = nativeString("Send"), size = 20.dp)
   }
 }
 

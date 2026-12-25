@@ -5,6 +5,7 @@ import ai.openclaw.app.chat.ChatTranscriptAnchorState
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.nativeStringResource
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.captionColorOn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -173,7 +174,7 @@ internal fun ChatTurnRecapRow(recap: TurnRecap) {
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(7.dp),
   ) {
-    WorkingClawIcon(runKey = "turn-recap", color = ClawTheme.colors.primary, parked = true)
+    WorkingClawIcon(runKey = "turn-recap", color = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas), parked = true)
     FlowRow(
       modifier = Modifier.weight(1f),
       horizontalArrangement = Arrangement.spacedBy(7.dp),

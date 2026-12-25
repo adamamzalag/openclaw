@@ -2,18 +2,7 @@ package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.chat.ToolDisplayConfig
 import ai.openclaw.app.chat.unwrapToolCallForDisplay
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.IntegrationInstructions
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Mail
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SmartToy
-import androidx.compose.material.icons.filled.Terminal
+import ai.openclaw.app.ui.design.ClawIcons
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertNotNull
@@ -45,37 +34,37 @@ class ToolActivityIconsTest {
   fun `row kind overrides shared icons and other tools use config then fallback`() {
     val cases =
       mapOf(
-        "exec" to Icons.Default.Terminal,
-        "read_file" to Icons.Default.Description,
-        "edit" to Icons.Default.Edit,
-        "notebook_edit" to Icons.Default.Edit,
-        "write" to Icons.Default.IntegrationInstructions,
-        "grep" to Icons.Default.Search,
-        "fetch" to Icons.Default.Language,
-        " WEB_SEARCH " to Icons.Default.Search,
-        "web_fetch" to Icons.Default.Language,
-        "message" to Icons.Default.Mail,
-        "cron" to Icons.Default.Schedule,
-        "automations" to Icons.Default.Schedule,
-        "memory_search" to Icons.Default.Search,
-        "image_generate" to Icons.Default.Image,
-        "sessions_spawn" to Icons.Default.SmartToy,
-        "browser" to Icons.Default.Language,
-        "custom_search" to Icons.Default.Extension,
+        "exec" to ChatIcons.SquareTerminal,
+        "read_file" to ChatIcons.FileText,
+        "edit" to ClawIcons.Pencil,
+        "notebook_edit" to ClawIcons.Pencil,
+        "write" to ChatIcons.FileCode,
+        "grep" to ClawIcons.Search,
+        "fetch" to ChatIcons.Globe,
+        " WEB_SEARCH " to ClawIcons.Search,
+        "web_fetch" to ChatIcons.Globe,
+        "message" to ClawIcons.Mail,
+        "cron" to ClawIcons.Clock,
+        "automations" to ClawIcons.Clock,
+        "memory_search" to ClawIcons.Search,
+        "image_generate" to ChatIcons.Image,
+        "sessions_spawn" to ChatIcons.Bot,
+        "browser" to ChatIcons.Globe,
+        "custom_search" to ChatIcons.Puzzle,
       )
 
     cases.forEach { (name, expected) ->
       assertSame(name, expected, config.iconForTool(name))
     }
     val alternateFallback = ToolDisplayConfig.parse("""{"tools":{},"fallback":{"icon":"image"}}""")
-    assertSame(Icons.Default.Image, alternateFallback.iconForTool("unknown"))
+    assertSame(ChatIcons.Image, alternateFallback.iconForTool("unknown"))
   }
 
   @Test
   fun `dispatcher rows resolve the called tool and unknown plugins use puzzle`() {
     listOf(
-      "openclaw:default:message" to Icons.Default.Mail,
-      "mcp:github:search_issues" to Icons.Default.Extension,
+      "openclaw:default:message" to ClawIcons.Mail,
+      "mcp:github:search_issues" to ChatIcons.Puzzle,
     ).forEach { (id, expected) ->
       listOf("dispatch_action", "tool_call").forEach { dispatcher ->
         val call =

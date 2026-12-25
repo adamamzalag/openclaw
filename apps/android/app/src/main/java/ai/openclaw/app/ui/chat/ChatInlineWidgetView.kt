@@ -7,6 +7,8 @@ import ai.openclaw.app.gateway.GatewayTlsParams
 import ai.openclaw.app.gateway.buildGatewayTlsConfig
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.AppDropdownMenu
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import android.annotation.SuppressLint
 import android.os.Handler
@@ -27,12 +29,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -224,12 +222,12 @@ internal fun ChatInlineWidget(
             ) {
               DropdownMenuItem(
                 text = { Text(nativeString("Copy image")) },
-                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                leadingIcon = { ClawIcon(ClawIcons.Copy, contentDescription = null) },
                 onClick = { export(ChatWidgetExportDestination.Clipboard) },
               )
               DropdownMenuItem(
                 text = { Text(nativeString("Save image")) },
-                leadingIcon = { Icon(Icons.Default.Download, contentDescription = null) },
+                leadingIcon = { ClawIcon(ChatIcons.Download, contentDescription = null) },
                 onClick = { export(ChatWidgetExportDestination.Downloads) },
               )
             }

@@ -10,6 +10,8 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.resolveNativeTextResource
 import ai.openclaw.app.i18n.verbatimText
 import ai.openclaw.app.ui.AppDialog
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.foldAwareSheet
@@ -47,16 +49,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -231,8 +225,8 @@ internal fun SessionDiffContent(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(nativeString("Review changes"), style = ClawTheme.type.section, color = ClawTheme.colors.text, modifier = Modifier.weight(1f))
-      ClawPlainIconButton(Icons.Default.Refresh, nativeString("Refresh changes"), onRefresh, enabled = !loading)
-      ClawPlainIconButton(Icons.Default.Close, nativeString("Close review"), onClose)
+      ClawPlainIconButton(ClawIcons.Refresh, nativeString("Refresh changes"), onRefresh, enabled = !loading)
+      ClawPlainIconButton(ClawIcons.Close, nativeString("Close review"), onClose)
     }
     Row(
       Modifier.fillMaxWidth().padding(horizontal = ClawTheme.spacing.sm),
@@ -495,8 +489,8 @@ private fun SessionDiffFiles(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
             ) {
-              Icon(
-                if (file.path in collapsed) Icons.Default.ChevronRight else Icons.Default.ExpandMore,
+              ClawIcon(
+                if (file.path in collapsed) ClawIcons.ChevronRight else ClawIcons.ChevronDown,
                 contentDescription = null,
                 modifier = Modifier.size(ClawTheme.spacing.icon),
                 tint = ClawTheme.colors.textMuted,
@@ -517,7 +511,7 @@ private fun SessionDiffFiles(
               Text(verbatimText("−${file.deletions}").resolveNativeTextResource(), style = ClawTheme.type.caption, color = ClawTheme.colors.danger)
             }
             ClawPlainIconButton(
-              Icons.Default.ContentCopy,
+              ClawIcons.Copy,
               nativeString("Copy patch"),
               { file.patch?.let { patch -> copyChatText(context, patch) } },
               enabled = file.patch != null,
@@ -743,11 +737,11 @@ private fun SessionDiffSelectionMenu(
   ) {
     Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
       TextButton(onClick = onReference) {
-        Icon(Icons.Default.ChatBubbleOutline, null, Modifier.size(16.dp))
+        ClawIcon(ClawIcons.Chat, contentDescription = null, size = 16.dp)
         Text(nativeString("To chat"), Modifier.padding(start = 6.dp))
       }
       TextButton(onClick = onCopy) {
-        Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
+        ClawIcon(ClawIcons.Copy, contentDescription = null, size = 16.dp)
         Text(nativeString("Copy"), Modifier.padding(start = 6.dp))
       }
     }

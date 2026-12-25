@@ -14,12 +14,21 @@ import ai.openclaw.app.gateway.GatewayMediaKind
 import ai.openclaw.app.gateway.isInboundMediaSource
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.nativeStringResource
+import ai.openclaw.app.ui.design.ClawColors
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.captionColorOn
+import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.hairlineOn
+import ai.openclaw.app.ui.design.hairlineStrongOn
+import ai.openclaw.app.ui.design.statusColorOn
 import ai.openclaw.app.ui.image.RemoteImageResult
 import ai.openclaw.app.ui.image.safeRemoteImageStore
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,14 +48,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,6 +72,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
@@ -79,7 +85,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -125,6 +133,7 @@ internal fun ChatMessageTextSurface(
   user: Boolean,
   content: @Composable ColumnScope.() -> Unit,
 ) {
+  val bubble = ClawTheme.colors.chatUserBubble
   Surface(
     modifier =
       Modifier.layout { measurable, constraints ->
@@ -132,14 +141,14 @@ internal fun ChatMessageTextSurface(
         layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
       },
     shape = RoundedCornerShape(if (user) CHAT_BUBBLE_CORNER_RADIUS_DP.dp else 0.dp),
-    color = if (user) ClawTheme.colors.userMessageSurface else Color.Transparent,
+    color = if (user) bubble else Color.Transparent,
     contentColor = ClawTheme.colors.text,
     tonalElevation = 0.dp,
     shadowElevation = 0.dp,
   ) {
-    CompositionLocalProvider(LocalChatMarkdownSurface provides if (user) ClawTheme.colors.userMessageSurface else null) {
+    CompositionLocalProvider(LocalChatMarkdownSurface provides if (user) bubble else null) {
       Column(
-        modifier = Modifier.padding(horizontal = CHAT_MESSAGE_TEXT_INSET_DP.dp, vertical = if (user) 8.dp else 4.dp),
+        modifier = Modifier.padding(horizontal = chatMessageTextInset(user), vertical = if (user) 11.dp else 0.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         content = content,
       )
@@ -147,11 +156,16 @@ internal fun ChatMessageTextSurface(
   }
 }
 
-internal fun chatBubbleWidthFraction(isUser: Boolean): Float = if (isUser) 0.78f else 1f
+internal fun chatBubbleWidthFraction(isUser: Boolean): Float = if (isUser) 0.84f else 1f
 
-internal const val CHAT_MESSAGE_TEXT_INSET_DP = 12
+/** Assistant prose sits on the transcript edge, in line with Worked and tool rows. */
+internal fun chatMessageTextInset(isUser: Boolean): Dp = if (isUser) 15.dp else 0.dp
 
-internal const val CHAT_BUBBLE_CORNER_RADIUS_DP = 24
+internal const val CHAT_BUBBLE_CORNER_RADIUS_DP = 16
+
+/** Neutral and opaque, so tables and code inside the bubble can fade into the exact same color. */
+internal val ClawColors.chatUserBubble: Color
+  get() = fill.compositeOver(canvas)
 
 @Composable
 internal fun ChatMessageLinkPreview(
@@ -205,8 +219,8 @@ private fun ChatLinkPreview(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
-        androidx.compose.material3.Icon(
-          imageVector = Icons.Default.ExpandMore,
+        ClawIcon(
+          ClawIcons.ChevronDown,
           contentDescription = nativeString("Expand link preview"),
           tint = ClawTheme.colors.textMuted,
         )
@@ -273,8 +287,8 @@ private fun ChatLinkPreview(
             shape = CircleShape,
             color = Color.Transparent,
           ) {
-            Icon(
-              imageVector = Icons.Default.ExpandLess,
+            ClawIcon(
+              ChatIcons.ChevronUp,
               contentDescription = nativeString("Collapse link preview"),
               tint = ClawTheme.colors.textMuted,
             )
@@ -341,7 +355,7 @@ fun ChatTypingIndicatorBubble(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      WorkingClawIcon(runKey = runKey, color = ClawTheme.colors.accent)
+      WorkingClawIcon(runKey = runKey, color = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas))
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -368,9 +382,8 @@ fun ChatOutboxBubble(
 ) {
   val statusColor =
     when (item.status) {
-      ChatOutboxStatus.Stopped -> ClawTheme.colors.textMuted
-      ChatOutboxStatus.Failed -> ClawTheme.colors.danger
-      else -> ClawTheme.colors.warning
+      ChatOutboxStatus.Failed -> ClawTheme.colors.statusColorOn(ClawTheme.colors.danger, ClawTheme.colors.chatUserBubble)
+      else -> ClawTheme.colors.captionColorOn(ClawTheme.colors.chatUserBubble)
     }
   val statusLabel =
     when (item.status) {
@@ -426,7 +439,7 @@ fun ChatOutboxBubble(
       }
       when {
         content.type == "text" -> {
-          ChatMarkdown(text = content.text.orEmpty(), textColor = ClawTheme.colors.text)
+          ChatMarkdown(text = content.text.orEmpty(), textColor = ClawTheme.colors.text, bodyStyle = ClawTheme.type.reading)
         }
 
         attachment != null && content.type == "image" -> {
@@ -463,7 +476,7 @@ fun ChatOutboxBubble(
         modifier = Modifier.weight(1f),
       )
       if (item.canRetry && retryEnabled) {
-        ChatOutboxAction(label = nativeString("Retry"), borderColor = ClawTheme.colors.accent, onClick = onRetry)
+        ChatOutboxAction(label = nativeString("Retry"), borderColor = ClawTheme.colors.hairlineStrongOn(ClawTheme.colors.chatUserBubble), onClick = onRetry)
       }
       // Sending rows are mid-dispatch and accepted rows may already be delivered; both stay
       // action-free until reconciliation resolves them, so a delete can never race a send.
@@ -505,11 +518,11 @@ private fun ChatOutboxPhotoRow() {
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Icon(
-      imageVector = Icons.Default.Image,
+    ClawIcon(
+      ChatIcons.Image,
       contentDescription = null,
-      modifier = Modifier.size(16.dp),
       tint = ClawTheme.colors.textMuted,
+      size = 16.dp,
     )
     Text(text = nativeString("Photo"), style = ClawTheme.type.body, color = ClawTheme.colors.text)
   }
@@ -565,7 +578,6 @@ internal fun ChatMessageAttachmentGroup(
   val compact = parts.count { it.type == "image" } > 1
   var imageIndex = firstImageIndex
   FlowRow(
-    modifier = Modifier.padding(horizontal = CHAT_MESSAGE_TEXT_INSET_DP.dp),
     horizontalArrangement = Arrangement.spacedBy(8.dp, if (user) Alignment.End else Alignment.Start),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
@@ -749,97 +761,148 @@ fun ChatCodeBlock(
       if (isComplete) buildHighlightedCode(display, language, tokenColors) else AnnotatedString(display)
     }
   val ranges = remember(display) { chatTextLayoutRanges(display, maxLines = 256) }
+  val codeSurface = ClawTheme.colors.codeBg.compositeOver(LocalChatMarkdownSurface.current ?: ClawTheme.colors.canvas)
   Surface(
-    shape = RoundedCornerShape(8.dp),
-    color = ClawTheme.colors.codeBg,
-    border = BorderStroke(1.dp, ClawTheme.colors.codeBorder),
+    shape = RoundedCornerShape(ClawTheme.radii.panel),
+    color = codeSurface,
+    border = BorderStroke(1.dp, ClawTheme.colors.hairlineOn(codeSurface)),
     modifier = Modifier.fillMaxWidth(),
   ) {
-    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      if (!language.isNullOrBlank()) {
-        Text(
-          text = language.uppercase(Locale.US),
-          style = ClawTheme.type.captionSmall,
-          color = ClawTheme.colors.textMuted,
-        )
-      }
+    Column {
+      // A block split across layouts brings its own toolbar, including Copy code.
+      ChatCodeHeader(language = language, surface = codeSurface, code = code.takeIf { ranges.size == 1 })
       if (ranges.size == 1) {
-        SelectionContainer {
-          ChatCodeText(highlighted, rememberChatReaderAnchor())
+        val sideways = rememberScrollState()
+        Box(
+          Modifier
+            .fillMaxWidth()
+            .fadeHiddenColumns(sideways, codeSurface, CODE_FADE_WIDTH)
+            .horizontalScroll(sideways)
+            .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+        ) {
+          SelectionContainer {
+            ChatCodeText(highlighted, rememberChatReaderAnchor(), softWrap = false)
+          }
         }
       } else {
-        val scroll = readerState()
-        val action = key(display) { rememberChatReaderAction() }
-        val requester = remember { BringIntoViewRequester() }
-        val viewportAnchor = rememberChatReaderAnchor(display)
-        val context = LocalContext.current
-        LaunchedEffect(scroll, action) {
-          scroll.interactionSource.interactions.collect { interaction ->
-            if (interaction is DragInteraction.Start) action.pause()
-          }
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-          TextButton(onClick = {
-            action.launch {
-              scroll.scrollToItem(0)
-              val size = scroll.layoutInfo.viewportSize
-              requester.bringIntoView(Rect(0f, 0f, size.width.toFloat(), action.viewportHeight(size.height).toFloat()))
-            }
-          }) { Text(nativeString("Start of code")) }
-          TextButton(onClick = {
-            action.launch {
-              scroll.scrollToItem(ranges.size)
-              val layout = scroll.layoutInfo
-              // The measured terminal item follows the text. An oversized request can
-              // satisfy a short scroll parent while leaving the last line clipped.
-              val terminal = layout.visibleItemsInfo.first { it.index == ranges.size }
-              val top = terminal.offset.toFloat()
-              requester.bringIntoView(Rect(0f, top, layout.viewportSize.width.toFloat(), top + terminal.size))
-            }
-          }) { Text(nativeString("End of code")) }
-        }
-        TextButton(onClick = { copyChatText(context, code) }) { Text(nativeString("Copy code")) }
-        LazyColumn(
-          state = scroll,
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .height(400.dp)
-              .bringIntoViewRequester(requester)
-              .then(viewportAnchor?.modifier ?: Modifier),
-        ) {
-          items(ranges.size) { index ->
-            val range = ranges[index]
-            val end = range.last + 1
-            // A forced character boundary can fall immediately before a line break.
-            // The new layout already starts a line; account for that one separator only.
-            val visibleStart =
-              when {
-                index > 0 && display[range.first - 1] != '\n' && display.startsWith("\r\n", range.first) -> range.first + 2
-                index > 0 && display[range.first - 1] != '\n' && display[range.first] == '\n' -> range.first + 1
-                else -> range.first
-              }
-            // The next layout starts the next line. Do not render the boundary line
-            // break twice; source ranges and full-message actions still retain it.
-            val visibleEnd =
-              if (end < display.length && display[end - 1] == '\n') {
-                if (end > range.first + 1 && display[end - 2] == '\r') end - 2 else end - 1
-              } else {
-                end
-              }
-            // Selection cannot span recycled layouts. Copy code retains the full
-            // source even in workspace previews, which have no message-action menu.
-            // A separator-only range before an over-budget grapheme is already
-            // represented by its neighbors; an empty Text would add a blank line.
-            if (visibleStart <= visibleEnd) {
-              SelectionContainer {
-                ChatCodeText(highlighted.subSequence(visibleStart, visibleEnd))
-              }
+        Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          val scroll = readerState()
+          val action = key(display) { rememberChatReaderAction() }
+          val requester = remember { BringIntoViewRequester() }
+          val viewportAnchor = rememberChatReaderAnchor(display)
+          val context = LocalContext.current
+          LaunchedEffect(scroll, action) {
+            scroll.interactionSource.interactions.collect { interaction ->
+              if (interaction is DragInteraction.Start) action.pause()
             }
           }
-          // A terminal anchor lets End reveal the bottom of even a tall final layout.
-          item { Spacer(Modifier.height(1.dp)) }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = {
+              action.launch {
+                scroll.scrollToItem(0)
+                val size = scroll.layoutInfo.viewportSize
+                requester.bringIntoView(Rect(0f, 0f, size.width.toFloat(), action.viewportHeight(size.height).toFloat()))
+              }
+            }) { Text(nativeString("Start of code")) }
+            TextButton(onClick = {
+              action.launch {
+                scroll.scrollToItem(ranges.size)
+                val layout = scroll.layoutInfo
+                // The measured terminal item follows the text. An oversized request can
+                // satisfy a short scroll parent while leaving the last line clipped.
+                val terminal = layout.visibleItemsInfo.first { it.index == ranges.size }
+                val top = terminal.offset.toFloat()
+                requester.bringIntoView(Rect(0f, top, layout.viewportSize.width.toFloat(), top + terminal.size))
+              }
+            }) { Text(nativeString("End of code")) }
+          }
+          TextButton(onClick = { copyChatText(context, code) }) { Text(nativeString("Copy code")) }
+          LazyColumn(
+            state = scroll,
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .height(400.dp)
+                .bringIntoViewRequester(requester)
+                .then(viewportAnchor?.modifier ?: Modifier),
+          ) {
+            items(ranges.size) { index ->
+              val range = ranges[index]
+              val end = range.last + 1
+              // A forced character boundary can fall immediately before a line break.
+              // The new layout already starts a line; account for that one separator only.
+              val visibleStart =
+                when {
+                  index > 0 && display[range.first - 1] != '\n' && display.startsWith("\r\n", range.first) -> range.first + 2
+                  index > 0 && display[range.first - 1] != '\n' && display[range.first] == '\n' -> range.first + 1
+                  else -> range.first
+                }
+              // The next layout starts the next line. Do not render the boundary line
+              // break twice; source ranges and full-message actions still retain it.
+              val visibleEnd =
+                if (end < display.length && display[end - 1] == '\n') {
+                  if (end > range.first + 1 && display[end - 2] == '\r') end - 2 else end - 1
+                } else {
+                  end
+                }
+              // Selection cannot span recycled layouts. Copy code retains the full
+              // source even in workspace previews, which have no message-action menu.
+              // A separator-only range before an over-budget grapheme is already
+              // represented by its neighbors; an empty Text would add a blank line.
+              if (visibleStart <= visibleEnd) {
+                SelectionContainer {
+                  ChatCodeText(highlighted.subSequence(visibleStart, visibleEnd))
+                }
+              }
+            }
+            // A terminal anchor lets End reveal the bottom of even a tall final layout.
+            item { Spacer(Modifier.height(1.dp)) }
+          }
         }
+      }
+    }
+  }
+}
+
+private val CODE_FADE_WIDTH = 32.dp
+
+@Composable
+private fun ChatCodeHeader(
+  language: String?,
+  surface: Color,
+  code: String?,
+) {
+  val quiet = ClawTheme.colors.captionColorOn(surface)
+  if (language.isNullOrBlank() && code == null) {
+    Spacer(Modifier.height(12.dp))
+    return
+  }
+  Row(
+    modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 14.dp, end = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = language?.uppercase(Locale.US).orEmpty(),
+      modifier = Modifier.weight(1f),
+      style = ClawTheme.type.captionSmall,
+      color = quiet,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+    if (code != null) {
+      val context = LocalContext.current
+      Row(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(ClawTheme.radii.control))
+            .clickable(role = Role.Button, onClickLabel = nativeString("Copy code")) { copyChatText(context, code) }
+            .heightIn(min = 40.dp)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        ClawIcon(ClawIcons.Copy, contentDescription = null, tint = quiet, size = 16.dp)
+        Text(nativeString("Copy"), style = ClawTheme.type.captionSmall.copy(fontWeight = FontWeight.SemiBold), color = quiet, maxLines = 1)
       }
     }
   }
@@ -849,14 +912,16 @@ fun ChatCodeBlock(
 private fun ChatCodeText(
   text: AnnotatedString,
   anchor: ChatReaderAnchor? = null,
+  softWrap: Boolean = true,
 ) {
   Text(
     text = text,
     fontFamily = FontFamily.Monospace,
     // Every layout is part of the same code block; trimming each fragment's first
     // and last line would change spacing at otherwise invisible boundaries.
-    style = ClawTheme.type.body.copy(lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Proportional, LineHeightStyle.Trim.None)),
+    style = ClawTheme.type.body.copy(fontSize = 13.sp, lineHeight = 20.sp, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Proportional, LineHeightStyle.Trim.None)),
     color = ClawTheme.colors.codeText,
+    softWrap = softWrap,
     modifier = anchor?.modifier ?: Modifier,
     onTextLayout = anchor?.onTextLayout ?: {},
   )

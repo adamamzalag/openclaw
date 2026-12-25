@@ -2,6 +2,8 @@ package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.chat.CHAT_IMAGE_MAX_BASE64_CHARS
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -313,9 +315,10 @@ private fun MarkdownRendering.RenderMarkdownDisclosure(disclosure: ChatMarkdownR
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(
-          text = if (isExpanded) "▾" else "▸",
-          style = ClawTheme.type.body.copy(fontWeight = FontWeight.SemiBold),
+        ClawIcon(
+          if (isExpanded) ClawIcons.ChevronDown else ClawIcons.ChevronRight,
+          contentDescription = null,
+          size = ClawTheme.spacing.iconChevron,
         )
         Text(
           text = summary,

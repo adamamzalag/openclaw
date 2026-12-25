@@ -547,7 +547,7 @@ class ChatMessageViewsTest {
     var canvas = Color.Unspecified
     composeRule.setContent {
       ClawDesignTheme {
-        userSurface = ClawTheme.colors.userMessageSurface
+        userSurface = ClawTheme.colors.chatUserBubble
         canvas = ClawTheme.colors.canvas
         Column(Modifier.size(360.dp, 800.dp).background(ClawTheme.colors.canvas)) {
           Box(Modifier.testTag("confirmed-reference")) {
@@ -567,14 +567,14 @@ class ChatMessageViewsTest {
     val reference = composeRule.onNode(hasContentDescription("You") and hasAnyAncestor(hasTestTag("confirmed-reference")))
     val expectedBounds = reference.fetchSemanticsNode().boundsInRoot
     val rowBounds = composeRule.onNodeWithTag("confirmed-reference").fetchSemanticsNode().boundsInRoot
-    assertTrue("Short text does not force a full-width bubble", expectedBounds.width < rowBounds.width * 0.78f)
+    assertTrue("Short text does not force a full-width bubble", expectedBounds.width < rowBounds.width * 0.84f)
     assertEquals(rowBounds.right, expectedBounds.right, 1f)
     val expectedPixels = reference.captureToImage().toPixelMap()
     val topBand = with(composeRule.density) { 6.dp.roundToPx() }
     assertEquals(userSurface.toArgb(), expectedPixels[expectedPixels.width / 2, topBand / 2].toArgb())
-    val cornerX = with(composeRule.density) { 5.dp.roundToPx() }
-    val cornerY = with(composeRule.density) { 4.dp.roundToPx() }
-    assertEquals("The 24dp corner leaves this point outside the bubble", canvas.toArgb(), expectedPixels[cornerX, cornerY].toArgb())
+    val cornerX = with(composeRule.density) { 3.dp.roundToPx() }
+    val cornerY = with(composeRule.density) { 3.dp.roundToPx() }
+    assertEquals("The 16dp corner leaves this point outside the bubble", canvas.toArgb(), expectedPixels[cornerX, cornerY].toArgb())
 
     val states =
       listOf(
@@ -591,8 +591,8 @@ class ChatMessageViewsTest {
       }
       val actual = composeRule.onNode(hasContentDescription("You") and hasAnyAncestor(hasTestTag("delivery")))
       val bounds = actual.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-      assertTrue("$status: keeps the same maximum text budget", bounds.width <= rowBounds.width * 0.78f + 1f)
-      assertTrue("$status: preserves the leading gutter", bounds.left >= rowBounds.right - rowBounds.width * 0.78f - 1f)
+      assertTrue("$status: keeps the same maximum text budget", bounds.width <= rowBounds.width * 0.84f + 1f)
+      assertTrue("$status: preserves the leading gutter", bounds.left >= rowBounds.right - rowBounds.width * 0.84f - 1f)
       assertEquals("$status: trailing edge", expectedBounds.right, bounds.right, 1f)
       val pixels = actual.captureToImage().toPixelMap()
       // Above the text: compare the painted corners, fill, and top border, not a style helper.

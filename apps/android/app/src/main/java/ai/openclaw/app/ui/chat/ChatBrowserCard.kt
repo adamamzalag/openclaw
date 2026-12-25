@@ -4,6 +4,7 @@ import ai.openclaw.app.GatewayControlPage
 import ai.openclaw.app.chat.ChatBrowserTab
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.ControlUiWebView
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawTheme
 import androidx.activity.compose.BackHandler
@@ -19,10 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -98,13 +95,13 @@ internal fun ChatBrowserCard(
           }
         }
         ClawPlainIconButton(
-          icon = if (expanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+          icon = if (expanded) ClawIcons.ChevronDown else ChatIcons.ChevronUp,
           contentDescription = if (expanded) nativeString("Collapse browser") else nativeString("Control browser"),
           onClick = { expanded = !expanded },
           enabled = connected && canControl && page?.browserFocusAvailable == true,
         )
         ClawPlainIconButton(
-          icon = Icons.Default.Close,
+          icon = ClawIcons.Close,
           contentDescription = nativeString("Close"),
           onClick = onClose,
         )

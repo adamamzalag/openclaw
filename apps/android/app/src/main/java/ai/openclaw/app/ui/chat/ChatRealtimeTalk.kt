@@ -7,16 +7,14 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.resolveNativeTextResource
 import ai.openclaw.app.requiresSetup
 import ai.openclaw.app.ui.FoldAwarePrompt
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,8 +48,8 @@ internal fun TalkMicrophoneButton(
     onClick = onClick,
     modifier = Modifier.size(ClawTheme.spacing.touchTarget).semantics { stateDescription = state },
   ) {
-    Icon(
-      imageVector = if (muted) Icons.Default.MicOff else Icons.Default.Mic,
+    ClawIcon(
+      if (muted) ClawIcons.MicOff else ClawIcons.Mic,
       contentDescription = if (muted) nativeString("Unmute microphone") else nativeString("Mute microphone"),
       tint = if (muted) ClawTheme.colors.warning else ClawTheme.colors.textMuted,
     )

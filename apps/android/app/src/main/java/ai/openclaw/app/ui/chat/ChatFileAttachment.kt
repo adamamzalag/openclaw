@@ -5,6 +5,7 @@ import ai.openclaw.app.gateway.GatewayLoadedMedia
 import ai.openclaw.app.gateway.GatewayMediaKind
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.takeUtf8Bytes
+import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawTheme
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -18,10 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -126,7 +124,7 @@ internal fun ChatFileAttachment(
   ) {
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null, tint = ClawTheme.colors.textMuted, modifier = Modifier.size(20.dp))
+        ClawIcon(ChatIcons.FileText, contentDescription = null, tint = ClawTheme.colors.textMuted, size = 20.dp)
         Text(name, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = ClawTheme.type.body, color = ClawTheme.colors.text)
         if (loading) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
       }

@@ -105,6 +105,8 @@ internal data class ChatTimeline(
   val latestUserMessageId: String?,
   val latestUserMessageVersion: String?,
   val latestContentVersion: String,
+  /** Keys of the steps an expanded Worked summary discloses; the transcript draws them on one rail. */
+  val workRowKeys: Set<String> = emptySet(),
 )
 
 internal data class PreparedChatHistory(
@@ -182,6 +184,7 @@ internal fun PreparedChatHistory.buildTimeline(
 ): ChatTimeline {
   val stream = streamingAssistantText?.trim()?.takeIf { it.isNotEmpty() }
   val latestTurnLive = pendingRunCount > 0 || pendingToolCalls.any { !it.isComplete } || stream != null
+  val workRowKeys = mutableSetOf<String>()
   val sourceItems =
     buildList {
       // reverseLayout: index 0 renders bottom-most; queued commands are the newest user input.
@@ -203,7 +206,12 @@ internal fun PreparedChatHistory.buildTimeline(
             for (index in rowIndex downTo span.start) add(rows[index])
           } else {
             span.preservedRowIndexes.asReversed().forEach { add(rows[it]) }
-            if (span.key in expandedWorkKeys) span.workRowIndexes.asReversed().forEach { add(rows[it]) }
+            if (span.key in expandedWorkKeys) {
+              span.workRowIndexes.asReversed().forEach {
+                add(rows[it])
+                workRowKeys += chatTimelineItemKey(rows[it])
+              }
+            }
             add(ChatTimelineItem.WorkedSummary(span.key, span.durationMs, span.key in expandedWorkKeys, span.outcomes))
           }
           rowIndex = span.start - 1
@@ -239,6 +247,7 @@ internal fun PreparedChatHistory.buildTimeline(
           questions,
         )
       },
+    workRowKeys = workRowKeys,
   )
 }
 

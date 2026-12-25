@@ -126,7 +126,7 @@ internal fun ChatProgressBar(progress: ChatProgressElement) {
           .height(8.dp)
           .clip(RoundedCornerShape(999.dp))
           .semantics { contentDescription = label },
-      color = ClawTheme.colors.accent,
+      color = ClawTheme.colors.text,
       trackColor = ClawTheme.colors.borderStrong,
       strokeCap = StrokeCap.Butt,
       gapSize = 0.dp,

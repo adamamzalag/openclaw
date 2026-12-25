@@ -11,6 +11,8 @@ import ai.openclaw.app.node.CameraCaptureManager
 import ai.openclaw.app.resolveAgentIdFromMainSessionKey
 import ai.openclaw.app.ui.AppDialog
 import ai.openclaw.app.ui.design.ClawAgentAvatar
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.voice.AndroidAudioInputSession
@@ -52,16 +54,9 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FlipCameraAndroid
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -295,11 +290,11 @@ internal fun LiveCameraDialog(
                 },
                 modifier = Modifier.size(52.dp).background(if (muted) Color.White.copy(alpha = 0.12f) else Color.White, CircleShape).semantics { contentDescription = microphoneLabel },
               ) {
-                Icon(
-                  if (muted) Icons.Default.MicOff else Icons.Default.Mic,
+                ClawIcon(
+                  if (muted) ClawIcons.MicOff else ClawIcons.Mic,
                   contentDescription = null,
                   tint = if (muted) Color.White else Color(0xFF15171A),
-                  modifier = Modifier.size(24.dp),
+                  size = 24.dp,
                 )
               }
               IconButton(
@@ -307,11 +302,11 @@ internal fun LiveCameraDialog(
                 onClick = toggleCamera,
                 modifier = Modifier.size(52.dp).background(if (sharing) Color.White else Color.White.copy(alpha = 0.12f), CircleShape).semantics { contentDescription = cameraLabel },
               ) {
-                Icon(
-                  if (sharing) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                ClawIcon(
+                  if (sharing) ChatIcons.Video else ChatIcons.VideoOff,
                   contentDescription = null,
                   tint = if (sharing) Color(0xFF15171A) else Color.White,
-                  modifier = Modifier.size(24.dp),
+                  size = 24.dp,
                 )
               }
             }
@@ -468,7 +463,7 @@ internal fun LiveCameraDialog(
                 CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
               } else {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                  Icon(Icons.Default.VideocamOff, contentDescription = null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(24.dp))
+                  ClawIcon(ChatIcons.VideoOff, contentDescription = null, tint = Color.White.copy(alpha = 0.6f), size = 24.dp)
                   Text(nativeString("Camera off"), style = ClawTheme.type.caption, color = Color.White.copy(alpha = 0.6f))
                 }
               }
@@ -487,7 +482,7 @@ internal fun LiveCameraDialog(
                   .semantics { contentDescription = switchCameraLabel },
             ) {
               Box(Modifier.size(36.dp).background(Color.Black.copy(alpha = 0.48f), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.FlipCameraAndroid, contentDescription = null, tint = Color.White.copy(alpha = if (sharing && !cameraPending) 1f else 0.35f), modifier = Modifier.size(22.dp))
+                ClawIcon(ChatIcons.SwitchCamera, contentDescription = null, tint = Color.White.copy(alpha = if (sharing && !cameraPending) 1f else 0.35f), size = 22.dp)
               }
             }
           }

@@ -7,6 +7,7 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.resolveNativeTextResource
 import ai.openclaw.app.i18n.verbatimText
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.hairlineStrongOn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -64,7 +65,7 @@ private fun ChatSwarmGroupCard(group: ChatSwarmGroup) {
     modifier = Modifier.fillMaxWidth(),
     shape = RoundedCornerShape(10.dp),
     color = ClawTheme.colors.surfaceRaised,
-    border = androidx.compose.foundation.BorderStroke(1.dp, ClawTheme.colors.primary.copy(alpha = 0.2f)),
+    border = androidx.compose.foundation.BorderStroke(1.dp, ClawTheme.colors.hairlineStrongOn(ClawTheme.colors.surfaceRaised)),
   ) {
     Column(
       modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -155,7 +156,7 @@ private fun ChatSwarmDotView(dot: ChatSwarmDot) {
       Surface(
         modifier = Modifier.size(9.dp).semantics { contentDescription = description },
         shape = CircleShape,
-        color = if (dot.status == ChatSwarmDotStatus.Running) ClawTheme.colors.primary else ClawTheme.colors.success,
+        color = if (dot.status == ChatSwarmDotStatus.Running) ClawTheme.colors.text else ClawTheme.colors.success,
       ) {}
     }
 

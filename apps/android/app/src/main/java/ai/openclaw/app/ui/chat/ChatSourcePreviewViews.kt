@@ -3,6 +3,7 @@ package ai.openclaw.app.ui.chat
 import ai.openclaw.app.gateway.GatewayLoadedImage
 import ai.openclaw.app.gateway.GatewaySourcePreviewConfig
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawTheme
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -17,10 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -99,7 +96,7 @@ internal fun ChatSourcePreviews(
           selected.excerpt?.let { Text(it, style = ClawTheme.type.body, color = ClawTheme.colors.text) }
           TextButton(onClick = { uriHandler.openUri(selected.url) }, modifier = Modifier.align(Alignment.End)) {
             Text(nativeString("Open source"))
-            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+            ClawIcon(ChatIcons.ExternalLink, contentDescription = null, modifier = Modifier.padding(start = 6.dp), size = 16.dp)
           }
         }
       }
@@ -141,7 +138,7 @@ private fun ChatSourceFavicon(
     if (state is AsyncImagePainter.State.Success) {
       Image(painter, contentDescription = null, modifier = Modifier.size(16.dp), contentScale = ContentScale.Fit)
     } else {
-      Icon(Icons.Outlined.Language, contentDescription = null, tint = ClawTheme.colors.textMuted, modifier = Modifier.size(16.dp))
+      ClawIcon(ChatIcons.Globe, contentDescription = null, tint = ClawTheme.colors.textMuted, size = 16.dp)
     }
   }
 }

@@ -2,6 +2,8 @@ package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.AppDialog
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import android.util.Base64
 import android.view.ViewGroup
@@ -21,9 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,7 +51,7 @@ internal fun ChatMermaidPreview(
     Column(modifier = Modifier.fillMaxSize().background(background).windowInsetsPadding(WindowInsets.safeDrawing)) {
       Surface(modifier = Modifier.align(Alignment.End).padding(horizontal = 8.dp), color = background) {
         IconButton(onClick = onDismiss) {
-          Icon(Icons.Default.Close, contentDescription = nativeString("Close diagram preview"), modifier = Modifier.size(24.dp), tint = ClawTheme.colors.text)
+          ClawIcon(ClawIcons.Close, contentDescription = nativeString("Close diagram preview"), tint = ClawTheme.colors.text, size = 24.dp)
         }
       }
       Box(modifier = Modifier.fillMaxWidth().weight(1f)) {

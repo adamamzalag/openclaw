@@ -5,6 +5,8 @@ import ai.openclaw.app.chat.ChatPermissionMode
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.node.LocationCaptureManager
 import ai.openclaw.app.node.LocationDisclosure
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import android.Manifest
 import android.content.pm.PackageManager
@@ -23,15 +25,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Photo
-import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -103,16 +98,16 @@ internal fun ChatAttachmentMenu(
             nativeString("Camera"),
             onClick = { if (admitAction()) onOpenCamera() },
           ) {
-            Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(22.dp))
+            ClawIcon(ClawIcons.Camera, contentDescription = null, size = 22.dp)
           }
           AttachmentMenuAction(nativeString("Gallery"), onClick = { if (admitAction()) onBrowseGallery() }) {
-            Icon(Icons.Default.Photo, contentDescription = null, modifier = Modifier.size(22.dp))
+            ClawIcon(ChatIcons.Image, contentDescription = null, size = 22.dp)
           }
           AttachmentMenuAction(nativeString("Files"), onClick = { if (admitAction()) onPickFile() }) {
-            Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(22.dp))
+            ClawIcon(ChatIcons.FileText, contentDescription = null, size = 22.dp)
           }
           AttachmentMenuAction(nativeString("Location"), onClick = { if (admitAction()) page = AttachmentPage.Location }) {
-            Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(22.dp))
+            ClawIcon(ChatIcons.MapPin, contentDescription = null, size = 22.dp)
           }
           HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = ClawTheme.colors.border)
           AttachmentMenuAction(
@@ -121,7 +116,7 @@ internal fun ChatAttachmentMenu(
             enabled = permissionsEnabled,
             onClick = { if (admitAction()) onOpenPermissions() },
           ) {
-            ChatPermissionIcon(permissionMode, null, Modifier.size(22.dp))
+            ChatPermissionIcon(permissionMode, null, size = 22.dp)
           }
         }
       }
@@ -163,7 +158,7 @@ private fun AttachmentMenuAction(
         Text(label, style = ClawTheme.type.body)
         if (description != null) Text(description, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
       }
-      if (description != null) Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(20.dp))
+      if (description != null) ClawIcon(ClawIcons.ChevronRight, contentDescription = null, size = 20.dp)
     }
   }
 }

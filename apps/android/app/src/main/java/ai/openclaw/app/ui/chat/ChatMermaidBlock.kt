@@ -2,6 +2,8 @@ package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.AppDropdownMenu
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -16,11 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -162,11 +160,11 @@ internal fun ChatMermaidBlock(source: String) {
         Surface(modifier = Modifier.align(Alignment.TopEnd), shape = RoundedCornerShape(8.dp), color = colors.surfaceRaised.copy(alpha = 0.92f)) {
           Row {
             IconButton(onClick = { copyChatText(context, source) }) {
-              Icon(Icons.Default.ContentCopy, contentDescription = nativeString("Copy diagram source"), modifier = Modifier.size(18.dp), tint = colors.textMuted)
+              ClawIcon(ClawIcons.Copy, contentDescription = nativeString("Copy diagram source"), tint = colors.textMuted, size = 18.dp)
             }
             Box {
               IconButton(onClick = { menuExpanded = true }) {
-                Icon(Icons.Default.MoreVert, contentDescription = nativeString("Diagram options"), modifier = Modifier.size(20.dp), tint = colors.textMuted)
+                ClawIcon(ClawIcons.MoreHorizontal, contentDescription = nativeString("Diagram options"), tint = colors.textMuted, size = 20.dp)
               }
               AppDropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                 DropdownMenuItem(

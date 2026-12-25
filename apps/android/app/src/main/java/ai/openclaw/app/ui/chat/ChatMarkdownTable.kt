@@ -1,6 +1,9 @@
 package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.captionColorOn
+import ai.openclaw.app.ui.design.hairlineOn
+import ai.openclaw.app.ui.design.hairlineStrongOn
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -23,17 +26,18 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 private val TABLE_COLUMN_MIN_WIDTH = 32.dp
 private val TABLE_COLUMN_WRAP_WIDTH = 112.dp
 private val TABLE_COLUMN_MAX_WIDTH = 240.dp
-private val TABLE_FADE_WIDTH = 24.dp
+private val TABLE_FADE_WIDTH = 32.dp
 
 /** Opaque color behind chat Markdown when it is not the canvas. */
 internal val LocalChatMarkdownSurface = staticCompositionLocalOf<Color?> { null }
@@ -86,6 +90,9 @@ private fun TableCells(
   bodyStyle: TextStyle,
   textColor: Color,
 ) {
+  val surface = LocalChatMarkdownSurface.current ?: ClawTheme.colors.canvas
+  // Denser than prose: 13/18 headers over 15/20 cells, keeping the caller's weight and family.
+  val cellStyle = bodyStyle.copy(fontSize = 15.sp, lineHeight = 20.sp)
   for (row in rows) {
     for (column in 0 until columnCount) {
       val cell = row.cells.getOrNull(column)
@@ -93,8 +100,8 @@ private fun TableCells(
       Text(
         text = cell?.text ?: AnnotatedString(""),
         textAlign = cell?.alignment,
-        style = if (row.isHeader) ClawTheme.type.caption.copy(fontWeight = FontWeight.SemiBold) else bodyStyle,
-        color = if (row.isHeader) ClawTheme.colors.textMuted else textColor,
+        style = if (row.isHeader) ClawTheme.type.sectionQuiet else cellStyle,
+        color = if (row.isHeader) ClawTheme.colors.captionColorOn(surface) else textColor,
         onTextLayout = anchor?.onTextLayout ?: {},
         modifier = Modifier.padding(vertical = ClawTheme.spacing.xxs).then(anchor?.modifier ?: Modifier),
       )
@@ -104,8 +111,9 @@ private fun TableCells(
 
 @Composable
 private fun TableRules(rows: List<ChatTableRow>) {
+  val surface = LocalChatMarkdownSurface.current ?: ClawTheme.colors.canvas
   for (row in rows.dropLast(1)) {
-    Box(Modifier.height(1.dp).background(if (row.isHeader) ClawTheme.colors.borderStrong else ClawTheme.colors.border))
+    Box(Modifier.height(1.dp).background(if (row.isHeader) ClawTheme.colors.hairlineStrongOn(surface) else ClawTheme.colors.hairlineOn(surface)))
   }
 }
 
@@ -214,15 +222,16 @@ private fun share(
 }
 
 /** Fades into the surface color rather than masking, which would need an offscreen layer as tall as the table. */
-private fun Modifier.fadeHiddenColumns(
+internal fun Modifier.fadeHiddenColumns(
   scrollState: ScrollState,
   surface: Color,
+  width: Dp = TABLE_FADE_WIDTH,
 ): Modifier =
   drawWithContent {
     drawContent()
     val hidden = scrollState.maxValue - scrollState.value
     if (hidden > 0) {
-      val fade = TABLE_FADE_WIDTH.toPx().coerceAtMost(size.width)
+      val fade = width.toPx().coerceAtMost(size.width)
       val rtl = layoutDirection == LayoutDirection.Rtl
       drawRect(
         brush =

@@ -3,6 +3,8 @@ package ai.openclaw.app.ui.chat
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.chat.ComposerMicPermission
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.voice.SpeechRecognitionListenerAdapter
 import android.content.Context
@@ -16,11 +18,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.MicNone
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -487,7 +484,7 @@ internal fun ChatComposerMicButton(
     color = Color.Transparent,
     contentColor =
       when {
-        dictationActive -> ClawTheme.colors.primary
+        dictationActive -> ClawTheme.colors.text
         dictationEnabled || voiceNoteEnabled -> ClawTheme.colors.textMuted
         else -> ClawTheme.colors.textSubtle
       },
@@ -496,15 +493,14 @@ internal fun ChatComposerMicButton(
       modifier = Modifier.padding(8.dp),
       contentAlignment = Alignment.Center,
     ) {
-      Icon(
-        imageVector =
-          when (dictationState) {
-            ChatDictationState.Starting, ChatDictationState.Transcribing -> Icons.Default.Close
-            ChatDictationState.Listening -> Icons.Default.Stop
-            else -> Icons.Outlined.MicNone
-          },
+      ClawIcon(
+        when (dictationState) {
+          ChatDictationState.Starting, ChatDictationState.Transcribing -> ClawIcons.Close
+          ChatDictationState.Listening -> ClawIcons.Stop
+          else -> ClawIcons.Mic
+        },
         contentDescription = dictationActionLabel,
-        modifier = Modifier.size(20.dp),
+        size = 20.dp,
       )
     }
   }

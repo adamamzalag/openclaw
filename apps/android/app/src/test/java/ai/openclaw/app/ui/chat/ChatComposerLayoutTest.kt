@@ -113,6 +113,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.AbstractComposeView
@@ -933,12 +934,12 @@ class ChatComposerLayoutTest {
       // Use the real font metrics, including nonlinear scaling and the font's minimum line box.
       val projectLine = measurer.measure("Project", style = textInput.style.copy(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Normal)).size.height
       val titleLine = measurer.measure("Chat", style = textInput.style.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)).size.height
-      val readerLine = measurer.measure("Reader", style = textInput.style.copy(fontSize = 14.sp, lineHeight = 19.sp)).size.height
+      val readerLine = measurer.measure("Reader", style = textInput.style.copy(fontSize = 16.sp, lineHeight = 25.sp, fontWeight = FontWeight.Normal)).size.height
       val readerFloor = maxOf(touch, readerLine)
       val upperFloor = maxOf(touch, projectLine + titleLine) + readerFloor + touch + pad * 2 + gap * 2
       val lowerFloor =
-        maxOf(touch, with(density) { maxOf(fullLineHeight, ceil(22.sp.toPx()).toInt()) + 8.dp.roundToPx() + 4.dp.roundToPx() }) +
-          touch + with(density) { 4.dp.roundToPx() * 2 } + pad * 2
+        with(density) { maxOf(28.dp.roundToPx(), maxOf(fullLineHeight, ceil(22.sp.toPx()).toInt()) + 2.dp.roundToPx() * 2) } +
+          touch + with(density) { 13.dp.roundToPx() + 5.dp.roundToPx() + 3.dp.roundToPx() } + pad * 2
       val widthFloor = with(density) { 320.dp.roundToPx() }
       for ((upper, lower, paneWidth) in listOf(
         Triple(upperFloor, lowerFloor, widthFloor),
@@ -1609,6 +1610,7 @@ class ChatComposerLayoutTest {
   fun thinkingLevelIsNamedBesideItsGaugeWhenTheToolbarHasRoom() {
     val font = mutableStateOf(1f)
     showChat(fontScale = { font.value })
+    openComposer()
     composeRule.onNodeWithTag("chat-thinking-label", useUnmergedTree = true).assertIsDisplayed().assertTextEquals(nativeString("Low"))
     assertComposerControlsVisible()
     composeRule.runOnIdle { font.value = 2f }
@@ -1723,6 +1725,7 @@ class ChatComposerLayoutTest {
   @Test
   fun talkMicrophoneMuteStaysAccessibleAlongsideEndTalkAndStop() {
     val model = showChat(viewportWidth = 320.dp, viewportHeight = { 640.dp }, talkActive = true)
+    openComposer()
     assertComposerControlsVisible(talkActive = true)
     captureComposerProof("talk-microphone-on")
     composeRule.onNodeWithContentDescription(nativeString("Mute microphone")).assertIsDisplayed().performClick()
@@ -1870,6 +1873,7 @@ class ChatComposerLayoutTest {
   @Test
   fun dictationStaysAvailableWhileSettledRunRestoresSendAndTalk() {
     showChat(viewportWidth = 320.dp)
+    openComposer()
     val dictation =
       composeRule.onNode(
         SemanticsMatcher("dictation control") { it.config.getOrNull(SemanticsActions.OnClick)?.label == nativeString("Dictation") },
@@ -2965,6 +2969,7 @@ class ChatComposerLayoutTest {
   @Config(qualifiers = "w800dp-h800dp-mdpi")
   fun effortSheetSurfaceStaysInsideTheActivityFoldPane() {
     showChat(viewportWidth = 720.dp, viewportHeight = { 720.dp })
+    openComposer()
     composeRule.onNodeWithContentDescription(nativeString("Thinking")).performClick()
     composeRule.waitForIdle()
     val dialog = checkNotNull(ShadowDialog.getLatestDialog()) as ComponentDialog
@@ -4324,6 +4329,7 @@ class ChatComposerLayoutTest {
     )
     prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
     val model = showChat(viewportWidth = 720.dp, viewportHeight = { 720.dp })
+    openComposer()
     composeRule.runOnIdle {
       controller.handleGatewayEvent(
         "agent",
@@ -4454,6 +4460,7 @@ class ChatComposerLayoutTest {
     fontScale: Float,
   ) {
     showChat(viewportWidth = width, viewportHeight = { height }, fontScale = { fontScale })
+    openComposer()
     updatePermissions(null, pending = false)
     val editor = composerEditor()
     val draftBounds = editor.getUnclippedBoundsInRoot()
@@ -4493,6 +4500,7 @@ class ChatComposerLayoutTest {
   @Test
   fun contextMenuOpensUnknownUsageAndTracksAccessiblePressureAndRecovery() {
     showChat(viewportHeight = { 640.dp }, fontScale = { 1.5f })
+    openComposer()
     val scopes = runtimeScopes()
     composeRule.runOnIdle { scopes.value = listOf("operator.read") }
     composeRule.onNodeWithContentDescription(nativeString("Model")).assertIsNotEnabled()
@@ -4591,6 +4599,7 @@ class ChatComposerLayoutTest {
   @Test
   fun compactPickersExposeFullSettingsWithoutExpandingTheComposer() {
     showChat(viewportWidth = 320.dp, fontScale = { 1.5f }, talkActive = true)
+    openComposer()
     composeRule.runOnIdle {
       controller.handleGatewayEvent(
         "sessions.changed",
@@ -4829,6 +4838,7 @@ class ChatComposerLayoutTest {
   fun fastModeGaugeTracksEffortAndRetainsASeparateFastCue() {
     val direction = mutableStateOf(LayoutDirection.Ltr)
     showChat(viewportWidth = 360.dp, viewportHeight = { 640.dp }, layoutDirection = { direction.value })
+    openComposer()
 
     fun publishEffort(
       level: String,
@@ -4866,7 +4876,7 @@ class ChatComposerLayoutTest {
       val pixelsPerDp = composeRule.density.density
       val pivotX = gauge.center.x
       val pivotY = gauge.top + gauge.height * 0.72f
-      val innerArcRadius = gauge.width * 0.43f - pixelsPerDp // Half the 2dp stroke sits inside the red arc.
+      val innerArcRadius = gauge.width * 0.43f - pixelsPerDp // Half the 2dp stroke sits inside the Fast arc.
       val tipX = bolt.left + bolt.width * 0.58f
       val leftX = bolt.left + bolt.width * 0.2f
       val leftY = bolt.top + bolt.height * 0.56f
@@ -4883,7 +4893,7 @@ class ChatComposerLayoutTest {
       val tipDy = bolt.top - pivotY
       val rightDx = rightX - pivotX
       val rightDy = rightY - pivotY
-      assertTrue("Fast bolt must not cover the red arc", maxOf(tipDx * tipDx + tipDy * tipDy, rightDx * rightDx + rightDy * rightDy) < innerArcRadius * innerArcRadius)
+      assertTrue("Fast bolt must not cover the Fast arc", maxOf(tipDx * tipDx + tipDy * tipDy, rightDx * rightDx + rightDy * rightDy) < innerArcRadius * innerArcRadius)
       val highNeedleAtTop = pivotX + (pivotY - bolt.top) * 0.5774f + pixelsPerDp // High: 300 degrees, 2dp stroke.
       val highNeedleAtLeft = pivotX + (pivotY - leftY) * 0.5774f + pixelsPerDp
       assertTrue("Fast bolt must not cover the High needle", tipX > highNeedleAtTop && leftX > highNeedleAtLeft)
@@ -4895,15 +4905,18 @@ class ChatComposerLayoutTest {
     capture("off")
     assertFastBoltInsideWedge()
     val pixels = offGaugeImage.toPixelMap()
-    // The bolt sits below this quadrant; only the original Fast red-zone arc paints it red.
-    val redZonePixels =
+    // The bolt sits below this quadrant; only the Fast zone's own arc paints it.
+    val background = pixels[pixels.width - 1, 0]
+    val fastZonePixels =
       (pixels.width * 3 / 4 until pixels.width * 19 / 20).sumOf { x ->
-        (pixels.height * 3 / 8 until pixels.height / 2).count { y ->
-          val color = pixels[x, y]
-          color.red > 0.6f && color.red > color.green * 1.4f && color.red > color.blue * 1.2f
-        }
+        (pixels.height * 3 / 8 until pixels.height / 2).count { y -> kotlin.math.abs(pixels[x, y].luminance() - background.luminance()) > 0.05f }
       }
-    assertTrue("The right red sector must remain visible independently of the Fast badge", redZonePixels >= 3)
+    assertTrue("The right Fast sector must remain visible independently of the Fast badge", fastZonePixels >= 3)
+    val reds =
+      (0 until pixels.width).sumOf { x ->
+        (0 until pixels.height).count { y -> pixels[x, y].let { it.red > 0.6f && it.red > it.green * 1.4f && it.red > it.blue * 1.2f } }
+      }
+    assertEquals("Fast mode is a setting, not a failure, so the dial stays neutral", 0, reds)
     publishEffort("high")
     val highGauge = composeRule.onNodeWithTag("chat-thinking-gauge", useUnmergedTree = true).captureToImage().asAndroidBitmap()
     capture("high")
@@ -4930,10 +4943,10 @@ class ChatComposerLayoutTest {
         (0 until fastOnGauge.height).any { y ->
           val on = fastOnGauge[x, y]
           val off = fastOffGauge[x, y]
-          on.red > off.red + 0.2f && on.red > on.green * 1.3f
+          on.luminance() > off.luminance() + 0.2f
         }
       }
-    assertTrue("Fast bolt must paint at least 3.5dp of red width at normal scale", paintedBoltColumns >= 3.5f * composeRule.density.density)
+    assertTrue("Fast bolt must paint at least 3.5dp of width at normal scale", paintedBoltColumns >= 3.5f * composeRule.density.density)
     composeRule.onNodeWithContentDescription(nativeString("Thinking")).assert(
       SemanticsMatcher.expectValue(
         SemanticsProperties.StateDescription,
@@ -4945,6 +4958,7 @@ class ChatComposerLayoutTest {
   @Test
   fun effortSheetScrollsFastModeIntoViewOnAConstrainedViewport() {
     showChat(viewportWidth = 320.dp, viewportHeight = { 320.dp }, fontScale = { 2f })
+    openComposer()
     composeRule.runOnIdle {
       controller.handleGatewayEvent(
         "sessions.changed",
@@ -4970,6 +4984,7 @@ class ChatComposerLayoutTest {
   fun permissionSheetKeepsNativeBackAndDefaultSeparateFromModelSelection() {
     val fontScale = mutableStateOf(1f)
     showChat(viewportWidth = 360.dp, viewportHeight = { 640.dp }, fontScale = { fontScale.value })
+    openComposer()
 
     fun sheetBackOwner() =
       checkNotNull(
@@ -5094,6 +5109,7 @@ class ChatComposerLayoutTest {
   @Config(qualifiers = "w800dp-h800dp-mdpi")
   fun composerPickerReplacementRejectsSavedCommandsAndQueuedRemoval() {
     showChat(viewportWidth = 720.dp, viewportHeight = { 720.dp })
+    openComposer()
     composeRule.runOnIdle {
       val session = controller.sessions.value.first { it.key == controller.sessionKey.value }
       controller.handleGatewayEvent(
@@ -5282,6 +5298,7 @@ class ChatComposerLayoutTest {
     prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
     var providersOpened = 0
     val model = showChat(viewportWidth = 720.dp, viewportHeight = { 720.dp }, onOpenProvidersModels = { providersOpened++ })
+    openComposer()
     val originalOwner = model.captureChatShareOwner()
     val originalSession = controller.sessionKey.value
     composeRule.runOnIdle { controllerFlow<String?>("_defaultModelRef").value = "openai/gpt-5.2" }
@@ -5446,6 +5463,7 @@ class ChatComposerLayoutTest {
   @Config(qualifiers = "w800dp-h800dp-mdpi")
   fun modelBackDuringUnplacedPaneChangeRetiresOpeningAndAllowsReopen() {
     showChat(viewportWidth = 720.dp, viewportHeight = { 720.dp })
+    openComposer()
     composeRule.onNodeWithContentDescription(nativeString("Model")).performClick()
     composeRule.onNodeWithText(nativeString("Default model")).assertIsDisplayed()
     val old = checkNotNull(ShadowDialog.getLatestDialog()) as ComponentDialog
@@ -5564,6 +5582,7 @@ class ChatComposerLayoutTest {
   @Test
   fun lockedModelPickerExplainsNativeOwnershipAndKeepsOtherControlsAvailable() {
     showChat(viewportWidth = 320.dp, viewportHeight = { 640.dp })
+    openComposer()
     val sessionKey = controller.sessionKey.value
     val model = composeRule.onNodeWithContentDescription(nativeString("Model"))
     val defaultModel = hasText(nativeString("Default model")) and hasClickAction()
@@ -5754,6 +5773,7 @@ class ChatComposerLayoutTest {
     NativeStringResources.setApplicationLocales(LocaleListCompat.forLanguageTags("fr"))
     val fontScale = mutableStateOf(1f)
     val viewModel = showChat(viewportWidth = 320.dp, viewportHeight = { 640.dp }, fontScale = { fontScale.value }, talkActive = true)
+    openComposer()
     val requestField = ChatController::class.java.getDeclaredField("requestGatewayForGateway").apply { isAccessible = true }
 
     @Suppress("UNCHECKED_CAST")
@@ -6076,8 +6096,79 @@ class ChatComposerLayoutTest {
   }
 
   @Test
+  @Config(qualifiers = "w360dp-h800dp-mdpi")
+  fun composerRestsInOneRowAndOpensItsToolbarOnlyToEditOrSend() {
+    val viewModel = showChat(viewportHeight = { 640.dp }, useChatShell = true)
+    val composer = composeRule.onNodeWithTag("chat-composer-surface")
+    val editor = composerEditor()
+
+    fun height() = composer.getUnclippedBoundsInRoot().let { (it.bottom - it.top).value }
+
+    fun assertResting() {
+      assertEquals("The resting composer is one 54dp row", 54f, height(), 0.5f)
+      composeRule.onNodeWithContentDescription(nativeString("Model")).assertDoesNotExist()
+      composeRule.onNodeWithContentDescription(nativeString("Thinking")).assertDoesNotExist()
+      composeRule.onNodeWithContentDescription(nativeString("Send")).assertDoesNotExist()
+      val field = editor.assertIsDisplayed().getUnclippedBoundsInRoot()
+      val add = composeRule.onNodeWithContentDescription(nativeString("Add attachment")).assertIsDisplayed().getUnclippedBoundsInRoot()
+      val stop =
+        composeRule
+          .onNodeWithContentDescription(nativeString("Stop"))
+          .assertIsDisplayed()
+          .assertHasClickAction()
+          .getUnclippedBoundsInRoot()
+      assertTrue("Every resting control shares the field's row", field.left >= add.right && field.right <= stop.left && field.top >= add.top && field.bottom <= add.bottom)
+    }
+
+    /** Shows the keyboard, then dismisses it the way Back does. */
+    fun toggleKeyboard() {
+      for (imeHeight in listOf(220, 0)) {
+        composeRule.runOnIdle {
+          ViewCompat.dispatchApplyWindowInsets(
+            insetView,
+            WindowInsetsCompat
+              .Builder()
+              .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, imeHeight))
+              .setVisible(WindowInsetsCompat.Type.ime(), imeHeight > 0)
+              .build(),
+          )
+        }
+        composeRule.waitForIdle()
+      }
+    }
+
+    assertTrue("The fixture must have an active run", controller.pendingRunCount.value > 0)
+    assertResting()
+    captureComposerProof("v5-composer-resting")
+    val editorId = editor.fetchSemanticsNode().id
+    editor.performClick()
+    assertTrue("Focus opens the toolbar", height() > 90f)
+    assertComposerControlsVisible(primaryAction = "Stop")
+    captureComposerProof("v5-composer-open")
+    editor.performTextReplacement("Draft")
+    toggleKeyboard()
+    assertComposerControlsVisible(primaryAction = "Send")
+    editor.performTextReplacement("")
+    toggleKeyboard()
+    assertResting()
+
+    val owner = viewModel.captureChatShareOwner()
+    composeRule.runOnIdle {
+      viewModel.chatComposerState.addAttachments(owner, listOf(PendingAttachment(id = "note", fileName = "note.txt", mimeType = "text/plain", base64 = "SGVsbG8=")))
+    }
+    composeRule.waitForIdle()
+    assertComposerControlsVisible(primaryAction = "Send")
+    captureComposerProof("v5-composer-attachment")
+    composeRule.onNodeWithContentDescription(nativeString("Remove attachment")).performClick()
+    composeRule.waitForIdle()
+    assertResting()
+    assertEquals("Opening and resting keep one editor", editorId, editor.fetchSemanticsNode().id)
+  }
+
+  @Test
   fun longProgressPlanKeepsEditorAndStopVisibleAndLastStepReachable() {
     val viewModel = showChat()
+    openComposer()
     val steps = List(20) { index -> "Step ${index + 1}: verify the Android chat behavior and document the result." }
     showProgressCard(viewModel, steps)
 
@@ -6091,44 +6182,29 @@ class ChatComposerLayoutTest {
   }
 
   @Test
-  fun progressCardDocksBehindIndependentComposerAndExpandsUpward() {
-    val viewModel = showChat()
+  fun progressPillOpensItsPlanAboveTheStripWithoutMovingTheComposer() {
+    val viewModel = showChat(viewportHeight = { 640.dp })
     showProgressCard(viewModel, listOf("Inspect the Android layout", "Implement the attached panel", "Verify the result"))
 
-    val card = composeRule.onNodeWithTag("chat-progress-card", useUnmergedTree = true)
+    val pill = composeRule.onNodeWithTag("chat-progress-pill")
     val composer = composeRule.onNodeWithTag("chat-composer-surface")
     val editor = composerEditor()
-    val collapsedCard = card.getUnclippedBoundsInRoot()
+    composeRule.onNodeWithTag("chat-progress-card").assertDoesNotExist()
+    val pillBefore = pill.assertIsDisplayed().assertHasClickAction().getUnclippedBoundsInRoot()
     val composerBefore = composer.getUnclippedBoundsInRoot()
     val editorBefore = editor.getUnclippedBoundsInRoot()
+    assertTrue("The strip sits above the composer without touching it: $pillBefore $composerBefore", pillBefore.bottom <= composerBefore.top)
+    assertTrue("The pill keeps a full touch target", pillBefore.bottom - pillBefore.top >= 48.dp)
     composeRule.onNodeWithContentDescription(nativeString("Expand progress card")).performClick()
 
-    val expandedCard = card.getUnclippedBoundsInRoot()
-    val composerAfter = composer.getUnclippedBoundsInRoot()
-    val editorAfter = editor.getUnclippedBoundsInRoot()
-    val expectedUnderlap = 18.dp
-    assertTrue(
-      "The collapsed progress card must start above the independent composer surface",
-      collapsedCard.top < composerBefore.top,
-    )
-    assertEquals(
-      "The progress card must underlap the composer by the shared dock depth",
-      expectedUnderlap.value,
-      (collapsedCard.bottom - composerBefore.top).value,
-      0.5f,
-    )
-    assertEquals("Expanding progress must not move the composer top", composerBefore.top.value, composerAfter.top.value, 0.5f)
-    assertEquals("Expanding progress must not move the composer bottom", composerBefore.bottom.value, composerAfter.bottom.value, 0.5f)
-    assertEquals("Expanding progress must not move the editor top", editorBefore.top.value, editorAfter.top.value, 0.5f)
-    assertEquals("Expanding progress must not move the editor bottom", editorBefore.bottom.value, editorAfter.bottom.value, 0.5f)
-    assertEquals(
-      "The attached progress edge must stay docked while its body expands upward",
-      collapsedCard.bottom.value,
-      expandedCard.bottom.value,
-      0.5f,
-    )
-    assertTrue("The progress surface must expand upward", expandedCard.top < collapsedCard.top)
-    assertComposerControlsVisible()
+    val panel = composeRule.onNodeWithTag("chat-progress-card").assertIsDisplayed().getUnclippedBoundsInRoot()
+    assertTrue("The plan opens above the pill strip: $panel $pillBefore", panel.bottom <= pillBefore.top)
+    assertEquals("Expanding progress must not move the pill", pillBefore.top.value, pill.getUnclippedBoundsInRoot().top.value, 0.5f)
+    assertEquals("Expanding progress must not move the composer", composerBefore, composer.getUnclippedBoundsInRoot())
+    assertEquals("Expanding progress must not move the editor", editorBefore, editor.getUnclippedBoundsInRoot())
+    composeRule.onNodeWithText("Verify the result").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription(nativeString("Collapse progress card")).performClick()
+    composeRule.onNodeWithTag("chat-progress-card").assertDoesNotExist()
   }
 
   @Test
@@ -6217,7 +6293,7 @@ class ChatComposerLayoutTest {
 
   @Test
   @Config(qualifiers = "w360dp-h800dp-mdpi")
-  fun progressCardStaysUndecoratedWhileRecordingVoiceNote() {
+  fun progressPillStaysAboveTheRecorderWhileRecordingVoiceNote() {
     val permission = Manifest.permission.RECORD_AUDIO
     val permissionWasGranted = app.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     shadowOf(app).grantPermissions(permission)
@@ -6257,12 +6333,9 @@ class ChatComposerLayoutTest {
       assertCompactComposerCircle(composeRule.onNodeWithContentDescription(nativeString("Cancel voice note")))
       assertCompactComposerCircle(composeRule.onNodeWithContentDescription(nativeString("Finish voice note")))
 
-      val pixels = composeRule.onNodeWithTag("chat-progress-card").captureToImage().toPixelMap()
-      assertEquals(
-        "Standalone voice-note progress must not paint the attached-surface border",
-        renderedCanvasColor.toArgb(),
-        pixels[pixels.width / 2, 0].toArgb(),
-      )
+      val recorder = composeRule.onNodeWithContentDescription(nativeString("Cancel voice note")).getUnclippedBoundsInRoot()
+      val pill = composeRule.onNodeWithTag("chat-progress-pill").assertIsDisplayed().getUnclippedBoundsInRoot()
+      assertTrue("Progress stays reachable above the recorder: $pill $recorder", pill.bottom <= recorder.top)
       composeRule.onNodeWithContentDescription(nativeString("Cancel voice note")).performTouchInput {
         click(Offset(width / 2f, 2f))
       }
@@ -6322,6 +6395,7 @@ class ChatComposerLayoutTest {
   @Test
   fun olderGatewayKeepsModelSelectionButExplainsUnavailablePermissions() {
     showChat(viewportWidth = 320.dp, viewportHeight = { 640.dp })
+    openComposer()
     updatePermissions("guarded", pending = false)
     composeRule.runOnIdle {
       ChatController::class.java
@@ -6891,11 +6965,11 @@ class ChatComposerLayoutTest {
             .fetchSemanticsNode()
             .boundsInRoot
         val assistant = composeRule.onNode(hasContentDescription("OpenClaw") and hasText("I will keep the summary concise.")).fetchSemanticsNode().boundsInRoot
-        // Confirmed attachments have their own wider envelope; the 78% budget belongs to text.
+        // Confirmed attachments have their own wider envelope; the 84% budget belongs to text.
         val textSurface = checkNotNull(composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().parent)
         assertTrue("Measure the visible text surface, not the merged message host", SemanticsProperties.Shape in textSurface.config)
         val textBounds = textSurface.boundsInRoot
-        if (textBounds.width > transcriptWidth * 0.78f + 1f || kotlin.math.abs(reference.right - textBounds.right) > 1f) {
+        if (textBounds.width > transcriptWidth * 0.84f + 1f || kotlin.math.abs(reference.right - textBounds.right) > 1f) {
           geometryFailures += "$label: user text surface exceeds text budget or differs from confirmed trailing edge: $textBounds vs $reference"
         }
         if (actual.width > transcriptWidth + 1f || kotlin.math.abs(reference.right - actual.right) > 1f) {
@@ -7340,6 +7414,12 @@ class ChatComposerLayoutTest {
       .assertIsDisplayed()
       .assertIsEnabled()
       .performClick()
+  }
+
+  /** The model and effort controls belong to the open composer; focusing the editor reveals them. */
+  private fun openComposer() {
+    composerEditor().performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+    composeRule.waitForIdle()
   }
 
   private fun composerEditor() = composeRule.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("chat-viewport")))

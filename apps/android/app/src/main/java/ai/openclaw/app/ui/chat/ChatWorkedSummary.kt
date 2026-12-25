@@ -3,26 +3,37 @@ package ai.openclaw.app.ui.chat
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatToolActivity
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.captionColorOn
+import ai.openclaw.app.ui.design.hairlineStrongOn
+import ai.openclaw.app.ui.design.statusColorOn
+import ai.openclaw.app.ui.design.tabularNumerals
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 internal enum class WorkedToolOutcome { Failed, Blocked, Skipped, Unknown }
@@ -365,31 +376,85 @@ internal fun ChatWorkedSummary(
   item: ChatTimelineItem.WorkedSummary,
   onToggle: () -> Unit,
 ) {
-  val color = ClawTheme.colors.textMuted
-  Column(modifier = Modifier.fillMaxWidth()) {
-    Column(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .semantics { stateDescription = if (item.expanded) nativeString("Expanded") else nativeString("Collapsed") }
-          .clickable(role = Role.Button, onClick = onToggle)
-          .padding(vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(workedSummaryLabel(item.durationMs), style = ClawTheme.type.body, color = color)
-        Icon(
-          if (item.expanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-          contentDescription = null,
-          tint = color,
-          modifier = Modifier.size(16.dp),
-        )
-      }
-      val outcomes = WorkedToolOutcome.entries.mapNotNull { outcome -> item.outcomes[outcome]?.let { workedToolOutcomeLabel(outcome, it) } }
-      if (outcomes.isNotEmpty()) {
-        Text(outcomes.joinToString(" · "), style = ClawTheme.type.caption, color = ClawTheme.colors.warning)
-      }
+  val colors = ClawTheme.colors
+  val quiet = colors.captionColorOn(colors.canvas)
+  val failed = colors.statusColorOn(colors.danger, colors.canvas)
+  Column(
+    modifier =
+      Modifier
+        .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
+        .semantics { stateDescription = if (item.expanded) nativeString("Expanded") else nativeString("Collapsed") }
+        .clickable(role = Role.Button, onClick = onToggle)
+        .heightIn(min = ClawTheme.spacing.touchTarget)
+        .padding(end = ClawTheme.spacing.xxs),
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+      Text(workedSummaryLabel(item.durationMs), style = ClawTheme.type.body.tabularNumerals(), color = quiet)
+      ClawIcon(
+        if (item.expanded) ClawIcons.ChevronDown else ClawIcons.ChevronRight,
+        contentDescription = null,
+        tint = quiet,
+        size = ClawTheme.spacing.iconChevron,
+      )
     }
-    HorizontalDivider(color = ClawTheme.colors.border)
+    val outcomes = WorkedToolOutcome.entries.mapNotNull { outcome -> item.outcomes[outcome]?.let { outcome to workedToolOutcomeLabel(outcome, it) } }
+    if (outcomes.isNotEmpty()) {
+      Text(
+        text =
+          buildAnnotatedString {
+            outcomes.forEachIndexed { index, (outcome, label) ->
+              if (index > 0) append(" · ")
+              withStyle(if (outcome == WorkedToolOutcome.Failed) SpanStyle(color = failed) else SpanStyle()) { append(label) }
+            }
+          },
+        style = ClawTheme.type.caption,
+        color = quiet,
+      )
+    }
   }
 }
+
+/** One hairline down the leading edge, tying disclosed steps to the row above them. */
+@Composable
+internal fun Modifier.chatWorkRail(
+  start: Dp = 8.dp,
+  inset: Dp = 16.dp,
+  extendBelow: Dp = 0.dp,
+): Modifier {
+  val line = ClawTheme.colors.hairlineStrongOn(ClawTheme.colors.canvas)
+  return this
+    .drawBehind {
+      val offset = start.toPx()
+      val x = if (layoutDirection == LayoutDirection.Rtl) size.width - offset else offset
+      drawLine(line, Offset(x, 0f), Offset(x, size.height + extendBelow.toPx()), strokeWidth = 1.dp.toPx())
+    }.padding(start = start + inset)
+}
+
+/** Space below a transcript row. Turns breathe; the steps inside one Worked group read as a list. */
+internal fun chatTimelineGap(
+  older: ChatTimelineItem,
+  newer: ChatTimelineItem?,
+  workRowKeys: Set<String>,
+): Dp =
+  when {
+    newer == null -> 0.dp
+
+    // The summary's own 48dp target already carries the visual spacing.
+    older is ChatTimelineItem.WorkedSummary || newer is ChatTimelineItem.WorkedSummary -> 4.dp
+
+    chatTimelineItemKey(older) in workRowKeys && chatTimelineItemKey(newer) in workRowKeys -> 4.dp
+
+    older.separatesTurns() || newer.separatesTurns() -> CHAT_TURN_GAP_DP.dp
+
+    else -> 12.dp
+  }
+
+internal const val CHAT_TURN_GAP_DP = 20
+
+private fun ChatTimelineItem.separatesTurns(): Boolean =
+  when (this) {
+    is ChatTimelineItem.Message -> message.role.trim().equals("user", ignoreCase = true)
+    is ChatTimelineItem.OutboxCommand, is ChatTimelineItem.RecoveryOutboxCommand, is ChatTimelineItem.SystemDivider -> true
+    else -> false
+  }

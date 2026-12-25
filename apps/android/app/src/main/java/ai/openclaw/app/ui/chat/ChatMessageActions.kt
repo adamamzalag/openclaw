@@ -26,10 +26,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.LastPage
-import androidx.compose.material.icons.automirrored.filled.NavigateBefore
-import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -200,7 +196,7 @@ internal fun ChatTextReaderDialog(
               view.setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSizePx)
               view.setLineHeight(lineHeightPx)
               view.setTextColor(colors.text.toArgb())
-              view.highlightColor = colors.accent.copy(alpha = 0.3f).toArgb()
+              view.highlightColor = colors.text.copy(alpha = 0.22f).toArgb()
             },
           )
         }
@@ -209,10 +205,10 @@ internal fun ChatTextReaderDialog(
           val pageCount = pages.size
           Text(nativeString("Page \$pageNumber of \$pageCount · Select text on this page", pageNumber, pageCount), style = ClawTheme.type.caption)
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            ClawIconButton(Icons.AutoMirrored.Filled.LastPage, nativeString("First page"), { page = 0 }, modifier = Modifier.rotate(180f), enabled = page > 0)
-            ClawIconButton(Icons.AutoMirrored.Filled.NavigateBefore, nativeString("Previous page"), { page = (page - 1).coerceAtLeast(0) }, enabled = page > 0)
-            ClawIconButton(Icons.AutoMirrored.Filled.NavigateNext, nativeString("Next page"), { page = (page + 1).coerceAtMost(pages.lastIndex) }, enabled = page < pages.lastIndex)
-            ClawIconButton(Icons.AutoMirrored.Filled.LastPage, nativeString("Last page"), { page = pages.lastIndex }, enabled = page < pages.lastIndex)
+            ClawIconButton(ChatIcons.ChevronFirst, nativeString("First page"), { page = 0 }, enabled = page > 0)
+            ClawIconButton(ChatIcons.ChevronLeft, nativeString("Previous page"), { page = (page - 1).coerceAtLeast(0) }, enabled = page > 0)
+            ClawIconButton(ClawIcons.ChevronRight, nativeString("Next page"), { page = (page + 1).coerceAtMost(pages.lastIndex) }, enabled = page < pages.lastIndex)
+            ClawIconButton(ChatIcons.ChevronLast, nativeString("Last page"), { page = pages.lastIndex }, enabled = page < pages.lastIndex)
           }
         }
       }
