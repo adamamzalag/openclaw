@@ -5,27 +5,21 @@ import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.FolderEdit
 import ai.openclaw.app.chat.FolderOwner
 import ai.openclaw.app.i18n.nativeString
-import ai.openclaw.app.ui.AppAlertDialog
-import ai.openclaw.app.ui.AppDropdownMenu
 import ai.openclaw.app.ui.SessionDeleteDialog
-import ai.openclaw.app.ui.SessionMenuItem
 import ai.openclaw.app.ui.SessionTextDialog
+import ai.openclaw.app.ui.design.ClawActionSheet
 import ai.openclaw.app.ui.design.ClawCircleIconButton
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPlainIconButton
+import ai.openclaw.app.ui.design.ClawSheetAction
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.rememberClawSheetRequests
+import ai.openclaw.app.ui.sessionPresentationTitle
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,11 +32,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 
-private sealed interface FolderDialog {
-  data class Pick(
-    val session: ChatSessionEntry,
-  ) : FolderDialog
+/** Both belong to the [owner] they were opened for; another Gateway or agent does not inherit them. */
+private sealed interface FolderSheet {
+  val owner: FolderOwner
 
+  data class Pick(
+    override val owner: FolderOwner,
+    val session: ChatSessionEntry,
+  ) : FolderSheet
+
+  data class Menu(
+    override val owner: FolderOwner,
+    val name: String,
+    val group: Boolean,
+  ) : FolderSheet
+}
+
+private sealed interface FolderDialog {
   /** With a [key], the new folder receives that session, still identified by the [sessionId] it was picked with. */
   data class Create(
     val key: String? = null,
@@ -90,9 +96,7 @@ internal class SessionFolderActions(
   val local: Boolean,
   val create: () -> Unit,
   val pick: (ChatSessionEntry) -> Unit,
-  val rename: (String, Boolean) -> Unit,
-  val delete: (String, Boolean) -> Unit,
-  val submit: (FolderEdit) -> Unit,
+  val openMenu: (name: String, group: Boolean) -> Unit,
 )
 
 @Composable
@@ -110,35 +114,73 @@ internal fun sessionFolderActions(
   val names = (catalog.orderedNames + sessions.mapNotNull { it.category?.trim()?.takeIf(String::isNotEmpty) }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)).distinct()
   val saver = remember(owner) { folderDialogSaver(owner) }
   var dialog by rememberSaveable(owner, stateSaver = saver) { mutableStateOf<FolderDialog?>(null) }
+  val sheets = rememberClawSheetRequests<FolderSheet>()
   return key(owner) {
     fun submit(edit: FolderEdit) {
       dialog = null
       viewModel.editFolder(owner, edit, onOpenChat)
     }
-    when (val target = dialog) {
-      is FolderDialog.Pick -> {
-        AppAlertDialog(
-          onDismissRequest = { dialog = null },
-          containerColor = ClawTheme.colors.surfaceRaised,
-          title = { Text(nativeString("Move to folder"), style = ClawTheme.type.title) },
-          text = {
-            val session = target.session
-            Column(
-              Modifier.verticalScroll(rememberScrollState()),
-            ) {
-              SessionMenuItem(nativeString("New folder")) { dialog = FolderDialog.Create(session.key, session.sessionId) }
-              if (!session.category.isNullOrBlank()) {
-                SessionMenuItem(nativeString("Remove from folder")) { submit(FolderEdit.Assign(session.key, null, expectedSessionId = session.sessionId)) }
-              }
-              names.forEach { name ->
-                SessionMenuItem(name, enabled = session.category != name) { submit(FolderEdit.Assign(session.key, name, expectedSessionId = session.sessionId)) }
-              }
-            }
-          },
-          confirmButton = { TextButton(onClick = { dialog = null }) { Text(nativeString("Cancel")) } },
+    when (val target = sheets.shown?.takeIf { it.owner == owner }) {
+      is FolderSheet.Pick -> {
+        val session = target.session
+        val current = session.category?.trim()?.takeIf(String::isNotEmpty)
+
+        fun assign(name: String?) = submit(FolderEdit.Assign(session.key, name, expectedSessionId = session.sessionId))
+        ClawActionSheet(
+          controller = sheets.controller,
+          title = nativeString("Move to folder"),
+          subtitle = sessionPresentationTitle(session) { nativeString("Main thread") },
+          groups =
+            listOf(
+              buildList {
+                add(ClawSheetAction(nativeString("New folder"), ClawIcons.FolderPlus) { dialog = FolderDialog.Create(session.key, session.sessionId) })
+                if (current != null) add(ClawSheetAction(nativeString("Remove from folder"), ClawIcons.Close) { assign(null) })
+              },
+              names.map { name ->
+                ClawSheetAction(name, ClawIcons.Folder, selected = name == current) { if (name != current) assign(name) }
+              },
+            ),
         )
       }
 
+      is FolderSheet.Menu -> {
+        val name = target.name
+        val index = names.indexOf(name)
+        ClawActionSheet(
+          controller = sheets.controller,
+          title = name,
+          groups =
+            listOf(
+              listOf(ClawSheetAction(nativeString("New chat in folder"), ClawIcons.Plus) { submit(FolderEdit.NewChat(name)) }),
+              buildList {
+                add(
+                  ClawSheetAction(if (target.group) nativeString("Rename group…") else nativeString("Rename"), ClawIcons.Pencil) {
+                    dialog = FolderDialog.Rename(name, target.group)
+                  },
+                )
+                if (!catalog.localOnly) {
+                  add(ClawSheetAction(nativeString("Move up"), ClawIcons.ArrowUp, enabled = index > 0) { submit(FolderEdit.Move(name, up = true)) })
+                  add(
+                    ClawSheetAction(nativeString("Move down"), ClawIcons.ArrowDown, enabled = index >= 0 && index < names.lastIndex) {
+                      submit(FolderEdit.Move(name, up = false))
+                    },
+                  )
+                }
+              },
+              listOf(
+                ClawSheetAction(
+                  if (target.group) nativeString("Delete group…") else nativeString("Delete folder"),
+                  ClawIcons.Trash,
+                  destructive = true,
+                ) { dialog = FolderDialog.Delete(name, target.group) },
+              ),
+            ),
+        )
+      }
+
+      null -> {}
+    }
+    when (val target = dialog) {
       is FolderDialog.Create -> {
         SessionTextDialog(
           title = if (catalog.localOnly) nativeString("New folder on this device") else nativeString("New folder"),
@@ -184,21 +226,10 @@ internal fun sessionFolderActions(
       names,
       catalog.localOnly,
       create = { dialog = FolderDialog.Create() },
-      pick = { dialog = FolderDialog.Pick(it) },
-      rename = { name, group -> dialog = FolderDialog.Rename(name, group) },
-      delete = { name, group -> dialog = FolderDialog.Delete(name, group) },
-      submit = ::submit,
+      pick = { sheets.show(FolderSheet.Pick(owner, it)) },
+      openMenu = { name, group -> sheets.show(FolderSheet.Menu(owner, name, group)) },
     )
   }
-}
-
-@Composable
-internal fun NewFolderButton(actions: SessionFolderActions) {
-  ClawPlainIconButton(
-    icon = Icons.Default.CreateNewFolder,
-    contentDescription = nativeString("New folder"),
-    onClick = actions.create,
-  )
 }
 
 @Composable
@@ -207,55 +238,19 @@ internal fun SessionFolderMenu(
   actions: SessionFolderActions,
   showTitle: Boolean = false,
 ) {
-  var open by remember(name) { mutableStateOf(false) }
-  var group by remember(name) { mutableStateOf(false) }
-
-  fun show(longPress: Boolean) {
-    group = longPress
-    open = true
+  val label = nativeString("Folder actions: \$name", name)
+  if (!showTitle) {
+    ClawCircleIconButton(ClawIcons.MoreHorizontal, label, { actions.openMenu(name, false) })
+    return
   }
-  val index = actions.names.indexOf(name)
   Row(verticalAlignment = Alignment.CenterVertically) {
-    if (showTitle) {
-      Box(
-        Modifier.weight(1f).heightIn(min = ClawTheme.spacing.touchTarget).combinedClickable(
-          onClick = { show(false) },
-          onLongClick = { show(true) },
-        ),
-        contentAlignment = Alignment.CenterStart,
-      ) { Text(name, style = ClawTheme.type.section, color = ClawTheme.colors.textMuted) }
-    }
-    Box {
-      val label = nativeString("Folder actions: \$name", name)
-      if (showTitle) {
-        ClawPlainIconButton(icon = Icons.Default.MoreHoriz, contentDescription = label, onClick = { show(false) })
-      } else {
-        ClawCircleIconButton(ClawIcons.MoreHorizontal, label, { show(false) })
-      }
-      AppDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-        SessionMenuItem(nativeString("New chat in folder")) {
-          open = false
-          actions.submit(FolderEdit.NewChat(name))
-        }
-        SessionMenuItem(if (group) nativeString("Rename group…") else nativeString("Rename")) {
-          open = false
-          actions.rename(name, group)
-        }
-        if (!actions.local) {
-          SessionMenuItem(nativeString("Move up"), enabled = index > 0) {
-            open = false
-            actions.submit(FolderEdit.Move(name, up = true))
-          }
-          SessionMenuItem(nativeString("Move down"), enabled = index >= 0 && index < actions.names.lastIndex) {
-            open = false
-            actions.submit(FolderEdit.Move(name, up = false))
-          }
-        }
-        SessionMenuItem(if (group) nativeString("Delete group…") else nativeString("Delete folder")) {
-          open = false
-          actions.delete(name, group)
-        }
-      }
-    }
+    Box(
+      Modifier.weight(1f).heightIn(min = ClawTheme.spacing.touchTarget).combinedClickable(
+        onClick = { actions.openMenu(name, false) },
+        onLongClick = { actions.openMenu(name, true) },
+      ),
+      contentAlignment = Alignment.CenterStart,
+    ) { Text(name, style = ClawTheme.type.section, color = ClawTheme.colors.textMuted) }
+    ClawPlainIconButton(ClawIcons.MoreHorizontal, label, { actions.openMenu(name, false) })
   }
 }

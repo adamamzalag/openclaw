@@ -13,6 +13,7 @@ import ai.openclaw.app.ui.SessionManagementAction.Snooze
 import ai.openclaw.app.ui.SessionManagementAction.Unarchive
 import ai.openclaw.app.ui.SessionManagementAction.Unpin
 import ai.openclaw.app.ui.SessionManagementAction.Wake
+import ai.openclaw.app.ui.design.ClawIcons
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -40,6 +41,23 @@ class SessionManagementActionsTest {
     assertEquals(listOf(Unpin, Snooze, MarkRead, Rename, Archive), actions(session.copy(pinned = true, unread = true)))
     assertEquals(listOf(Wake, MarkUnread, Rename, Archive), actions(session.copy(snoozedUntil = now + 1)))
     assertEquals(listOf(Pin, MarkUnread, Rename, Archive), actions(session.copy(isMain = true)))
+  }
+
+  @Test
+  fun sheetRunsFromEverydayToOrganisingAndOnlyDeleteIsRed() {
+    val chosen = mutableListOf<SessionManagementAction>()
+    val active = sessionManagementSheetGroups(sessionManagementItems(session, writer, now, alertsMuted = false, canMoveToFolder = true), chosen::add)
+    assertEquals(
+      listOf(listOf("Pin", "Snooze", "Mark as unread", "Mute alerts"), listOf("Move to folder", "Rename…"), listOf("Archive")),
+      active.map { group -> group.map { it.label } },
+    )
+    assertTrue("Archive can be undone, so it stays neutral", active.flatten().none { it.destructive })
+
+    val archived = sessionManagementSheetGroups(sessionManagementItems(session.copy(archived = true), writer, now), chosen::add).single()
+    assertEquals(listOf("Unarchive" to false, "Delete…" to true), archived.map { it.label to it.destructive })
+    assertEquals(listOf(ClawIcons.ArchiveRestore, ClawIcons.Trash), archived.map { it.icon })
+    (active.flatten() + archived).forEach { it.onAction() }
+    assertEquals(listOf(Pin, Snooze, MarkUnread, SessionManagementAction.MuteAlerts, SessionManagementAction.MoveToFolder, Rename, Archive, Unarchive, Delete), chosen)
   }
 
   @Test

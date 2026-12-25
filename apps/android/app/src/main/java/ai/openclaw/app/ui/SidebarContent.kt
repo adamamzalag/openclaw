@@ -611,6 +611,7 @@ internal fun OpenClawSidebar(
   val manageableRows = remember(sessions, searchState.entries, visible) { if (visible) manageableSessionRows(sessions, searchState.entries) else emptyList() }
   val sessionManagement = rememberSessionManagement(viewModel, manageableRows, onMoveToFolder = folders.pick)
   SessionManagementDialogs(sessionManagement)
+  val alertSettings = sessionManagement.notificationSettings()
   // The rows below are rebuilt for the other host, so an open menu has lost its anchor.
   LaunchedEffect(showCloseButton) { sessionManagement.closeMenu() }
   val onRowDragActiveChange: (Boolean) -> Unit = { active ->
@@ -623,18 +624,14 @@ internal fun OpenClawSidebar(
     session: ChatSessionEntry,
     anchor: String,
     title: String,
-  ): (@Composable () -> Unit)? {
+  ): SidebarRowActions? {
     if (session.sessionId.isNullOrBlank()) return null
-    return {
-      SessionActionsButton(
-        state = sessionManagement,
-        session = session,
-        anchor = anchor,
-        title = title,
-        enabled = connection.isConnected && operatorScopesAllowSessionWrite(operatorScopes, session.sharingRole),
-        palette = palette,
-      )
-    }
+    val enabled = connection.isConnected && operatorScopesAllowSessionWrite(operatorScopes, session.sharingRole)
+    return SidebarRowActions(
+      onOpen = if (enabled) ({ sessionManagement.openMenu(session, anchor) }) else null,
+      accessibility = if (enabled) sessionManagement.rowActions(session, pinAccess, sessionNowMs, alertSettings) else emptyList(),
+      button = { SessionActionsButton(state = sessionManagement, session = session, anchor = anchor, title = title, enabled = enabled) },
+    )
   }
 
   @Composable
@@ -692,7 +689,7 @@ internal fun OpenClawSidebar(
             },
           )
         },
-      trailingAction = sessionActions(session, anchor = anchor, title = sessionPresentationTitle(session) { session.key }),
+      actions = sessionActions(session, anchor = anchor, title = sessionPresentationTitle(session) { session.key }),
     )
     // Child rows are reached through their parent; pinning by drag stays a top-level gesture.
     if (expanded) children.forEach { child -> SessionNode(child, depth + 1, dragSource = null, nested = true, selectedKey = selectedKey, anchorScope = anchor) }
@@ -1501,7 +1498,7 @@ private fun SidebarSessionCatalog(
   nowMs: Long,
   onPinSession: (String, String?, Boolean) -> Unit,
   onDragActiveChange: (Boolean) -> Unit,
-  sessionActions: (ChatSessionEntry, String, String) -> (@Composable () -> Unit)?,
+  sessionActions: (ChatSessionEntry, String, String) -> SidebarRowActions?,
 ) {
   val hosts = sidebarCatalogHosts(listOf(catalog))
   when {
@@ -1672,12 +1669,12 @@ private fun SidebarCatalogSessionRow(
   nextPinned: Boolean?,
   onPinSession: (String, String?, Boolean) -> Unit,
   onDragActiveChange: (Boolean) -> Unit,
-  sessionActions: (ChatSessionEntry, String, String) -> (@Composable () -> Unit)?,
+  sessionActions: (ChatSessionEntry, String, String) -> SidebarRowActions?,
 ) {
   val enabled = sidebarCatalogSessionSelectionEnabled(session, canMutateSessions)
   val nativeTitle = session.name?.takeIf(String::isNotBlank) ?: session.threadId
   val title = liveSession?.let { sessionPresentationTitle(it) { nativeTitle } } ?: nativeTitle
-  val trailingAction = liveSession?.let { sessionActions(it, "catalog:${session.locatorId}", title) }
+  val actions = liveSession?.let { sessionActions(it, "catalog:${session.locatorId}", title) }
   val pinned = liveSession?.pinned == true
   val draggableSession = liveSession?.takeIf { nextPinned != null }
   val activity =
@@ -1714,8 +1711,8 @@ private fun SidebarCatalogSessionRow(
         }
       },
     onDragActiveChange = onDragActiveChange,
-    contentPadding = PaddingValues(start = 48.dp, end = if (trailingAction == null) 12.dp else 4.dp),
-    trailingAction = trailingAction,
+    contentPadding = PaddingValues(start = 48.dp, end = if (actions == null) 12.dp else 4.dp),
+    actions = actions,
   ) {
     SidebarSessionContent(row, palette, activity, attention, pinned, enabled)
   }

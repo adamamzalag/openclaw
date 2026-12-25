@@ -11,15 +11,13 @@ import ai.openclaw.app.chat.ChatSessionPatch
 import ai.openclaw.app.chat.SessionSnooze
 import ai.openclaw.app.chatNotificationSessionKey
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawActionSheet
 import ai.openclaw.app.ui.design.ClawCircleIconButton
 import ai.openclaw.app.ui.design.ClawIcons
-import ai.openclaw.app.ui.design.ClawTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import ai.openclaw.app.ui.design.ClawRowAction
+import ai.openclaw.app.ui.design.ClawSheetAction
+import ai.openclaw.app.ui.design.ClawSheetController
+import ai.openclaw.app.ui.design.rememberClawSheetController
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -29,7 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -58,6 +56,51 @@ internal data class SessionManagementItem(
   val label: String,
   val enabled: Boolean = true,
 )
+
+private val SessionManagementAction.icon: ImageVector
+  get() =
+    when (this) {
+      SessionManagementAction.Pin -> ClawIcons.Pin
+      SessionManagementAction.Unpin -> ClawIcons.PinOff
+      SessionManagementAction.Snooze, SessionManagementAction.Wake -> ClawIcons.Clock
+      SessionManagementAction.MarkRead, SessionManagementAction.MarkUnread -> ClawIcons.Mail
+      SessionManagementAction.MuteAlerts -> ClawIcons.BellOff
+      SessionManagementAction.UnmuteAlerts -> ClawIcons.Bell
+      SessionManagementAction.MoveToFolder -> ClawIcons.Folder
+      SessionManagementAction.Rename -> ClawIcons.Pencil
+      SessionManagementAction.Archive -> ClawIcons.Archive
+      SessionManagementAction.Unarchive -> ClawIcons.ArchiveRestore
+      SessionManagementAction.Delete -> ClawIcons.Trash
+    }
+
+/** Everyday actions, then organising, then what takes the chat off the list. */
+private val SessionManagementAction.group: Int
+  get() =
+    when (this) {
+      SessionManagementAction.MoveToFolder, SessionManagementAction.Rename -> 1
+      SessionManagementAction.Archive, SessionManagementAction.Unarchive, SessionManagementAction.Delete -> 2
+      else -> 0
+    }
+
+/** Archive can be undone, so only Delete is red. */
+internal fun sessionManagementSheetGroups(
+  items: List<SessionManagementItem>,
+  onSelect: (SessionManagementAction) -> Unit,
+): List<List<ClawSheetAction>> =
+  items
+    .groupBy { it.action.group }
+    .toSortedMap()
+    .values
+    .map { group ->
+      group.map { item ->
+        ClawSheetAction(
+          label = item.label,
+          icon = item.action.icon,
+          enabled = item.enabled,
+          destructive = item.action == SessionManagementAction.Delete,
+        ) { onSelect(item.action) }
+      }
+    }
 
 /**
  * The Gateway only deletes archived sessions for a write-scoped operator, so active rows never offer it.
@@ -163,6 +206,15 @@ internal fun ChatSessionEntry.notificationMuteKey(): String? {
   return chatNotificationSessionKey(agentId, key)
 }
 
+/** Null unless [settings] still belong to [scope], the viewer they were offered to. */
+internal fun ChatSessionEntry.alertsMuted(
+  settings: ChatNotificationSettings?,
+  scope: ChatNotificationScope?,
+): Boolean? {
+  if (settings == null || settings.scope != scope) return null
+  return notificationMuteKey()?.let { it in settings.preferences.mutedSessionKeys }
+}
+
 /** Search reaches past the loaded roster, but an older result must not stand in for a row the roster already has. */
 internal fun manageableSessionRows(
   loaded: List<ChatSessionEntry>,
@@ -187,10 +239,7 @@ internal data class SessionManagementTarget(
   fun alertsMuted(
     session: ChatSessionEntry,
     settings: ChatNotificationSettings?,
-  ): Boolean? {
-    if (settings == null || settings.scope != notificationScope) return null
-    return session.notificationMuteKey()?.let { it in settings.preferences.mutedSessionKeys }
-  }
+  ): Boolean? = session.alertsMuted(settings, notificationScope)
 }
 
 /** One frame's manageable sessions and the connection they were drawn for. */
@@ -201,19 +250,22 @@ internal data class SessionManagementRows(
   val selection: ChatSelection?,
 )
 
-/** One open surface at a time, so a menu is always gone before its dialog appears. */
+/** One open surface at a time, so a sheet is always gone before its dialog appears. */
 internal sealed interface SessionManagementSurface {
   val target: SessionManagementTarget
+
+  /** Shown in the shared sheet; the others are dialogs. */
+  sealed interface Sheet : SessionManagementSurface
 
   /** [anchor] names one row occurrence; a session can be listed more than once. */
   data class Menu(
     override val target: SessionManagementTarget,
     val anchor: String,
-  ) : SessionManagementSurface
+  ) : Sheet
 
   data class Manage(
     override val target: SessionManagementTarget,
-  ) : SessionManagementSurface
+  ) : Sheet
 
   data class Rename(
     override val target: SessionManagementTarget,
@@ -223,7 +275,7 @@ internal sealed interface SessionManagementSurface {
   data class Snooze(
     override val target: SessionManagementTarget,
     val presets: List<SessionSnooze.Preset>,
-  ) : SessionManagementSurface
+  ) : Sheet
 
   data class Delete(
     override val target: SessionManagementTarget,
@@ -233,14 +285,19 @@ internal sealed interface SessionManagementSurface {
 @Stable
 internal class SessionManagementState(
   private val viewModel: MainViewModel,
+  val sheet: ClawSheetController,
   private val rendered: () -> SessionManagementRows,
   /** Null on screens without a folder picker, which then do not offer the move. */
   private val moveToFolder: () -> ((ChatSessionEntry) -> Unit)? = { null },
+  private val offersFolders: () -> Boolean = { false },
 ) {
-  val canMoveToFolder: Boolean get() = moveToFolder() != null
+  /** Rows read this while composing, so it must not follow the callback itself, which can change every frame. */
+  val canMoveToFolder: Boolean get() = offersFolders()
 
-  var surface by mutableStateOf<SessionManagementSurface?>(null)
-    private set
+  private var requested by mutableStateOf<SessionManagementSurface?>(null)
+
+  /** A sheet the user swiped away, or a fold closed, is no longer open. */
+  val surface: SessionManagementSurface? get() = requested?.takeIf { it !is SessionManagementSurface.Sheet || sheet.isOpen }
 
   @Composable
   fun pinAccess(): PersonalSessionPinAccess = viewModel.personalSessionPinAccess.collectAsState().value
@@ -256,7 +313,8 @@ internal class SessionManagementState(
   fun openManage(session: ChatSessionEntry) = open(target(session)?.let { SessionManagementSurface.Manage(it) })
 
   fun close() {
-    surface = null
+    sheet.close()
+    requested = null
   }
 
   fun closeMenu() {
@@ -274,21 +332,72 @@ internal class SessionManagementState(
     return viewModel.writableChatSession(row)?.takeIf(target::matches)
   }
 
+  /** The viewer whose alert settings this frame may offer; null when they belong to another Gateway. */
+  fun alertScope(settings: ChatNotificationSettings?): ChatNotificationScope? = settings?.scope?.takeIf { it.gatewayStableId == rendered().gatewayStableId }
+
+  /** The sheet's choices without opening it, for TalkBack's actions menu. Each is checked again when used. */
+  fun rowActions(
+    session: ChatSessionEntry,
+    pinAccess: PersonalSessionPinAccess,
+    nowMs: Long,
+    alerts: ChatNotificationSettings?,
+  ): List<ClawRowAction> {
+    val scope = alertScope(alerts)
+    return sessionManagementItems(session, pinAccess, nowMs, session.alertsMuted(alerts, scope), canMoveToFolder)
+      .filter { it.enabled }
+      .map { item -> ClawRowAction(item.label) { perform(session, item.action, scope) } }
+  }
+
+  /** Runs an action offered outside the sheet. [alertScope] is the viewer it was offered to. */
+  fun perform(
+    session: ChatSessionEntry,
+    action: SessionManagementAction,
+    alertScope: ChatNotificationScope?,
+  ) {
+    target(session, alertScope)?.let { select(it, action) }
+  }
+
   fun select(
     target: SessionManagementTarget,
     action: SessionManagementAction,
   ) {
-    close()
     when (action) {
-      SessionManagementAction.Rename -> current(target)?.let { open(SessionManagementSurface.Rename(target, it.label ?: it.displayName.orEmpty())) }
-      SessionManagementAction.MoveToFolder -> current(target)?.let { session -> moveToFolder()?.invoke(session) }
-      SessionManagementAction.Snooze -> open(SessionManagementSurface.Snooze(target, SessionSnooze.presets(System.currentTimeMillis())))
-      SessionManagementAction.Delete -> open(SessionManagementSurface.Delete(target))
-      SessionManagementAction.Pin, SessionManagementAction.Unpin -> patch(target, action) { ChatSessionPatch(key = it.key, ownerAgentId = it.ownerAgentId, pinned = action == SessionManagementAction.Pin) }
-      SessionManagementAction.Wake -> patch(target, action) { it.snoozePatch(null) }
-      SessionManagementAction.MarkRead, SessionManagementAction.MarkUnread -> patch(target, action) { ChatSessionPatch(key = it.key, ownerAgentId = it.ownerAgentId, expectedSessionId = it.sessionId, unread = action == SessionManagementAction.MarkUnread) }
-      SessionManagementAction.MuteAlerts, SessionManagementAction.UnmuteAlerts -> setAlertsMuted(target, action)
-      SessionManagementAction.Archive, SessionManagementAction.Unarchive -> patch(target, action) { it.archivePatch(action == SessionManagementAction.Archive) }
+      SessionManagementAction.Rename -> {
+        open(current(target)?.let { SessionManagementSurface.Rename(target, it.label ?: it.displayName.orEmpty()) })
+      }
+
+      SessionManagementAction.MoveToFolder -> {
+        close()
+        current(target)?.let { session -> moveToFolder()?.invoke(session) }
+      }
+
+      SessionManagementAction.Snooze -> {
+        open(SessionManagementSurface.Snooze(target, SessionSnooze.presets(System.currentTimeMillis())))
+      }
+
+      SessionManagementAction.Delete -> {
+        open(SessionManagementSurface.Delete(target))
+      }
+
+      SessionManagementAction.Pin, SessionManagementAction.Unpin -> {
+        patch(target, action) { ChatSessionPatch(key = it.key, ownerAgentId = it.ownerAgentId, pinned = action == SessionManagementAction.Pin) }
+      }
+
+      SessionManagementAction.Wake -> {
+        patch(target, action) { it.snoozePatch(null) }
+      }
+
+      SessionManagementAction.MarkRead, SessionManagementAction.MarkUnread -> {
+        patch(target, action) { ChatSessionPatch(key = it.key, ownerAgentId = it.ownerAgentId, expectedSessionId = it.sessionId, unread = action == SessionManagementAction.MarkUnread) }
+      }
+
+      SessionManagementAction.MuteAlerts, SessionManagementAction.UnmuteAlerts -> {
+        setAlertsMuted(target, action)
+      }
+
+      SessionManagementAction.Archive, SessionManagementAction.Unarchive -> {
+        patch(target, action) { it.archivePatch(action == SessionManagementAction.Archive) }
+      }
     }
   }
 
@@ -313,7 +422,6 @@ internal class SessionManagementState(
     target: SessionManagementTarget,
     wakeAtMs: Long,
   ) {
-    close()
     patch(target, SessionManagementAction.Snooze) { it.snoozePatch(wakeAtMs) }
   }
 
@@ -323,17 +431,17 @@ internal class SessionManagementState(
   }
 
   private fun open(next: SessionManagementSurface?) {
-    surface = next?.takeIf { current(it.target) != null }
+    close()
+    requested = next?.takeIf { current(it.target) != null && (it !is SessionManagementSurface.Sheet || sheet.open()) }
   }
 
-  private fun target(session: ChatSessionEntry): SessionManagementTarget? {
+  private fun target(
+    session: ChatSessionEntry,
+    alertScope: ChatNotificationScope? = viewModel.chatNotificationSettings.value?.scope,
+  ): SessionManagementTarget? {
     val frame = rendered()
     val binding = viewModel.captureSessionMutationBinding(session, frame.gatewayStableId, frame.connectionRevision, frame.selection) ?: return null
-    val notificationScope =
-      viewModel.chatNotificationSettings.value
-        ?.scope
-        ?.takeIf { it.gatewayStableId == binding.gatewayStableId }
-    return SessionManagementTarget(session.key, session.ownerAgentId, session.sessionId, binding, notificationScope)
+    return SessionManagementTarget(session.key, session.ownerAgentId, session.sessionId, binding, alertScope?.takeIf { it.gatewayStableId == binding.gatewayStableId })
   }
 
   private fun setAlertsMuted(
@@ -389,7 +497,12 @@ internal fun rememberSessionManagement(
   val rendered = SessionManagementRows(rows, gatewayStableId, connectionRevision, selection)
   val currentRendered by rememberUpdatedState(rendered)
   val currentMoveToFolder by rememberUpdatedState(onMoveToFolder)
-  val state = remember(viewModel) { SessionManagementState(viewModel, rendered = { currentRendered }, moveToFolder = { currentMoveToFolder }) }
+  val offersFolders by rememberUpdatedState(onMoveToFolder != null)
+  val sheet = rememberClawSheetController()
+  val state =
+    remember(viewModel, sheet) {
+      SessionManagementState(viewModel, sheet, rendered = { currentRendered }, moveToFolder = { currentMoveToFolder }, offersFolders = { offersFolders })
+    }
   LaunchedEffect(state, rendered, connected, handoff, operatorScopes, ownerAgentId, defaultAgentId) { state.closeIfStale() }
   return state
 }
@@ -401,22 +514,16 @@ internal fun SessionActionsButton(
   anchor: String,
   title: String,
   enabled: Boolean,
-  palette: SidebarPalette,
 ) {
   val menu = (state.surface as? SessionManagementSurface.Menu)?.takeIf { it.anchor == anchor }
-  Box {
-    ClawCircleIconButton(
-      icon = ClawIcons.MoreHorizontal,
-      contentDescription = nativeString("Actions for \$title", title),
-      onClick = { state.openMenu(session, anchor) },
-      enabled = enabled,
-    )
-    if (menu != null) {
-      AppDropdownMenu(expanded = true, onDismissRequest = state::closeMenu, containerColor = palette.elevated) {
-        SessionManagementMenuItems(state, menu.target)
-      }
-    }
-  }
+  ClawCircleIconButton(
+    icon = ClawIcons.MoreHorizontal,
+    contentDescription = nativeString("Actions for \$title", title),
+    onClick = { state.openMenu(session, anchor) },
+    enabled = enabled,
+  )
+  // Drawn by the tapped occurrence, so its sheet goes when that row does.
+  if (menu != null) SessionManagementSheet(state, menu.target, title)
 }
 
 @Composable
@@ -427,10 +534,7 @@ internal fun SessionManagementDialogs(
     null, is SessionManagementSurface.Menu -> {}
 
     is SessionManagementSurface.Manage -> {
-      val session = state.current(surface.target) ?: return
-      SessionChoiceDialog(title = sessionPresentationTitle(session) { nativeString("Main thread") }, onDismiss = state::close) {
-        SessionManagementMenuItems(state, surface.target)
-      }
+      SessionManagementSheet(state, surface.target)
     }
 
     is SessionManagementSurface.Rename -> {
@@ -446,11 +550,7 @@ internal fun SessionManagementDialogs(
     }
 
     is SessionManagementSurface.Snooze -> {
-      SessionChoiceDialog(title = nativeString("Snooze"), onDismiss = state::close) {
-        surface.presets.forEach { preset ->
-          SessionMenuItem(preset.actionLabel()) { state.snooze(surface.target, preset.wakeAtMs) }
-        }
-      }
+      SessionSnoozeSheet(state.sheet, surface.presets) { state.snooze(surface.target, it) }
     }
 
     is SessionManagementSurface.Delete -> {
@@ -465,28 +565,31 @@ internal fun SessionManagementDialogs(
 }
 
 @Composable
-private fun SessionManagementMenuItems(
+private fun SessionManagementSheet(
   state: SessionManagementState,
   target: SessionManagementTarget,
+  title: String? = null,
 ) {
   val session = state.current(target) ?: return
   val alertsMuted = target.alertsMuted(session, state.notificationSettings())
-  sessionManagementItems(session, state.pinAccess(), System.currentTimeMillis(), alertsMuted, state.canMoveToFolder).forEach { item ->
-    SessionMenuItem(item.label, enabled = item.enabled) { state.select(target, item.action) }
-  }
+  val items = sessionManagementItems(session, state.pinAccess(), System.currentTimeMillis(), alertsMuted, state.canMoveToFolder)
+  ClawActionSheet(
+    controller = state.sheet,
+    title = title ?: sessionPresentationTitle(session) { nativeString("Main thread") },
+    subtitle = session.category?.trim()?.takeIf(String::isNotEmpty),
+    groups = sessionManagementSheetGroups(items) { state.select(target, it) },
+  )
 }
 
 @Composable
-private fun SessionChoiceDialog(
-  title: String,
-  onDismiss: () -> Unit,
-  choices: @Composable () -> Unit,
+internal fun SessionSnoozeSheet(
+  sheet: ClawSheetController,
+  presets: List<SessionSnooze.Preset>,
+  onSnooze: (Long) -> Unit,
 ) {
-  AppAlertDialog(
-    onDismissRequest = onDismiss,
-    containerColor = ClawTheme.colors.surfaceRaised,
-    title = { Text(title, style = ClawTheme.type.section, color = ClawTheme.colors.text) },
-    text = { Column(Modifier.verticalScroll(rememberScrollState())) { choices() } },
-    confirmButton = { TextButton(onClick = onDismiss) { Text(nativeString("Cancel")) } },
+  ClawActionSheet(
+    controller = sheet,
+    title = nativeString("Snooze"),
+    groups = listOf(presets.map { preset -> ClawSheetAction(preset.actionLabel(), ClawIcons.Clock) { onSnooze(preset.wakeAtMs) } }),
   )
 }

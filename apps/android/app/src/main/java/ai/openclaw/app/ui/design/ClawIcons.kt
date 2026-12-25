@@ -315,6 +315,42 @@ internal object ClawIcons {
     "M20 3v4M22 5h-4M4 17v2M5 18H3",
   )
 
+  val ArchiveRestore: ImageVector by outline(
+    "ArchiveRestore",
+    "M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z",
+    "M4 8v11a2 2 0 0 0 2 2h2M20 8v11a2 2 0 0 1-2 2h-2M9 15l3-3 3 3M12 12v9",
+  )
+
+  val Reply: ImageVector by outline("Reply", "M20 18v-2a4 4 0 0 0-4-4H4M9 17l-5-5 5-5", autoMirror = true)
+
+  val Share: ImageVector by outline("Share", "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13")
+
+  val Refresh: ImageVector by outline("RotateCw", "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5")
+
+  val History: ImageVector by outline("History", "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2")
+
+  val Fork: ImageVector by outline(
+    "GitBranch",
+    "M6 3v12M18 9a9 9 0 0 1-9 9",
+    "M21 6a3 3 0 1 0-6 0a3 3 0 1 0 6 0Z",
+    "M9 18a3 3 0 1 0-6 0a3 3 0 1 0 6 0Z",
+  )
+
+  val SelectText: ImageVector by outline(
+    "TextCursor",
+    "M17 22h-1a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4h1M7 22h1a4 4 0 0 0 4-4v-1M7 2h1a4 4 0 0 1 4 4v1",
+  )
+
+  val Smile: ImageVector by outline(
+    "Smile",
+    "M22 12a10 10 0 1 0-20 0a10 10 0 1 0 20 0Z",
+    "M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01",
+  )
+
+  val Stop: ImageVector by outline("Square", "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z")
+
+  val Compact: ImageVector by outline("Minimize2", "M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7")
+
   val Bell: ImageVector get() = Notifications
 
   val GatewaySignal: ImageVector get() = Gateway

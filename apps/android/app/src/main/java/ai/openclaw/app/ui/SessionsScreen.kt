@@ -10,6 +10,7 @@ import ai.openclaw.app.chat.SessionSnooze
 import ai.openclaw.app.chat.isSessionRunActive
 import ai.openclaw.app.chat.mergeSessionRosterPages
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawActionSheet
 import ai.openclaw.app.ui.design.ClawCircleIconButton
 import ai.openclaw.app.ui.design.ClawDisabledAlpha
 import ai.openclaw.app.ui.design.ClawEmptyState
@@ -18,16 +19,20 @@ import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawLoadingState
 import ai.openclaw.app.ui.design.ClawPillFrame
 import ai.openclaw.app.ui.design.ClawPrimaryButton
+import ai.openclaw.app.ui.design.ClawRowAction
 import ai.openclaw.app.ui.design.ClawScaffold
 import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawSessionRow
 import ai.openclaw.app.ui.design.ClawSessionRowState
+import ai.openclaw.app.ui.design.ClawSheetAction
+import ai.openclaw.app.ui.design.ClawSheetRequests
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ClawTopBar
 import ai.openclaw.app.ui.design.ClawTopBarTitleAlignment
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.hairlineStrongOn
+import ai.openclaw.app.ui.design.rememberClawSheetRequests
 import ai.openclaw.app.ui.design.rowBackground
 import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.design.sessionColorNames
@@ -71,7 +76,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -136,6 +140,7 @@ internal fun SessionsScreen(
   val options by viewModel.sessionViewOptions.collectAsState()
   val filter = options.status
   val folders = sessionFolderActions(viewModel, onOpenChat)
+  val threadSheets = rememberClawSheetRequests<ThreadSheet>()
   val sessionCreating by viewModel.chatSessionCreating.collectAsState()
   var searchText by rememberSaveable { mutableStateOf("") }
   var searchVisible by rememberSaveable { mutableStateOf(false) }
@@ -422,6 +427,7 @@ internal fun SessionsScreen(
                         collapsedSessionKeys + session.key
                       }
                   },
+                  sheets = threadSheets,
                   viewModel = viewModel,
                   coroutineScope = coroutineScope,
                   onOpenChat = onOpenChat,
@@ -525,6 +531,7 @@ private fun SessionRow(
   pinAccess: PersonalSessionPinAccess,
   expanded: Boolean,
   onToggleExpanded: () -> Unit,
+  sheets: ClawSheetRequests<ThreadSheet>,
   viewModel: MainViewModel,
   coroutineScope: CoroutineScope,
   onOpenChat: () -> Unit,
@@ -545,24 +552,70 @@ private fun SessionRow(
       compact = compact,
     )
   val indent = threadIndent * entry.depth.coerceAtMost(3)
-  var menuExpanded by remember { mutableStateOf(false) }
-  var submenu by remember { mutableStateOf<SessionRowSubmenu?>(null) }
-  val selectedColor = session.color.takeIf { it in sessionColorNames }
   val canChangeArchived = !session.sessionId.isNullOrBlank()
-  val snoozePresets = remember(menuExpanded, submenu) { SessionSnooze.presets(System.currentTimeMillis()) }
 
-  fun dismissMenu() {
-    menuExpanded = false
-    submenu = null
+  fun open(page: ThreadSheetPage) = sheets.show(ThreadSheet(session.key, session.sessionId, page))
+
+  fun patch(patch: ChatSessionPatch) {
+    coroutineScope.launch { viewModel.patchChatSession(patch) }
   }
 
-  fun setSnooze(wakeAtMs: Long?) {
-    coroutineScope.launch { viewModel.patchChatSession(session.snoozePatch(wakeAtMs)) }
+  fun fork() {
+    coroutineScope.launch {
+      val newKey = viewModel.forkChatSession(session.key, session.ownerAgentId, fromLastCompleted = session.hasActiveRun == true)
+      if (newKey != null) {
+        viewModel.switchChatSession(newKey, session.ownerAgentId)
+        onOpenChat()
+      }
+    }
   }
-
-  fun setArchived(archived: Boolean) {
-    coroutineScope.launch { viewModel.patchChatSession(session.archivePatch(archived)) }
-  }
+  val color = ClawSheetAction(nativeString("Color"), ClawIcons.Appearance) { open(ThreadSheetPage.Color) }
+  val actions =
+    if (session.archived == true) {
+      listOf(
+        listOf(color),
+        buildList {
+          if (canChangeArchived) add(ClawSheetAction(nativeString("Unarchive"), ClawIcons.ArchiveRestore) { patch(session.archivePatch(false)) })
+          add(ClawSheetAction(nativeString("Delete…"), ClawIcons.Trash, destructive = true, onAction = onDelete))
+        },
+      )
+    } else {
+      val nextPinned = pinAccess.nextSessionPin(session, nowMs)
+      listOf(
+        buildList {
+          add(
+            ClawSheetAction(pinAccess.sessionPinLabel(session, nextPinned), if (nextPinned == false) ClawIcons.PinOff else ClawIcons.Pin, enabled = nextPinned != null) {
+              if (nextPinned != null) patch(ChatSessionPatch(key = session.key, ownerAgentId = session.ownerAgentId, pinned = nextPinned))
+            },
+          )
+          if (canSnoozeSession(session)) {
+            add(
+              if (session.isSnoozed(nowMs)) {
+                ClawSheetAction(sessionWakeActionLabel(session, nowMs), ClawIcons.Clock) { patch(session.snoozePatch(null)) }
+              } else {
+                ClawSheetAction(nativeString("Snooze"), ClawIcons.Clock) { open(ThreadSheetPage.Snooze) }
+              },
+            )
+          }
+          add(
+            ClawSheetAction(if (session.unread == true) nativeString("Mark as read") else nativeString("Mark as unread"), ClawIcons.Mail) {
+              patch(ChatSessionPatch(key = session.key, ownerAgentId = session.ownerAgentId, unread = session.unread != true))
+            },
+          )
+        },
+        buildList {
+          add(ClawSheetAction(nativeString("Rename…"), ClawIcons.Pencil, onAction = onRename))
+          add(ClawSheetAction(nativeString("Move to folder"), ClawIcons.Folder, onAction = onMove))
+          add(color)
+          if (session.modelSelectionLocked != true) {
+            add(ClawSheetAction(nativeString(if (session.hasActiveRun == true) "Fork from last completed message" else "Fork"), ClawIcons.Fork, onAction = ::fork))
+          }
+        },
+        // Delete is archive-gated: the bounded operator session lacks operator.admin, and the
+        // Gateway only grants write-scope deletes for archived sessions, which do offer it.
+        if (canChangeArchived) listOf(ClawSheetAction(nativeString("Archive"), ClawIcons.Archive) { patch(session.archivePatch(true)) }) else emptyList(),
+      )
+    }
 
   Box {
     ClawSessionRow(
@@ -572,11 +625,9 @@ private fun SessionRow(
         viewModel.switchChatSession(session.key, session.ownerAgentId)
         onOpenChat()
       },
-      onLongClick = {
-        submenu = null
-        menuExpanded = true
-      },
+      onLongClick = { open(ThreadSheetPage.Actions) },
       longClickLabel = nativeString("Chat actions"),
+      accessibilityActions = actions.flatten().filter { it.enabled }.map { ClawRowAction(it.label, it.onAction) },
       startInset = if (entry.hasChildren) indent + threadIndent else indent,
     )
     Box(Modifier.matchParentSize().padding(start = ClawTheme.spacing.xs + indent).sessionColorStripe(colors.sessionColor(session.color)))
@@ -599,129 +650,52 @@ private fun SessionRow(
         )
       }
     }
-    AppDropdownMenu(
-      expanded = menuExpanded,
-      onDismissRequest = ::dismissMenu,
-    ) {
-      if (submenu == null) {
-        SessionMenuItem(nativeString("Color")) { submenu = SessionRowSubmenu.Color }
+    when (sheets.shown?.takeIf { it.key == session.key && it.sessionId == session.sessionId }?.page) {
+      ThreadSheetPage.Actions -> {
+        ClawActionSheet(
+          controller = sheets.controller,
+          title = state.title,
+          subtitle = session.category?.trim()?.takeIf(String::isNotEmpty),
+          groups = actions,
+        )
       }
-      if (submenu == SessionRowSubmenu.Color) {
-        SessionMenuItem(nativeString("← Back")) { submenu = null }
-        (listOf(null) + sessionColorNames).forEach { name ->
-          DropdownMenuItem(
-            text = { Text(sessionColorLabel(name), style = ClawTheme.type.body) },
-            leadingIcon = {
-              ClawTheme.colors.sessionColor(name)?.let { color ->
-                Box(modifier = Modifier.size(16.dp).background(color, CircleShape))
-              }
-            },
-            trailingIcon = {
-              if (selectedColor == name) ClawIcon(ClawIcons.Check, contentDescription = nativeString("Selected"))
-            },
-            onClick = {
-              dismissMenu()
-              coroutineScope.launch {
-                viewModel.patchChatSession(
-                  ChatSessionPatch(
-                    key = session.key,
-                    ownerAgentId = session.ownerAgentId,
-                    color = name,
-                    clearColor = name == null,
-                  ),
-                )
-              }
-            },
-          )
-        }
-      } else if (submenu == SessionRowSubmenu.Snooze) {
-        SessionMenuItem(nativeString("← Back")) { submenu = null }
-        snoozePresets.forEach { preset ->
-          SessionMenuItem(preset.actionLabel()) {
-            dismissMenu()
-            setSnooze(preset.wakeAtMs)
-          }
-        }
-      } else if (session.archived == true) {
-        if (canChangeArchived) {
-          SessionMenuItem(nativeString("Unarchive")) {
-            menuExpanded = false
-            setArchived(false)
-          }
-        }
-        SessionMenuItem(nativeString("Delete…")) {
-          menuExpanded = false
-          onDelete()
-        }
-      } else {
-        val nextPinned = pinAccess.nextSessionPin(session, nowMs)
-        SessionMenuItem(pinAccess.sessionPinLabel(session, nextPinned), enabled = nextPinned != null) {
-          if (nextPinned == null) return@SessionMenuItem
-          menuExpanded = false
-          coroutineScope.launch {
-            viewModel.patchChatSession(ChatSessionPatch(key = session.key, ownerAgentId = session.ownerAgentId, pinned = nextPinned))
-          }
-        }
-        if (canSnoozeSession(session)) {
-          if (session.isSnoozed(nowMs)) {
-            SessionMenuItem(sessionWakeActionLabel(session, nowMs)) {
-              menuExpanded = false
-              setSnooze(null)
-            }
-          } else {
-            SessionMenuItem(nativeString("Snooze")) { submenu = SessionRowSubmenu.Snooze }
-          }
-        }
-        SessionMenuItem(if (session.unread == true) nativeString("Mark as read") else nativeString("Mark as unread")) {
-          menuExpanded = false
-          coroutineScope.launch {
-            viewModel.patchChatSession(ChatSessionPatch(key = session.key, ownerAgentId = session.ownerAgentId, unread = session.unread != true))
-          }
-        }
-        SessionMenuItem(nativeString("Rename…")) {
-          menuExpanded = false
-          onRename()
-        }
-        if (session.modelSelectionLocked != true) {
-          SessionMenuItem(
-            nativeString(
-              if (session.hasActiveRun == true) "Fork from last completed message" else "Fork",
+
+      ThreadSheetPage.Color -> {
+        val selectedColor = session.color.takeIf { it in sessionColorNames }
+        ClawActionSheet(
+          controller = sheets.controller,
+          title = nativeString("Color"),
+          groups =
+            listOf(
+              (listOf(null) + sessionColorNames).map { name ->
+                ClawSheetAction(
+                  label = sessionColorLabel(name),
+                  selected = selectedColor == name,
+                  leading = { Box(Modifier.size(ClawTheme.spacing.iconV3).background(ClawTheme.colors.sessionColor(name) ?: Color.Transparent, CircleShape)) },
+                ) { patch(ChatSessionPatch(key = session.key, ownerAgentId = session.ownerAgentId, color = name, clearColor = name == null)) }
+              },
             ),
-          ) {
-            menuExpanded = false
-            coroutineScope.launch {
-              val newKey =
-                viewModel.forkChatSession(
-                  session.key,
-                  session.ownerAgentId,
-                  fromLastCompleted = session.hasActiveRun == true,
-                )
-              if (newKey != null) {
-                viewModel.switchChatSession(newKey, session.ownerAgentId)
-                onOpenChat()
-              }
-            }
-          }
-        }
-        SessionMenuItem(nativeString("Move to folder")) {
-          dismissMenu()
-          onMove()
-        }
-        if (canChangeArchived) {
-          SessionMenuItem(nativeString("Archive")) {
-            menuExpanded = false
-            setArchived(true)
-          }
-        }
-        // Delete is archive-gated: the bounded operator session lacks
-        // operator.admin, and the gateway only grants write-scope deletes
-        // for archived sessions. Archived rows keep the Delete item.
+        )
       }
+
+      ThreadSheetPage.Snooze -> {
+        val presets = remember { SessionSnooze.presets(System.currentTimeMillis()) }
+        SessionSnoozeSheet(sheets.controller, presets) { patch(session.snoozePatch(it)) }
+      }
+
+      null -> {}
     }
   }
 }
 
-private enum class SessionRowSubmenu { Color, Snooze }
+private enum class ThreadSheetPage { Actions, Color, Snooze }
+
+/** The thread a sheet was opened for. A reused key with another session does not inherit it. */
+private data class ThreadSheet(
+  val key: String,
+  val sessionId: String?,
+  val page: ThreadSheetPage,
+)
 
 /**
  * Everything that decides what the list shows and how tall each row is. A touched list keeps the last one whole:
@@ -933,19 +907,6 @@ private fun sessionColorLabel(name: String?): String =
     "cyan" -> nativeString("Cyan")
     else -> nativeString("Default")
   }
-
-@Composable
-internal fun SessionMenuItem(
-  text: String,
-  enabled: Boolean = true,
-  onClick: () -> Unit,
-) {
-  DropdownMenuItem(
-    text = { Text(text, style = ClawTheme.type.body) },
-    enabled = enabled,
-    onClick = onClick,
-  )
-}
 
 @Composable
 internal fun SessionTextDialog(

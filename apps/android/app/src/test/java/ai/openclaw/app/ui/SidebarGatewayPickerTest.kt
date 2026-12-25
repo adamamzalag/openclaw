@@ -26,6 +26,7 @@ import ai.openclaw.app.ui.chat.ChatScreen
 import ai.openclaw.app.ui.chat.PendingAttachment
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.design.clawColorsForTheme
+import ai.openclaw.app.ui.design.rowBackground
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -533,23 +534,22 @@ class SidebarGatewayPickerTest {
           }
           composeRule.waitForIdle()
           val systemDark = app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-          val palette = sidebarPalette(clawColorsForTheme(dark = mode.isDark(systemDark), family = family, accentArgb = accent))
+          val colors = clawColorsForTheme(dark = mode.isDark(systemDark), family = family, accentArgb = accent)
+          val palette = sidebarPalette(colors)
           val sheet = composeRule.onNodeWithTag("gateway-picker-sheet").captureToImage().toPixelMap()
           val row = gatewayItem(alpha).captureToImage().toPixelMap()
-          val navigation =
-            composeRule
-              .onNodeWithText("Home")
-              .assertIsSelected()
-              .captureToImage()
-              .toPixelMap()
           val sidebar = composeRule.onNodeWithTag("gateway-proof").captureToImage().toPixelMap()
           if (family == AppearanceThemeFamily.Crt || family == AppearanceThemeFamily.Claw) {
             capture("palette-$family-$mode-${accent != null}", popup = true)
           }
-          assertEquals("Sheet background must match sidebar: $family/$mode/$accent", palette.background.toArgb(), sheet[0, 0].toArgb())
+          assertEquals("Sheet background must match the other sheets: $family/$mode/$accent", colors.surfaceRaised.toArgb(), sheet[0, 0].toArgb())
           assertEquals("Sidebar background remains canonical: $family/$mode/$accent", palette.background.toArgb(), sidebar[0, sidebar.height / 2].toArgb())
-          // Compare actual rasterized owners, not float compositing against 8-bit pixels.
-          assertEquals("Selected gateway must match sidebar selection: $family/$mode/$accent", navigation[navigation.width / 2, 4].toArgb(), row[row.width / 2, 4].toArgb())
+          val selection = colors.rowBackground(colors.surfaceRaised, selected = true)
+          val painted = row[row.width / 2, 4]
+          // Blending into 8-bit pixels can round one step away from the float result.
+          for ((expected, actual) in listOf(selection.red to painted.red, selection.green to painted.green, selection.blue to painted.blue)) {
+            assertEquals("Selected gateway must use the shared selection fill: $family/$mode/$accent", expected, actual, 1.5f / 255f)
+          }
           gatewayItem(alpha).assertIsSelected()
           assertEquals(windows, WindowInspector.getGlobalWindowViews().filter { it.isAttachedToWindow })
         }

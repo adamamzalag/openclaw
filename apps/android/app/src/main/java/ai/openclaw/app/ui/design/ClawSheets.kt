@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Stable
@@ -72,10 +74,16 @@ internal class ClawSheetController(
 ) {
   internal var opening by mutableStateOf<FoldAwareSheetState?>(null)
     private set
-  private var features = WindowDisplayFeatureSnapshot()
+  private var features by mutableStateOf(WindowDisplayFeatureSnapshot())
 
   val isOpen: Boolean
     get() = opening != null
+
+  /** For a sheet mounted only while it is wanted, which has to hear about the window's folds first. */
+  suspend fun openWhenReady(): Boolean {
+    snapshotFlow { features.ready }.first { it }
+    return open()
+  }
 
   fun open(): Boolean {
     if (opening != null) return true
@@ -117,6 +125,28 @@ internal fun rememberClawSheetController(): ClawSheetController {
     onDispose { controller.close() }
   }
   return controller
+}
+
+/** One sheet shared by everything that can ask for it. [shown] is the latest request while its sheet is open. */
+@Stable
+internal class ClawSheetRequests<T : Any>(
+  val controller: ClawSheetController,
+) {
+  private var requested by mutableStateOf<T?>(null)
+
+  val shown: T?
+    get() = requested?.takeIf { controller.isOpen }
+
+  fun show(next: T) {
+    controller.close()
+    requested = next.takeIf { controller.open() }
+  }
+}
+
+@Composable
+internal fun <T : Any> rememberClawSheetRequests(): ClawSheetRequests<T> {
+  val controller = rememberClawSheetController()
+  return remember(controller) { ClawSheetRequests(controller) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -184,14 +214,7 @@ internal fun ClawSheetContainer(
         modifier = modifier.foldAwareSheet(geometry),
         shape = RoundedCornerShape(topStart = ClawTheme.radii.sheetV3, topEnd = ClawTheme.radii.sheetV3),
         scrimColor = colors.sheetScrim,
-        dragHandle = {
-          Box(
-            Modifier
-              .padding(vertical = 11.dp)
-              .size(width = 32.dp, height = 4.dp)
-              .background(colors.hairlineStrongOn(colors.surfaceRaised), CircleShape),
-          )
-        },
+        dragHandle = { ClawSheetHandle() },
       ) {
         if (scrollable) {
           Column(
@@ -224,6 +247,16 @@ internal fun ClawSheetContainer(
       }
     }
   }
+}
+
+@Composable
+internal fun ClawSheetHandle(modifier: Modifier = Modifier) {
+  Box(
+    modifier
+      .padding(vertical = 11.dp)
+      .size(width = 32.dp, height = 4.dp)
+      .background(ClawTheme.colors.hairlineStrongOn(ClawTheme.colors.surfaceRaised), CircleShape),
+  )
 }
 
 @Composable
@@ -434,10 +467,15 @@ private fun FilterChip(
 @Immutable
 internal data class ClawSheetAction(
   val label: String,
-  val icon: ImageVector,
+  val icon: ImageVector? = null,
   val detail: String? = null,
   val enabled: Boolean = true,
+  /** Red. Only for what cannot be undone, which asks for confirmation before it happens. */
   val destructive: Boolean = false,
+  /** Null for an action; otherwise this row is one choice of a set. */
+  val selected: Boolean? = null,
+  /** Drawn instead of [icon], for an avatar or a colour. */
+  val leading: (@Composable () -> Unit)? = null,
   val onAction: () -> Unit,
 )
 
@@ -450,18 +488,36 @@ internal fun ClawActionSheet(
   subtitle: String? = null,
 ) {
   ClawSheetContainer(controller = controller, modifier = modifier, title = title, subtitle = subtitle) { sheet ->
-    groups.filter { it.isNotEmpty() }.forEachIndexed { index, actions ->
-      if (index > 0) {
-        HorizontalDivider(
-          modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-          thickness = 1.dp,
-          color = ClawTheme.colors.hairlineOn(ClawTheme.colors.surfaceRaised),
+    ClawSheetActions(sheet, groups)
+  }
+}
+
+@Composable
+internal fun ClawSheetActions(
+  sheet: ClawSheetScope,
+  groups: List<List<ClawSheetAction>>,
+) {
+  // The chosen action can change these rows, so they hold still while the sheet slides away.
+  var chosenFrom by remember { mutableStateOf<List<List<ClawSheetAction>>?>(null) }
+  (chosenFrom ?: groups).filter { it.isNotEmpty() }.forEachIndexed { index, actions ->
+    if (index > 0) {
+      HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+        thickness = 1.dp,
+        color = ClawTheme.colors.hairlineOn(ClawTheme.colors.surfaceRaised),
+      )
+    }
+    actions.forEach { action ->
+      key(action.label) {
+        ActionRow(
+          action = action,
+          onClick = {
+            sheet.finish {
+              chosenFrom = groups
+              action.onAction()
+            }
+          },
         )
-      }
-      actions.forEach { action ->
-        key(action.label) {
-          ActionRow(action = action, onClick = { sheet.finish(action.onAction) })
-        }
       }
     }
   }
@@ -479,18 +535,27 @@ private fun ActionRow(
         .fillMaxWidth()
         .padding(horizontal = ClawTheme.spacing.xxs)
         .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
-        .clickable(enabled = action.enabled, role = Role.Button, onClick = onClick)
-        .heightIn(min = ClawTheme.spacing.row)
+        .then(
+          if (action.selected == null) {
+            Modifier.clickable(enabled = action.enabled, role = Role.Button, onClick = onClick)
+          } else {
+            Modifier.selectable(selected = action.selected, enabled = action.enabled, role = Role.RadioButton, onClick = onClick)
+          },
+        ).heightIn(min = ClawTheme.spacing.row)
         .alpha(if (action.enabled) 1f else ClawDisabledAlpha)
         .padding(horizontal = ClawTheme.spacing.xs, vertical = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.sm),
   ) {
-    ClawIcon(
-      icon = action.icon,
-      contentDescription = null,
-      tint = if (action.destructive) colors.danger else colors.textMuted,
-    )
+    if (action.leading != null) {
+      action.leading.invoke()
+    } else if (action.icon != null) {
+      ClawIcon(
+        icon = action.icon,
+        contentDescription = null,
+        tint = if (action.destructive) colors.danger else colors.textMuted,
+      )
+    }
     Column(modifier = Modifier.weight(1f)) {
       Text(
         text = action.label,
@@ -501,5 +566,6 @@ private fun ActionRow(
         Text(text = action.detail, style = ClawTheme.type.rowCaption, color = colors.captionColor)
       }
     }
+    if (action.selected == true) ClawIcon(ClawIcons.Check, contentDescription = null, tint = colors.text)
   }
 }

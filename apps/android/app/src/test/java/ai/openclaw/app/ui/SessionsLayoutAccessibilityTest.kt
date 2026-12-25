@@ -3,10 +3,12 @@ package ai.openclaw.app.ui
 import ai.openclaw.app.chat.ChatController
 import ai.openclaw.app.ui.sessions.SessionViewOptions
 import android.view.inspector.WindowInspector
+import androidx.activity.ComponentDialog
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assert
@@ -17,15 +19,20 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -41,6 +48,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -209,6 +217,44 @@ class SessionsLayoutAccessibilityTest : ThreadsScreenTestBase() {
       composeRule.onNodeWithContentDescription("Expand child sessions").performClick()
       composeRule.onNodeWithText("Child helper").assertIsDisplayed()
     }
+
+  @Test
+  fun holdingAThreadOpensTheSheetTalkBackAlsoOffers() {
+    var opened = 0
+    withThreads(onOpenChat = { opened++ }) { _, model, runtime ->
+      rosterPublisher(model, runtime)(
+        """{"key":"agent:main:node-screenshot","agentId":"main","label":"Calm chat","updatedAt":2,"sessionId":"calm-1"},
+          {"key":"agent:main:other","agentId":"main","label":"Other chat","updatedAt":1,"sessionId":"other-1"}""",
+      )
+
+      fun row(title: String) = composeRule.onNode(hasText(title) and hasClickAction() and !hasAnyAncestor(isDialog()))
+
+      fun actions(title: String) =
+        row(title)
+          .fetchSemanticsNode()
+          .config
+          .getOrNull(SemanticsActions.CustomActions)
+          .orEmpty()
+      row("Calm chat").performTouchInput { longClick() }
+      composeRule.onNode(isDialog()).assertIsDisplayed()
+      for (action in actions("Calm chat")) composeRule.onNode(hasText(action.label) and hasAnyAncestor(isDialog())).performScrollTo().assertIsDisplayed()
+      val labels = actions("Calm chat").map { it.label }
+      assertEquals(listOf("Snooze", "Mark as unread", "Rename…", "Move to folder", "Color", "Fork", "Archive"), labels - "Pin")
+
+      // Colour is a second sheet in place of the first, never on top of it.
+      composeRule.onNodeWithText("Color").performScrollTo().performClick()
+      composeRule.onNode(isDialog()).assertIsDisplayed()
+      composeRule.onNodeWithText("Archive").assertDoesNotExist()
+      composeRule.onNodeWithText("Default").assertIsSelected()
+      composeRule.onNodeWithText("Blue").assertIsNotSelected()
+      composeRule.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+      composeRule.onNode(isDialog()).assertDoesNotExist()
+
+      composeRule.runOnIdle { assertTrue(actions("Other chat").single { it.label == "Rename…" }.action()) }
+      composeRule.onNode(hasText("Other chat") and hasSetTextAction()).assertIsDisplayed()
+      assertEquals("Neither route opens the thread", 0, opened)
+    }
+  }
 
   @Test
   fun touchedThreadsStayPutUntilTheListIsReleased() =

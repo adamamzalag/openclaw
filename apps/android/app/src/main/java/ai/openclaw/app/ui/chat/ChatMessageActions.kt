@@ -4,9 +4,12 @@ import ai.openclaw.app.R
 import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.AppAlertDialog
-import ai.openclaw.app.ui.AppDropdownMenu
+import ai.openclaw.app.ui.design.ClawActionSheet
 import ai.openclaw.app.ui.design.ClawIconButton
+import ai.openclaw.app.ui.design.ClawIcons
+import ai.openclaw.app.ui.design.ClawSheetAction
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.rememberClawSheetController
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -27,16 +30,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.LastPage
 import androidx.compose.material.icons.automirrored.filled.NavigateBefore
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.toArgb
@@ -44,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.flow.first
 
 internal fun chatMessagePlainText(content: List<ChatMessageContent>): String =
   content
@@ -83,81 +88,53 @@ internal fun ChatMessageActionHost(
   }
 
   val context = LocalContext.current
-  var menuExpanded by remember { mutableStateOf(false) }
+  var actionsOpen by remember { mutableStateOf(false) }
   var selectText by remember { mutableStateOf(false) }
 
   Box(
     modifier =
       modifier.combinedClickable(
         onClick = {},
-        onLongClick = { menuExpanded = true },
+        onLongClick = { actionsOpen = true },
         onLongClickLabel = nativeString("Message actions"),
       ),
   ) {
     content()
-    AppDropdownMenu(
-      expanded = menuExpanded,
-      onDismissRequest = { menuExpanded = false },
-    ) {
-      if (showSessionActions) {
-        // Rewind already returns the prompt to the composer; the leading item names that use.
-        onRewind?.let { edit ->
-          MessageActionItem(label = nativeString("Edit & resend")) {
-            edit()
-            menuExpanded = false
-          }
-        }
-        onRetry?.let { retry ->
-          MessageActionItem(label = nativeString("Retry")) {
-            retry()
-            menuExpanded = false
-          }
-        }
-      }
-      onAddReaction?.let { addReaction ->
-        MessageActionItem(label = nativeString("Add reaction")) {
-          menuExpanded = false
-          addReaction()
-        }
-      }
-      if (text.isNotBlank()) {
-        onToggleListen?.let { toggleListen ->
-          MessageActionItem(label = if (listenActive) nativeString("Stop") else nativeString("Listen")) {
-            toggleListen()
-            menuExpanded = false
-          }
-        }
-        MessageActionItem(label = nativeString("Copy")) {
-          copyChatText(context, text)
-          menuExpanded = false
-        }
-        MessageActionItem(label = nativeString("Select text")) {
-          menuExpanded = false
-          selectText = true
-        }
-        MessageActionItem(label = nativeString("Share")) {
-          shareChatMessage(context, text)
-          menuExpanded = false
-        }
-        MessageActionItem(label = nativeString("Reply")) {
-          onReply(quoteChatMessage(text))
-          menuExpanded = false
-        }
-      }
-      if (showSessionActions) {
-        onRewind?.let { rewind ->
-          MessageActionItem(label = nativeString("Rewind to here")) {
-            rewind()
-            menuExpanded = false
-          }
-        }
-        onFork?.let { fork ->
-          MessageActionItem(label = nativeString("Fork from here")) {
-            fork()
-            menuExpanded = false
-          }
-        }
-      }
+    if (actionsOpen) {
+      MessageActionSheet(
+        onClosed = { actionsOpen = false },
+        groups =
+          listOf(
+            buildList {
+              if (!showSessionActions) return@buildList
+              // Rewind already returns the prompt to the composer; the leading item names that use.
+              onRewind?.let { add(ClawSheetAction(nativeString("Edit & resend"), ClawIcons.Pencil, onAction = it)) }
+              onRetry?.let { add(ClawSheetAction(nativeString("Retry"), ClawIcons.Refresh, onAction = it)) }
+            },
+            buildList {
+              onAddReaction?.let { add(ClawSheetAction(nativeString("Add reaction"), ClawIcons.Smile, onAction = it)) }
+              if (text.isBlank()) return@buildList
+              onToggleListen?.let {
+                add(
+                  if (listenActive) {
+                    ClawSheetAction(nativeString("Stop"), ClawIcons.Stop, onAction = it)
+                  } else {
+                    ClawSheetAction(nativeString("Listen"), ClawIcons.Volume, onAction = it)
+                  },
+                )
+              }
+              add(ClawSheetAction(nativeString("Copy"), ClawIcons.Copy) { copyChatText(context, text) })
+              add(ClawSheetAction(nativeString("Select text"), ClawIcons.SelectText) { selectText = true })
+              add(ClawSheetAction(nativeString("Share"), ClawIcons.Share) { shareChatMessage(context, text) })
+              add(ClawSheetAction(nativeString("Reply"), ClawIcons.Reply) { onReply(quoteChatMessage(text)) })
+            },
+            buildList {
+              if (!showSessionActions) return@buildList
+              onRewind?.let { add(ClawSheetAction(nativeString("Rewind to here"), ClawIcons.History, onAction = it)) }
+              onFork?.let { add(ClawSheetAction(nativeString("Fork from here"), ClawIcons.Fork, onAction = it)) }
+            },
+          ),
+      )
     }
   }
 
@@ -169,6 +146,20 @@ internal fun ChatMessageActionHost(
       onDismiss = { selectText = false },
     )
   }
+}
+
+/** Mounted only while wanted, so the messages in a transcript do not each watch the window. */
+@Composable
+private fun MessageActionSheet(
+  groups: List<List<ClawSheetAction>>,
+  onClosed: () -> Unit,
+) {
+  val sheet = rememberClawSheetController()
+  LaunchedEffect(sheet) {
+    if (sheet.openWhenReady()) snapshotFlow { sheet.isOpen }.first { !it }
+    onClosed()
+  }
+  ClawActionSheet(controller = sheet, title = nativeString("Message actions"), groups = groups)
 }
 
 @Composable
@@ -229,14 +220,6 @@ internal fun ChatTextReaderDialog(
     confirmButton = { TextButton(onClick = onDismiss) { Text(dismissLabel) } },
     dismissButton = onCopy?.let { copy -> { TextButton(onClick = copy) { Text(nativeString("Copy")) } } },
   )
-}
-
-@Composable
-private fun MessageActionItem(
-  label: String,
-  onClick: () -> Unit,
-) {
-  DropdownMenuItem(text = { Text(label) }, onClick = onClick)
 }
 
 internal fun copyChatText(

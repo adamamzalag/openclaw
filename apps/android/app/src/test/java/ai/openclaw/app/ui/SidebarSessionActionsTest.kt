@@ -28,21 +28,22 @@ import ai.openclaw.app.ui.design.ClawDesignTheme
 import android.content.Context
 import android.os.Looper
 import android.provider.Settings
-import android.view.KeyEvent
-import android.view.WindowManager
-import android.view.inspector.WindowInspector
+import androidx.activity.ComponentDialog
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -53,6 +54,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -76,6 +78,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
@@ -103,6 +106,8 @@ class SidebarSessionActionsTest {
   private lateinit var prefs: SecurePrefs
   private var previousScale: String? = null
 
+  /** The sheet of a chat's actions, which always offers one of these two. */
+  private val actionSheet = isDialog() and hasAnyDescendant(hasText("Archive") or hasText("Unarchive"))
   private val destinations = mutableListOf<SidebarDestination>()
   private var chatOpened = 0
   private var folderMethods = emptySet<String>()
@@ -282,7 +287,7 @@ class SidebarSessionActionsTest {
       assertEquals("$title is listed in Recent and in Work", 2, buttons.fetchSemanticsNodes().size)
       for (occurrence in 0..1) {
         buttons[occurrence].performScrollTo().performClick()
-        assertEquals("$title, occurrence $occurrence", 1, composeRule.onAllNodes(isPopup()).fetchSemanticsNodes().size)
+        assertEquals("$title, occurrence $occurrence", 1, composeRule.onAllNodes(actionSheet).fetchSemanticsNodes().size)
         choose("Mark as unread")
         assertRequest("""{"key":"${session.key}","agentId":"main","expectedSessionId":"${session.sessionId}","unread":true}""")
       }
@@ -349,7 +354,7 @@ class SidebarSessionActionsTest {
       confirmBeforeTheNextFrame("Mute alerts") {
         runtimeFlow<ChatNotificationSettings?>("chatNotificationSettingsState").value = ChatNotificationSettings(replacement, ChatNotificationPreferences())
       }
-      composeRule.onNode(isPopup()).assertDoesNotExist()
+      composeRule.onNode(actionSheet).assertDoesNotExist()
       assertEquals(emptySet<String>(), mutedKeys(scope))
       assertEquals(emptySet<String>(), mutedKeys(replacement))
     }
@@ -438,10 +443,10 @@ class SidebarSessionActionsTest {
   fun aRenderedRowTheRosterHasReplacedCannotBeManaged() {
     composeRule.runOnIdle { publishRoster(release.copy(sessionId = "release-2")) }
     composeRule.onNodeWithContentDescription("Actions for Release planning").performScrollTo().performClick()
-    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.onNode(actionSheet).assertDoesNotExist()
     composeRule.runOnIdle { publishRoster(release.copy(ownerAgentId = "other")) }
     composeRule.onNodeWithContentDescription("Actions for Release planning").performClick()
-    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.onNode(actionSheet).assertDoesNotExist()
     composeRule.runOnIdle { publishRoster(release) }
     openMenu()
     assertTrue(requests.isEmpty())
@@ -472,7 +477,7 @@ class SidebarSessionActionsTest {
       openMenu()
       composeRule.runOnIdle { change() }
       composeRule.waitForIdle()
-      assertEquals("$name must close the menu", 0, composeRule.onAllNodes(isPopup()).fetchSemanticsNodes().size)
+      assertEquals("$name must close the menu", 0, composeRule.onAllNodes(actionSheet).fetchSemanticsNodes().size)
       composeRule.runOnIdle {
         sessions.value = listOf(release, notes)
         runtimeFlow<GatewayConnectionHandoff>("gatewayConnectionHandoffState").value = GatewayConnectionHandoff()
@@ -505,22 +510,15 @@ class SidebarSessionActionsTest {
       composeRule.mainClock.autoAdvance = true
       composeRule.waitForIdle()
       assertTrue(requests.isEmpty())
-      composeRule.onNode(isPopup()).assertDoesNotExist()
+      composeRule.onNode(actionSheet).assertDoesNotExist()
     }
   }
 
   @Test
   fun backDismissesOnlyTheMenu() {
     openMenu()
-    composeRule.runOnIdle {
-      val popup =
-        WindowInspector.getGlobalWindowViews().single {
-          it.isAttachedToWindow && (it.layoutParams as? WindowManager.LayoutParams)?.type == WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL
-        }
-      popup.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE))
-      popup.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE))
-    }
-    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+    composeRule.onNode(actionSheet).assertDoesNotExist()
     composeRule.onNodeWithText("Release planning").assertIsDisplayed()
     assertTrue(requests.isEmpty())
   }
@@ -531,25 +529,61 @@ class SidebarSessionActionsTest {
     val bounds = button.fetchSemanticsNode().boundsInRoot
     composeRule.runOnIdle { assertTrue(bounds.width >= 48f && bounds.height >= 48f) }
     composeRule.onRoot().performTouchInput { click(Offset(bounds.left - 2.dp.toPx(), bounds.center.y)) }
-    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.onNode(actionSheet).assertDoesNotExist()
     composeRule.runOnIdle { assertEquals(listOf(release.key), selected) }
     composeRule.onRoot().performTouchInput { click(Offset(bounds.left + 2.dp.toPx(), bounds.center.y)) }
-    composeRule.onNode(isPopup()).assertIsDisplayed()
+    composeRule.onNode(actionSheet).assertIsDisplayed()
     composeRule.runOnIdle { assertEquals(listOf(release.key), selected) }
   }
 
   @Test
-  fun longPressStillDragsToPinAndNeverOpensTheMenu() {
+  fun holdingARowOpensItsActionsWithoutOpeningOrDraggingIt() {
+    // A finger is never perfectly still, so movement up to 8dp is still a hold.
+    for (wobble in listOf(0f, 8f)) {
+      composeRule.onNodeWithText("Release planning").performScrollTo().performTouchInput {
+        down(center)
+      }
+      // Only the clock turns a still finger into a hold; no pointer event marks it.
+      composeRule.mainClock.advanceTimeBy(1_000)
+      if (wobble > 0f) composeRule.onRoot().performTouchInput { moveBy(Offset(0f, -wobble.dp.toPx())) }
+      composeRule.onNode(actionSheet).assertDoesNotExist()
+      composeRule.onRoot().performTouchInput { up() }
+      composeRule.onNode(actionSheet).assertIsDisplayed()
+      choose("Mark as unread")
+      assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","unread":true}""")
+    }
+    composeRule.runOnIdle {
+      assertTrue("Holding a row must not open it", selected.isEmpty())
+      assertTrue("Holding a row must not lift it", drags.isEmpty())
+    }
+  }
+
+  @Test
+  fun movingAHeldRowPastTheSlopDragsToPinAndNeverOpensTheSheet() {
     composeRule.onNodeWithText("Release planning").performScrollTo().performTouchInput {
       down(center)
       advanceEventTime(viewConfiguration.longPressTimeoutMillis + 1L)
-      moveBy(Offset(0f, -1f))
-      moveBy(Offset(0f, -60f))
+      moveBy(Offset(0f, -8.dp.toPx()))
     }
-    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.runOnIdle { assertTrue("The drag waits for more than 8dp", drags.isEmpty()) }
+    composeRule.onRoot().performTouchInput { moveBy(Offset(0f, -1.dp.toPx())) }
+    composeRule.runOnIdle { assertEquals(listOf(true), drags) }
+    composeRule.onRoot().performTouchInput { moveBy(Offset(0f, -51.dp.toPx())) }
+    composeRule.onNode(actionSheet).assertDoesNotExist()
     composeRule.onRoot().performTouchInput { up() }
     assertRequest("""{"key":"${release.key}","agentId":"main","pinned":true}""")
-    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.onNode(actionSheet).assertDoesNotExist()
+    composeRule.runOnIdle { assertEquals(listOf(true, false), drags) }
+
+    // A drag that ends short of pinning changes nothing, and is not a hold either.
+    composeRule.onNodeWithText("Release planning").performTouchInput {
+      down(center)
+      advanceEventTime(viewConfiguration.longPressTimeoutMillis + 1L)
+      moveBy(Offset(0f, -20.dp.toPx()))
+      up()
+    }
+    composeRule.onNode(actionSheet).assertDoesNotExist()
+    assertTrue(requests.isEmpty())
 
     // Holding the button must not start the row's drag.
     drags.clear()
@@ -563,12 +597,104 @@ class SidebarSessionActionsTest {
     assertTrue(requests.isEmpty())
   }
 
+  /** A row offers alerts only for the active Gateway, which the fixture's lease calls "fixture". */
+  private fun activateFixtureGateway() {
+    composeRule.runOnIdle {
+      prefs.gatewayRegistry.upsert(GatewayRegistryEntry("fixture", GatewayRegistryEntryKind.MANUAL, "fixture"))
+      prefs.gatewayRegistry.setActive("fixture")
+    }
+    composeRule.waitForIdle()
+  }
+
+  @Test
+  fun talkBackOffersTheSheetsActionsOnTheRowItself() {
+    activateFixtureGateway()
+    val scope = ChatNotificationScope("fixture", "adam")
+    publishAlertSettings(scope)
+    val offered = listOf("Pin", "Snooze", "Mark as unread", "Mute alerts", "Move to folder", "Rename…", "Archive")
+    assertEquals(offered, rowActions("Release planning").map { it.label })
+    openMenu()
+    for (label in offered) composeRule.onNode(hasText(label) and hasAnyAncestor(actionSheet)).assertExists()
+    composeRule.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+
+    composeRule.onNodeWithText("Release planning").performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+    composeRule.onNode(actionSheet).assertIsDisplayed()
+    choose("Pin")
+    assertRequest("""{"key":"${release.key}","agentId":"main","pinned":true}""")
+
+    runRowAction("Archive")
+    assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","archived":true}""")
+    runRowAction("Mute alerts")
+    composeRule.waitUntil(10_000) { mutedKeys(scope) == setOf(release.key) }
+    runRowAction("Rename…")
+    composeRule.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).assertIsDisplayed()
+    composeRule.runOnIdle { assertTrue(selected.isEmpty()) }
+  }
+
+  @Test
+  fun aTalkBackActionCannotReachAnotherProfileOrAReplacedSession() {
+    activateFixtureGateway()
+    val scope = ChatNotificationScope("fixture", "adam")
+    val other = ChatNotificationScope("fixture", "or")
+    publishAlertSettings(scope)
+    val mute = rowActions("Release planning").single { it.label == "Mute alerts" }.action
+    publishAlertSettings(other)
+    composeRule.runOnIdle { mute() }
+    composeRule.waitForIdle()
+    assertEquals(emptySet<String>(), mutedKeys(scope) + mutedKeys(other))
+
+    val archive = rowActions("Release planning").single { it.label == "Archive" }.action
+    composeRule.runOnIdle {
+      publishRoster(release.copy(sessionId = "release-2"))
+      archive()
+    }
+    composeRule.waitForIdle()
+    assertTrue(requests.isEmpty())
+  }
+
+  @Test
+  fun rowsWithoutWriteAccessOfferNoActionsByAnyRoute() {
+    composeRule.runOnIdle { runtimeFlow<List<String>>("_operatorScopes").value = listOf("operator.read") }
+    val row = composeRule.onNodeWithText("Release planning").performScrollTo()
+    assertTrue(rowActions("Release planning").isEmpty())
+    assertTrue(SemanticsActions.OnLongClick !in row.fetchSemanticsNode().config)
+    row.performTouchInput {
+      down(center)
+      advanceEventTime(viewConfiguration.longPressTimeoutMillis + 1L)
+      up()
+    }
+    composeRule.onNode(actionSheet).assertDoesNotExist()
+  }
+
+  @Test
+  fun folderSheetAsksBeforeDeletingAndThePickerMarksTheCurrentFolder() {
+    enableFolders("sessions.patch")
+    composeRule.runOnIdle { publishRoster(notes.copy(category = "Work")) }
+    composeRule.runOnIdle { sessions.value = listOf(release.copy(category = "Work"), notes) }
+    composeRule.onNodeWithContentDescription("Folder actions: Work").performScrollTo().performClick()
+    for (label in listOf("New chat in folder", "Rename", "Delete folder")) {
+      composeRule.onNode(hasText(label) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+    }
+    composeRule.onNodeWithText("Delete folder").performClick()
+    composeRule.onNodeWithText("Delete folder?").assertIsDisplayed()
+    composeRule.onNodeWithText("Cancel").performClick()
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+    assertTrue(requests.isEmpty())
+
+    composeRule.runOnIdle { publishRoster(release.copy(category = "Work")) }
+    openMenu()
+    choose("Move to folder")
+    composeRule.onNode(hasText("Work") and hasAnyAncestor(isDialog())).assertIsSelected().performClick()
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+    assertTrue("Choosing the current folder changes nothing", requests.isEmpty())
+  }
+
   @Test
   fun childDisclosureStaysSeparateFromItsParentsActions() {
     val child = ChatSessionEntry(key = "agent:main:subagent:changelog", displayName = "Draft changelog", updatedAtMs = 90, sessionId = "changelog-1", ownerAgentId = "main", parentSessionKey = release.key)
     composeRule.runOnIdle { sessions.value = listOf(release, child, notes) }
     composeRule.onNodeWithTag("sidebar-session-children-toggle").performScrollTo().performClick()
-    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.onNode(actionSheet).assertDoesNotExist()
     openMenu("Draft changelog")
     choose("Mark as unread")
     assertRequest("""{"key":"${child.key}","agentId":"main","expectedSessionId":"changelog-1","unread":true}""")
@@ -688,12 +814,25 @@ class SidebarSessionActionsTest {
 
   private fun openMenu(title: String = "Release planning") {
     composeRule.onNodeWithContentDescription("Actions for $title").performScrollTo().performClick()
-    composeRule.onNode(isPopup()).assertIsDisplayed()
+    composeRule.onNode(actionSheet).assertIsDisplayed()
+  }
+
+  private fun rowActions(title: String): List<CustomAccessibilityAction> =
+    composeRule
+      .onNodeWithText(title)
+      .fetchSemanticsNode()
+      .config
+      .getOrNull(SemanticsActions.CustomActions)
+      .orEmpty()
+
+  private fun runRowAction(label: String) {
+    val action = rowActions("Release planning").single { it.label == label }.action
+    composeRule.runOnIdle { assertTrue(action()) }
   }
 
   private fun choose(label: String) {
     composeRule.onNodeWithText(label).performClick()
-    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.onNode(actionSheet).assertDoesNotExist()
   }
 
   private fun assertRequest(expected: String) {

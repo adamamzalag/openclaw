@@ -7,6 +7,7 @@ import ai.openclaw.app.ui.design.ClawCircleIconButton
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawMotion
+import ai.openclaw.app.ui.design.ClawRowAction
 import ai.openclaw.app.ui.design.ClawSessionRowState
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
@@ -20,7 +21,10 @@ import ai.openclaw.app.ui.design.tabularNumerals
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +46,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,11 +56,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -66,6 +74,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.CancellationException
 import kotlin.math.abs
 
 @Composable
@@ -395,6 +405,19 @@ internal data class SidebarSessionChildren(
 
 private val sidebarChildIndent = 16.dp
 
+/** Movement that turns a held row into a drag; less than this and the hold opens the row's actions. */
+private val sidebarDragSlop = 8.dp
+
+/** Every way into one row's actions: its button, a long-press, and TalkBack's own menu. */
+@Immutable
+internal class SidebarRowActions(
+  /** Null while the row's actions are unavailable. */
+  val onOpen: (() -> Unit)?,
+  val accessibility: List<ClawRowAction>,
+  /** Shares the row's highlight but not its selection or drag target. */
+  val button: @Composable () -> Unit,
+)
+
 @Composable
 internal fun SidebarSessionRow(
   session: ChatSessionEntry,
@@ -406,7 +429,7 @@ internal fun SidebarSessionRow(
   attention: SidebarAttention? = null,
   depth: Int = 0,
   children: SidebarSessionChildren? = null,
-  trailingAction: (@Composable () -> Unit)? = null,
+  actions: SidebarRowActions? = null,
 ) {
   val activity =
     sidebarSessionActivity(
@@ -425,8 +448,8 @@ internal fun SidebarSessionRow(
     dragKey = session.key,
     onDragCommit = onDragCommit,
     onDragActiveChange = onDragActiveChange,
-    contentPadding = PaddingValues(start = 12.dp + sidebarChildIndent * depth, end = if (trailingAction == null) 12.dp else 4.dp),
-    trailingAction = trailingAction,
+    contentPadding = PaddingValues(start = 12.dp + sidebarChildIndent * depth, end = if (actions == null) 12.dp else 4.dp),
+    actions = actions,
   ) {
     SidebarSessionContent(row, palette, activity, attention, session.pinned == true)
     children?.let { SidebarSessionChildrenToggle(it, palette, selected) }
@@ -551,15 +574,16 @@ internal fun SidebarRowSurface(
   onDragCommit: ((Int) -> Unit)? = null,
   onDragActiveChange: (Boolean) -> Unit = {},
   contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-  /** Shares the row's highlight but not its selection or drag target. */
-  trailingAction: (@Composable () -> Unit)? = null,
+  actions: SidebarRowActions? = null,
   content: @Composable RowScope.() -> Unit,
 ) {
+  val actionsLabel = nativeString("Chat actions")
   SidebarRowDrag(
     dragKey = dragKey,
     enabled = enabled,
     onDragCommit = onDragCommit,
     onDragActiveChange = onDragActiveChange,
+    onLongPress = actions?.onOpen,
   ) { visualDragging, dragModifier ->
     Row(
       modifier =
@@ -589,23 +613,35 @@ internal fun SidebarRowSurface(
               } else {
                 Modifier.selectable(enabled = enabled, selected = selected, role = Role.Button, onClick = onClick)
               },
-            ).then(
-              if (stateDescription == null) {
-                Modifier
-              } else {
-                Modifier.semantics { this.stateDescription = stateDescription }
-              },
-            ).then(dragModifier)
+            ).semantics {
+              if (stateDescription != null) this.stateDescription = stateDescription
+              actions?.onOpen?.let { open ->
+                onLongClick(actionsLabel) {
+                  open()
+                  true
+                }
+              }
+              if (!actions?.accessibility.isNullOrEmpty()) {
+                customActions =
+                  actions.accessibility.map { action ->
+                    CustomAccessibilityAction(action.label) {
+                      action.onAction()
+                      true
+                    }
+                  }
+              }
+            }.then(dragModifier)
             .padding(contentPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
       )
-      trailingAction?.invoke()
+      actions?.button?.invoke()
     }
   }
 }
 
+/** Holding a row opens its actions on release. Moving it past [sidebarDragSlop] first drags it instead. */
 @Composable
 private fun SidebarRowDrag(
   dragKey: Any?,
@@ -613,10 +649,13 @@ private fun SidebarRowDrag(
   onDragCommit: ((Int) -> Unit)?,
   onDragActiveChange: (Boolean) -> Unit,
   commitOnRelease: Boolean = true,
+  onLongPress: (() -> Unit)? = null,
   content: @Composable (visualDragging: Boolean, dragModifier: Modifier) -> Unit,
 ) {
   val dragThresholdPx = with(LocalDensity.current) { 48.dp.toPx() }
+  val dragSlopPx = with(LocalDensity.current) { sidebarDragSlop.toPx() }
   val haptic = LocalHapticFeedback.current
+  val currentOnLongPress by rememberUpdatedState(onLongPress)
   val currentOnDragCommit by rememberUpdatedState(onDragCommit)
   val currentOnDragActiveChange by rememberUpdatedState(onDragActiveChange)
   var dragOffset by remember(dragKey) { mutableFloatStateOf(0f) }
@@ -635,28 +674,57 @@ private fun SidebarRowDrag(
     }
     cancelDrag()
   }
+  val dragBy = { distance: Float ->
+    dragOffset += distance
+    if (!commitOnRelease && abs(dragOffset) >= dragThresholdPx) {
+      val direction = if (dragOffset < 0f) -1 else 1
+      currentOnDragCommit?.invoke(direction)
+      dragOffset -= direction * dragThresholdPx
+    }
+  }
   val dragModifier =
-    if (!enabled || onDragCommit == null) {
+    if (!enabled || (onDragCommit == null && onLongPress == null)) {
       Modifier
     } else {
-      Modifier.pointerInput(dragKey, dragThresholdPx) {
-        // Compose owns pointer cancellation; a fold during a held drag is best effort.
-        detectDragGesturesAfterLongPress(
-          onDragStart = {
-            dragOffset = 0f
-            dragging = true
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            currentOnDragActiveChange(true)
-          },
-          onDragEnd = finishDrag,
-          onDragCancel = cancelDrag,
-        ) { change, dragAmount ->
-          change.consume()
-          dragOffset += dragAmount.y
-          if (!commitOnRelease && abs(dragOffset) >= dragThresholdPx) {
-            val direction = if (dragOffset < 0f) -1 else 1
-            currentOnDragCommit?.invoke(direction)
-            dragOffset -= direction * dragThresholdPx
+      Modifier.pointerInput(dragKey, dragThresholdPx, dragSlopPx) {
+        awaitEachGesture {
+          // A control inside the row, such as its disclosure, consumes its own press.
+          val down = awaitFirstDown()
+          val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+          haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+          // A row that cannot move has nothing to wait for.
+          val opened = currentOnDragCommit == null
+          if (opened) currentOnLongPress?.invoke()
+          var travelled = Offset.Zero
+          // Compose owns pointer cancellation; a fold during a held drag is best effort.
+          try {
+            val released =
+              drag(held.id) { change ->
+                val moved = change.positionChange()
+                change.consume()
+                travelled += moved
+                if (dragging) {
+                  dragBy(moved.y)
+                } else if (!opened && travelled.getDistance() > dragSlopPx) {
+                  dragOffset = 0f
+                  dragging = true
+                  currentOnDragActiveChange(true)
+                  dragBy(travelled.y)
+                }
+              }
+            if (!released) {
+              cancelDrag()
+            } else {
+              currentEvent.changes.forEach { if (it.changedToUp()) it.consume() }
+              if (dragging) {
+                finishDrag()
+              } else if (!opened) {
+                currentOnLongPress?.invoke()
+              }
+            }
+          } catch (cancelled: CancellationException) {
+            cancelDrag()
+            throw cancelled
           }
         }
       }

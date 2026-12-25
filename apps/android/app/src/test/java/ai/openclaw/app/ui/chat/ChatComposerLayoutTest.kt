@@ -2,6 +2,9 @@ package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.AndroidScreenshotFixture
 import ai.openclaw.app.AndroidScreenshotScene
+import ai.openclaw.app.ChatNotificationPreferences
+import ai.openclaw.app.ChatNotificationScope
+import ai.openclaw.app.ChatNotificationSettings
 import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.GatewayConnectionDisplay
 import ai.openclaw.app.GatewayConnectionHandoff
@@ -130,6 +133,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
@@ -417,6 +421,89 @@ class ChatComposerLayoutTest {
       openActions()
       manageItem().performScrollTo().performClick()
       composeRule.onNodeWithText(nativeString("Archive")).performScrollTo().performClick()
+      composeRule.onNode(isDialog()).assertDoesNotExist()
+      composeRule.waitUntil { requests.isNotEmpty() }
+      val payload = requests.single().second
+      assertEquals(JsonPrimitive(key), payload["key"])
+      assertEquals(JsonPrimitive("release-1"), payload["expectedSessionId"])
+      assertEquals(JsonPrimitive(true), payload["archived"])
+      release.complete(Unit)
+    }
+  }
+
+  @Test
+  fun chatTitleOpensInfoThatBelongsToTheOpenChat() {
+    val gateway = AndroidScreenshotFixture.gatewayId
+    prefs.gatewayRegistry.upsert(GatewayRegistryEntry(stableId = gateway, kind = GatewayRegistryEntryKind.MANUAL, name = "Test gateway"))
+    prefs.gatewayRegistry.setActive(gateway)
+    val model = showChat(viewportHeight = { 640.dp })
+    val key = model.chatSessionKey.value
+    val scope = ChatNotificationScope(gateway, "adam")
+    val alerts = ReflectionHelpers.getField<MutableStateFlow<ChatNotificationSettings?>>(runtime, "chatNotificationSettingsState")
+
+    fun publish(row: ChatSessionEntry) {
+      composeRule.runOnIdle {
+        ReflectionHelpers.callInstanceMethod<Unit>(
+          controller,
+          "publishSessions",
+          ClassParameter.from(List::class.java, listOf(row)),
+          ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+      }
+      composeRule.waitUntil { row in model.chatSessions.value }
+    }
+
+    fun openInfo() {
+      composeRule.onNode(hasContentDescription("Release planning", substring = true) and hasClickAction()).performClick()
+      composeRule.onNode(hasText("Chat info") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+    }
+
+    fun inSheet(label: String) = composeRule.onNode(hasText(label) and hasClickAction() and hasAnyAncestor(isDialog()))
+
+    val unsaved = ChatSessionEntry(key = key, updatedAtMs = 1, ownerAgentId = "main", label = "Release planning")
+    publish(unsaved)
+    openInfo()
+    composeRule.onNode(hasText("Model") and hasAnyAncestor(isDialog())).assertExists()
+    composeRule.onNode(hasText("Context") and hasAnyAncestor(isDialog())).assertExists()
+    for (absent in listOf("Folder", "Alerts for this chat", "Rename…", "Archive")) composeRule.onNodeWithText(absent).assertDoesNotExist()
+    composeRule.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+
+    publish(unsaved.copy(sessionId = "release-1", category = "Work"))
+    composeRule.runOnIdle { alerts.value = ChatNotificationSettings(scope, ChatNotificationPreferences()) }
+    withSessionPatchRequests { requests, release ->
+      openInfo()
+      composeRule.onNode(hasText("Folder") and hasText("Work") and hasAnyAncestor(isDialog())).assertExists()
+      for (action in listOf("Rename…", "Archive")) inSheet(action).assertExists()
+      // The Gateway deletes only archived chats.
+      composeRule.onNodeWithText("Delete…").assertDoesNotExist()
+      inSheet("Alerts for this chat").performScrollTo().assertIsOn().performClick()
+      composeRule.waitUntil { prefs.loadChatNotificationPreferences(scope).mutedSessionKeys == setOf(key) }
+      composeRule.onNodeWithText("Chat info").assertExists()
+
+      inSheet("Folder").performScrollTo().performClick()
+      composeRule.onNodeWithText("Chat info").assertDoesNotExist()
+      composeRule.onNode(hasText("Work") and hasAnyAncestor(isDialog())).assertIsSelected()
+      composeRule.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+
+      // A chat opened since is another selection, even under the same key.
+      openInfo()
+      val archive =
+        requireNotNull(
+          inSheet("Archive")
+            .fetchSemanticsNode()
+            .config[SemanticsActions.OnClick]
+            .action,
+        )
+      composeRule.runOnIdle {
+        controllerFlow<Long>("chatSelectionGeneration").value += 1
+        archive()
+      }
+      composeRule.onNode(isDialog()).assertDoesNotExist()
+      assertTrue("A retired selection must not mutate", requests.isEmpty())
+
+      openInfo()
+      inSheet("Archive").performScrollTo().performClick()
       composeRule.onNode(isDialog()).assertDoesNotExist()
       composeRule.waitUntil { requests.isNotEmpty() }
       val payload = requests.single().second

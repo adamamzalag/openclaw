@@ -80,10 +80,14 @@ import ai.openclaw.app.ui.ExecApprovalCard
 import ai.openclaw.app.ui.FoldAwareDropdownMenu
 import ai.openclaw.app.ui.FoldAwareMenuItem
 import ai.openclaw.app.ui.ProviderSignInDialog
+import ai.openclaw.app.ui.SessionManagementAction
 import ai.openclaw.app.ui.SessionManagementDialogs
 import ai.openclaw.app.ui.TabletopPaneBounds
+import ai.openclaw.app.ui.alertsMuted
 import ai.openclaw.app.ui.copyGatewayDiagnosticsReport
 import ai.openclaw.app.ui.design.ClawAgentAvatar
+import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawLoadingState
 import ai.openclaw.app.ui.design.ClawPanel
 import ai.openclaw.app.ui.design.ClawPrimaryButton
@@ -91,6 +95,8 @@ import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ProviderBrandIcon
 import ai.openclaw.app.ui.design.agentAvatarSource
+import ai.openclaw.app.ui.design.captionColor
+import ai.openclaw.app.ui.design.rememberClawSheetRequests
 import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.foldAwareSheet
 import ai.openclaw.app.ui.gatewayDiagnosticsEndpoint
@@ -98,7 +104,9 @@ import ai.openclaw.app.ui.localizedUppercase
 import ai.openclaw.app.ui.relativeSessionTime
 import ai.openclaw.app.ui.rememberSessionManagement
 import ai.openclaw.app.ui.rememberWindowDisplayFeatureState
+import ai.openclaw.app.ui.sessionManagementItems
 import ai.openclaw.app.ui.sessionPresentationTitle
+import ai.openclaw.app.ui.sessions.sessionFolderActions
 import ai.openclaw.app.ui.sidebarAttentionSessionKey
 import ai.openclaw.app.ui.sidebarCatalogHosts
 import android.icu.text.BreakIterator
@@ -1003,8 +1011,12 @@ internal fun ChatScreen(
       composerOwnerReady && !sessionCreating && !gatewayOffline && !it.sessionId.isNullOrBlank() &&
         operatorScopesAllowSessionWrite(operatorScopes, it.sharingRole)
     }
-  val sessionManagement = rememberSessionManagement(viewModel, listOfNotNull(managedSession), ChatSelection(composerOwner, selectionGeneration))
+  val chatSelection = ChatSelection(composerOwner, selectionGeneration)
+  // Keyed by the selection, so a folder picker never outlives the chat it was opened for.
+  val folders = key(chatSelection) { sessionFolderActions(viewModel, onOpenChat = {}) }
+  val sessionManagement = rememberSessionManagement(viewModel, listOfNotNull(managedSession), chatSelection, onMoveToFolder = folders.pick)
   SessionManagementDialogs(sessionManagement)
+  val chatInfo = rememberClawSheetRequests<ChatSelection>()
 
   val sessionActionsEnabled =
     pendingRunCount == 0 &&
@@ -1012,11 +1024,70 @@ internal fun ChatScreen(
       outboxPresentationRestored &&
       currentSessionOutboxItems.none { it.status.isPending }
 
+  // Compaction stops a running reply, so it waits for the same idle state as Rewind.
+  val compactContextVisible = sessionCompactAvailable && operatorScopesAllowAdmin(operatorScopes)
+  val compactContextEnabled = composerOwnerReady && healthOk && !gatewayOffline && !sendInFlight && sessionActionsEnabled
+  val contextEnabled = composerOwnerReady && gatewayConnectionDisplay.isConnected && operatorScopesAllowRead(operatorScopes)
+  if (composerOwnerReady && chatInfo.shown == chatSelection) {
+    // The sheet can outlive the frame that drew it; what it offers belongs to this selection alone.
+    fun whileSelected(action: () -> Unit): () -> Unit = { if (viewModel.isCurrentChatSelection(composerOwner, selectionGeneration)) action() }
+    val alerts = sessionManagement.notificationSettings()
+    val alertScope = sessionManagement.alertScope(alerts)
+    val alertsMuted = managedSession?.alertsMuted(alerts, alertScope)
+
+    fun manage(action: SessionManagementAction) {
+      if (!viewModel.isCurrentChatSelection(composerOwner, selectionGeneration)) return
+      managedSession?.let { sessionManagement.perform(it, action, alertScope) }
+    }
+    ChatInfoSheet(
+      controller = chatInfo.controller,
+      info =
+        ChatInfo(
+          title = activeSessionTitle,
+          model = selectedModelLabel,
+          onChooseModel =
+            if (gatewayConnectionDisplay.isConnected && canWriteSessionSettings) {
+              whileSelected { openComposerPicker(ChatComposerPickerPage.Models) }
+            } else {
+              null
+            },
+          stored = !activeSession?.sessionId.isNullOrBlank(),
+          folder = activeSession?.category?.trim()?.takeIf(String::isNotEmpty),
+          onMoveToFolder = if (managedSession == null || managedSession.archived == true) null else ({ manage(SessionManagementAction.MoveToFolder) }),
+          context = chatContextSummary(contextUsage)?.detail,
+          onOpenContext = if (contextEnabled) whileSelected { contextPicker.open(composerOwner, sessionKey) } else null,
+          compact =
+            if (compactContextVisible) {
+              ChatInfoCompact(
+                running = composerOwner in compactingSessions,
+                enabled = compactContextEnabled,
+                onCompact = whileSelected { viewModel.compactChatContext(composerOwner) },
+              )
+            } else {
+              null
+            },
+          alertsMuted = alertsMuted.takeIf { managedSession?.archived != true },
+          onMuteAlerts = { mute -> manage(if (mute) SessionManagementAction.MuteAlerts else SessionManagementAction.UnmuteAlerts) },
+          manage = managedSession?.let { sessionManagementItems(it, sessionManagement.pinAccess(), System.currentTimeMillis()) }.orEmpty(),
+          onManage = ::manage,
+        ),
+    )
+  }
+
   val headerContent: @Composable (() -> Unit) -> Unit = { dismissDetails ->
     ChatHeader(
+      onTitleClick =
+        if (composerOwnerReady) {
+          {
+            dismissDetails()
+            if (viewModel.isCurrentChatSelection(composerOwner, selectionGeneration)) chatInfo.show(chatSelection)
+          }
+        } else {
+          null
+        },
       sessionOwner = composerOwner,
       contextUsage = contextUsage,
-      contextEnabled = composerOwnerReady && gatewayConnectionDisplay.isConnected && operatorScopesAllowRead(operatorScopes),
+      contextEnabled = contextEnabled,
       onOpenContext = {
         dismissDetails()
         contextPicker.open(composerOwner, sessionKey)
@@ -1037,10 +1108,9 @@ internal fun ChatScreen(
       newChatEnabled = newChatEnabled,
       workspaceGit = workspaceGit,
       sessionDiffAvailable = sessionDiffAvailable,
-      compactContextVisible = sessionCompactAvailable && operatorScopesAllowAdmin(operatorScopes),
+      compactContextVisible = compactContextVisible,
       compactingContext = composerOwner in compactingSessions,
-      // Compaction stops a running reply, so it waits for the same idle state as Rewind.
-      compactContextEnabled = composerOwnerReady && healthOk && !gatewayOffline && !sendInFlight && sessionActionsEnabled,
+      compactContextEnabled = compactContextEnabled,
       onCompactContext = {
         dismissDetails()
         viewModel.compactChatContext(composerOwner)
@@ -1703,6 +1773,7 @@ internal fun chatHeaderProjectLabel(
 
 @Composable
 private fun ChatHeader(
+  onTitleClick: (() -> Unit)?,
   sessionOwner: ChatComposerOwner,
   contextUsage: ChatContextUsage,
   contextEnabled: Boolean,
@@ -1773,6 +1844,15 @@ private fun ChatHeader(
           .align(Alignment.CenterStart)
           .fillMaxWidth()
           .padding(horizontal = 52.dp)
+          .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
+          // Outside the cleared semantics below, which would otherwise hide the action.
+          .then(
+            if (onTitleClick == null) {
+              Modifier
+            } else {
+              Modifier.clickable(onClickLabel = nativeString("Chat info"), role = Role.Button, onClick = onTitleClick)
+            },
+          ).heightIn(min = ClawTheme.spacing.touchTarget)
           .clearAndSetSemantics {
             contentDescription = listOfNotNull(projectLabel, sessionTitle, statusLabel).joinToString(", ")
           },
@@ -1843,6 +1923,7 @@ private fun ChatHeader(
           } else {
             Box(modifier = Modifier.size(6.dp).background(statusColor, CircleShape))
           }
+          if (onTitleClick != null) ClawIcon(ClawIcons.ChevronDown, contentDescription = null, size = ClawTheme.spacing.iconChevron, tint = ClawTheme.colors.captionColor)
         }
       }
     }

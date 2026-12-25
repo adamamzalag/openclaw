@@ -6,8 +6,13 @@ import ai.openclaw.app.gateway.GatewayRegistryEntry
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
+import ai.openclaw.app.ui.design.ClawSheetHandle
 import ai.openclaw.app.ui.design.ClawTheme
-import androidx.activity.compose.LocalActivity
+import ai.openclaw.app.ui.design.captionColor
+import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.hairlineOn
+import ai.openclaw.app.ui.design.rememberClawSheetController
+import ai.openclaw.app.ui.design.sheetScrim
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +32,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -39,13 +43,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -62,7 +63,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LocalLifecycleOwner
 
 @Composable
 internal fun SidebarGatewayControl(
@@ -74,21 +74,9 @@ internal fun SidebarGatewayControl(
   val entries by viewModel.pairedGateways.collectAsState()
   val handoff by viewModel.gatewayConnectionHandoff.collectAsState()
   val focused = entries.firstOrNull { it.stableId == handoff.focusedStableId }
-  val activity = LocalActivity.current
-  val host = LocalView.current
-  val lifecycle = LocalLifecycleOwner.current.lifecycle
   // A native window opening never survives replacement of its Activity or sidebar host.
-  var opening by remember(activity, host, lifecycle) { mutableStateOf<FoldAwareSheetState?>(null) }
-  val features by rememberWindowDisplayFeatureState { opening?.publishFeatures(it) }
-
-  fun dismiss(expected: FoldAwareSheetState? = opening) {
-    expected?.revoke()
-    if (opening === expected) opening = null
-  }
-  DisposableEffect(activity, host, lifecycle) {
-    onDispose { opening?.revoke() }
-  }
-  LaunchedEffect(entries.size) { if (entries.size <= 1) dismiss() }
+  val sheet = rememberClawSheetController()
+  LaunchedEffect(entries.size) { if (entries.size <= 1) sheet.close() }
   val label = if (entries.isEmpty()) nativeString("Add Gateway") else focused?.displayName ?: nativeString("Gateways")
   SidebarDockButton(
     icon = ClawIcons.Gateway,
@@ -100,38 +88,30 @@ internal fun SidebarGatewayControl(
         viewModel.openGatewayAddition()
       } else if (entries.size == 1) {
         openSettings()
-      } else if (opening == null) {
-        var next: FoldAwareSheetState? = null
-        next =
-          FoldAwareSheetState(activity, host, lifecycle) {
-            // Geometry can be revoked during placement; defer Compose removal, not revocation.
-            host.post { if (opening === next) opening = null }
-          }
-        next.publishFeatures(features)
-        if (next.canOpen()) opening = next
+      } else {
+        sheet.open()
       }
     },
   )
-  opening?.let { geometry ->
+  sheet.opening?.let { geometry ->
     key(geometry) {
       GatewayPickerSheet(
         geometry = geometry,
-        palette = palette,
         entries = entries,
         focusedStableId = handoff.focusedStableId,
         connection = connection,
         selectionEnabled = !handoff.pending,
-        onDismiss = { dismiss(geometry) },
+        onDismiss = { sheet.retire(geometry) },
         onSelect = { stableId ->
           if (geometry.refresh()) {
-            dismiss()
+            sheet.close()
             viewModel.switchGatewayFromSidebar(stableId)
           }
         },
         onAdd = { if (geometry.refresh()) viewModel.openGatewayAddition() },
         openSettings = {
           if (geometry.refresh()) {
-            dismiss()
+            sheet.close()
             openSettings()
           }
         },
@@ -146,7 +126,6 @@ private fun savedGatewayCount(count: Int): String = if (count == 1) nativeString
 @Composable
 private fun GatewayPickerSheet(
   geometry: FoldAwareSheetState,
-  palette: SidebarPalette,
   entries: List<GatewayRegistryEntry>,
   focusedStableId: String?,
   connection: GatewayConnectionDisplay,
@@ -161,7 +140,8 @@ private fun GatewayPickerSheet(
   val filter = if (showSearch) query.trim() else ""
   val visible = entries.filter { it.displayName.contains(filter, ignoreCase = true) || it.address.contains(filter, ignoreCase = true) }
   val density = LocalDensity.current
-  // Match the sidebar exactly, including themes whose canvas equals Material surface.
+  val colors = ClawTheme.colors
+  // Match the other sheets exactly, including themes whose raised colour equals Material surface.
   // Surface also adds inherited tonal elevation, so zero elevation alone is insufficient.
   CompositionLocalProvider(LocalTonalElevationEnabled provides false) {
     ModalBottomSheet(
@@ -169,20 +149,20 @@ private fun GatewayPickerSheet(
       onDismissRequest = onDismiss,
       sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
       sheetGesturesEnabled = false,
-      containerColor = palette.background,
+      shape = RoundedCornerShape(topStart = ClawTheme.radii.sheetV3, topEnd = ClawTheme.radii.sheetV3),
+      containerColor = colors.surfaceRaised,
       tonalElevation = 0.dp,
-      contentColor = palette.text,
+      contentColor = colors.text,
+      scrimColor = colors.sheetScrim,
       contentWindowInsets = { WindowInsets.safeDrawing },
       dragHandle = {
-        BottomSheetDefaults.DragHandle(
-          color = palette.muted,
-          modifier =
-            Modifier.semantics {
-              dismiss {
-                onDismiss()
-                true
-              }
-            },
+        ClawSheetHandle(
+          Modifier.semantics {
+            dismiss {
+              onDismiss()
+              true
+            }
+          },
         )
       },
     ) {
@@ -201,7 +181,7 @@ private fun GatewayPickerSheet(
           val scrollControls = maxHeight < 320.dp * density.fontScale
           val manage: @Composable () -> Unit = {
             Column {
-              HorizontalDivider(color = palette.hairline, thickness = 0.5.dp, modifier = Modifier.padding(top = 8.dp))
+              HorizontalDivider(color = colors.hairlineOn(colors.surfaceRaised), thickness = 1.dp, modifier = Modifier.padding(top = 8.dp))
               Row(
                 modifier =
                   Modifier
@@ -212,8 +192,8 @@ private fun GatewayPickerSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                ClawIcon(ClawIcons.Settings, contentDescription = null, tint = palette.muted)
-                Text(nativeString("Manage Gateways"), style = ClawTheme.type.body)
+                ClawIcon(ClawIcons.Settings, contentDescription = null, tint = colors.textMuted)
+                Text(nativeString("Manage Gateways"), style = ClawTheme.type.row)
               }
             }
           }
@@ -226,9 +206,9 @@ private fun GatewayPickerSheet(
                 ) {
                   Column(Modifier.weight(1f)) {
                     Text(nativeString("Gateways"), style = ClawTheme.type.title)
-                    Text(savedGatewayCount(entries.size), style = ClawTheme.type.caption, color = palette.muted)
+                    Text(savedGatewayCount(entries.size), style = ClawTheme.type.rowCaption, color = colors.captionColor)
                   }
-                  TextButton(onClick = onAdd, colors = ButtonDefaults.textButtonColors(contentColor = palette.text)) {
+                  TextButton(onClick = onAdd, colors = ButtonDefaults.textButtonColors(contentColor = colors.text)) {
                     ClawIcon(ClawIcons.Plus, contentDescription = null)
                     Text(nativeString("Add Gateway"), modifier = Modifier.padding(start = 4.dp))
                   }
@@ -245,7 +225,7 @@ private fun GatewayPickerSheet(
               }
               if (visible.isEmpty()) {
                 item {
-                  Text(nativeString("No matching gateways"), color = palette.muted, modifier = Modifier.padding(20.dp))
+                  Text(nativeString("No matching gateways"), color = colors.captionColor, modifier = Modifier.padding(20.dp))
                 }
               }
               items(visible, key = GatewayRegistryEntry::stableId) { entry ->
@@ -255,8 +235,8 @@ private fun GatewayPickerSheet(
                     Modifier
                       .padding(horizontal = 12.dp, vertical = 2.dp)
                       .fillMaxWidth()
-                      .clip(RoundedCornerShape(ClawTheme.radii.row))
-                      .background(if (selected) palette.selection else Color.Transparent)
+                      .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
+                      .background(if (selected) colors.fill else Color.Transparent)
                       .selectable(selected = selected, enabled = selectionEnabled, role = Role.RadioButton) { onSelect(entry.stableId) }
                       .semantics { if (selected) stateDescription = gatewayStatusLabel(connection) }
                       .heightIn(min = 64.dp)
@@ -264,12 +244,12 @@ private fun GatewayPickerSheet(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                  ClawIcon(ClawIcons.Gateway, contentDescription = null, tint = palette.muted)
+                  ClawIcon(ClawIcons.Gateway, contentDescription = null, tint = colors.textMuted)
                   Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(entry.displayName, style = ClawTheme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(entry.address, style = ClawTheme.type.caption, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(entry.displayName, style = ClawTheme.type.row, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(entry.address, style = ClawTheme.type.rowCaption, color = colors.captionColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (selected) {
-                      GatewayStatus(connection, palette)
+                      GatewayStatus(connection)
                     }
                   }
                   if (selected) ClawIcon(ClawIcons.Check, contentDescription = null)
@@ -288,22 +268,20 @@ private fun GatewayPickerSheet(
 @Composable
 private fun GatewayStatus(
   connection: GatewayConnectionDisplay,
-  palette: SidebarPalette,
-  modifier: Modifier = Modifier,
 ) {
-  Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
     Box(
       Modifier
         .size(6.dp)
         .clip(CircleShape)
-        .background(if (connection.isConnected) ClawTheme.colors.success else palette.muted)
+        .background(if (connection.isConnected) ClawTheme.colors.success else ClawTheme.colors.captionColor)
         .clearAndSetSemantics {},
     )
     Text(
       gatewayStatusLabel(connection),
       modifier = Modifier.weight(1f, fill = false),
-      style = ClawTheme.type.caption,
-      color = palette.muted,
+      style = ClawTheme.type.rowCaption,
+      color = ClawTheme.colors.captionColor,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )

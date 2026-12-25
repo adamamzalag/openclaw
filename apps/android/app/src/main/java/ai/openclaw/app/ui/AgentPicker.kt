@@ -1,12 +1,16 @@
 package ai.openclaw.app.ui
 
 import ai.openclaw.app.GatewayAgentSummary
+import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.selectableAgents
+import ai.openclaw.app.ui.design.ClawActionSheet
 import ai.openclaw.app.ui.design.ClawAgentAvatar
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
+import ai.openclaw.app.ui.design.ClawSheetAction
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.agentAvatarSource
+import ai.openclaw.app.ui.design.rememberClawSheetController
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,21 +20,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -72,12 +70,13 @@ internal fun AgentPicker(
 ) {
   val selectedAgentId = state.selectedAgentId ?: return
   val label = agentPickerLabel(state) ?: return
-  var expanded by remember { mutableStateOf(false) }
+  val sheet = rememberClawSheetController()
 
-  BoxWithConstraints(modifier = modifier) {
+  // A width fixed by the caller, such as a weight, wins over this cap; without one, leave room for what follows.
+  BoxWithConstraints(modifier = modifier.widthIn(max = 160.dp)) {
     val compact = maxWidth < 140.dp
     Surface(
-      onClick = { expanded = true },
+      onClick = { sheet.open() },
       modifier = Modifier.fillMaxWidth().heightIn(min = ClawTheme.spacing.touchTarget),
       shape = RoundedCornerShape(ClawTheme.radii.rowHighlight),
       color = ClawTheme.colors.surfaceRaised.copy(alpha = 0f),
@@ -105,34 +104,20 @@ internal fun AgentPicker(
       }
     }
 
-    AppDropdownMenu(
-      expanded = expanded,
-      onDismissRequest = { expanded = false },
-      containerColor = ClawTheme.colors.surfaceRaised,
-    ) {
-      state.agents.forEach { agent ->
-        DropdownMenuItem(
-          modifier = Modifier.semantics { selected = agent.id == selectedAgentId },
-          text = {
-            Text(
-              text = agentPickerName(agent),
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+    ClawActionSheet(
+      controller = sheet,
+      title = nativeString("Agents"),
+      groups =
+        listOf(
+          state.agents.map { agent ->
+            ClawSheetAction(
+              label = agentPickerName(agent),
+              selected = agent.id == selectedAgentId,
+              leading = { AgentPickerAvatar(agent = agent, size = 32) },
+            ) { onSelectAgent(agent.id) }
           },
-          leadingIcon = { AgentPickerAvatar(agent = agent, size = 24) },
-          trailingIcon = {
-            if (agent.id == selectedAgentId) {
-              ClawIcon(icon = ClawIcons.Check, contentDescription = null)
-            }
-          },
-          onClick = {
-            expanded = false
-            onSelectAgent(agent.id)
-          },
-        )
-      }
-    }
+        ),
+    )
   }
 }
 
