@@ -27,12 +27,12 @@ import ai.openclaw.app.normalizeMainKey
 import ai.openclaw.app.resolveAgentIdFromMainSessionKey
 import ai.openclaw.app.ui.design.ClawAgentAvatar
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.design.ClawFloatingIconButton
 import ai.openclaw.app.ui.design.ClawGroupedCard
 import ai.openclaw.app.ui.design.ClawGroupedRow
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawMotion
-import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawPrimaryButton
 import ai.openclaw.app.ui.design.ClawScaffold
 import ai.openclaw.app.ui.design.ClawSessionRow
@@ -42,13 +42,16 @@ import ai.openclaw.app.ui.design.ClawTopBar
 import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.captionColor
 import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.hairline
 import ai.openclaw.app.ui.design.rememberClawMotionSpec
+import ai.openclaw.app.ui.design.surfaceElevation
 import ai.openclaw.app.ui.design.tabularNumerals
 import ai.openclaw.app.ui.sessions.SessionTreeEntry
 import ai.openclaw.app.ui.talk.TalkHost
 import ai.openclaw.app.ui.talk.TalkReturnPill
 import ai.openclaw.app.ui.talk.currentTalkState
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -72,7 +75,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -578,7 +580,7 @@ private fun OverviewScreen(
         title = nativeString("Overview"),
         navigation = {
           if (showSidebarButton) {
-            ClawPlainIconButton(
+            ClawFloatingIconButton(
               icon = ClawIcons.MenuTwoLine,
               contentDescription = nativeString("Show Sidebar"),
               onClick = onOpenSidebar,
@@ -587,7 +589,7 @@ private fun OverviewScreen(
           }
         },
         actions = {
-          ClawPlainIconButton(icon = ClawIcons.Search, contentDescription = nativeString("Search"), onClick = onOpenCommand)
+          ClawFloatingIconButton(icon = ClawIcons.Search, contentDescription = nativeString("Search"), onClick = onOpenCommand)
         },
       )
       LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
@@ -705,13 +707,16 @@ private fun OverviewActions(
       text = nativeString("Resume chat"),
       onClick = onOpenChat,
       modifier = Modifier.weight(1.6f).fillMaxHeight(),
+      shape = CircleShape,
     )
     Surface(
       onClick = onTalk,
       modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = ClawTheme.spacing.touchTarget),
-      shape = RoundedCornerShape(ClawTheme.radii.button),
-      color = ClawTheme.colors.fill,
+      shape = CircleShape,
+      color = ClawTheme.colors.surface,
       contentColor = ClawTheme.colors.text,
+      shadowElevation = ClawTheme.colors.surfaceElevation,
+      border = BorderStroke(1.dp, ClawTheme.colors.hairline),
     ) {
       Row(
         modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
@@ -1159,7 +1164,7 @@ private fun SettingsShellScreen(
           titleStyle = ClawTheme.type.display,
           navigation = {
             if (showSidebarButton) {
-              ClawPlainIconButton(
+              ClawFloatingIconButton(
                 icon = ClawIcons.MenuTwoLine,
                 contentDescription = nativeString("Show Sidebar"),
                 onClick = onOpenSidebar,
@@ -1168,7 +1173,7 @@ private fun SettingsShellScreen(
             }
           },
           actions = {
-            ClawPlainIconButton(icon = ClawIcons.Search, contentDescription = nativeString("Search settings"), onClick = onOpenCommand)
+            ClawFloatingIconButton(icon = ClawIcons.Search, contentDescription = nativeString("Search settings"), onClick = onOpenCommand)
           },
         )
       }

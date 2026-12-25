@@ -1,7 +1,6 @@
 package ai.openclaw.app.ui.design
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +16,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
@@ -26,7 +26,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -49,30 +48,34 @@ internal fun ClawGroupedCard(
   header: String? = null,
   content: @Composable ColumnScope.() -> Unit,
 ) {
-  val shape = RoundedCornerShape(ClawTheme.radii.group)
+  val colors = ClawTheme.colors
   Column(modifier = modifier.fillMaxWidth()) {
     if (header != null) {
       Text(
         text = header,
         modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = ClawTheme.spacing.xxs).semantics { heading() },
         style = ClawTheme.type.sectionQuiet,
-        color = ClawTheme.colors.captionColor,
+        color = colors.captionColor,
       )
     }
-    Column(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .clip(shape)
-          .background(ClawTheme.colors.surface)
-          .border(1.dp, ClawTheme.colors.hairline, shape)
-          .layout { measurable, constraints ->
+    Surface(
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(ClawTheme.radii.group),
+      color = colors.surface,
+      contentColor = colors.text,
+      shadowElevation = colors.surfaceElevation,
+      border = BorderStroke(1.dp, colors.hairline),
+    ) {
+      Column(
+        modifier =
+          Modifier.fillMaxWidth().layout { measurable, constraints ->
             val rows = measurable.measure(constraints)
             val hidden = groupedRowDivider.roundToPx()
             layout(rows.width, (rows.height - hidden).coerceAtLeast(0)) { rows.place(0, -hidden) }
           },
-      content = content,
-    )
+        content = content,
+      )
+    }
   }
 }
 

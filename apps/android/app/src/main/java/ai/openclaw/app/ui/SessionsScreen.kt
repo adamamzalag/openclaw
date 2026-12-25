@@ -14,6 +14,8 @@ import ai.openclaw.app.ui.design.ClawActionSheet
 import ai.openclaw.app.ui.design.ClawCircleIconButton
 import ai.openclaw.app.ui.design.ClawDisabledAlpha
 import ai.openclaw.app.ui.design.ClawEmptyState
+import ai.openclaw.app.ui.design.ClawFloatingIconButton
+import ai.openclaw.app.ui.design.ClawFloatingPill
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawLoadingState
@@ -31,8 +33,10 @@ import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ClawTopBar
 import ai.openclaw.app.ui.design.ClawTopBarTitleAlignment
 import ai.openclaw.app.ui.design.captionColorOn
+import ai.openclaw.app.ui.design.clawFloatingSurface
 import ai.openclaw.app.ui.design.fill
-import ai.openclaw.app.ui.design.hairlineStrongOn
+import ai.openclaw.app.ui.design.hairlineStrong
+import ai.openclaw.app.ui.design.isDark
 import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawSheetRequests
 import ai.openclaw.app.ui.design.rowBackground
@@ -54,7 +58,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -321,7 +324,7 @@ internal fun SessionsScreen(
         titleAlignment = ClawTopBarTitleAlignment.Start,
         navigation = {
           if (showSidebarButton) {
-            ClawCircleIconButton(
+            ClawFloatingIconButton(
               icon = ClawIcons.MenuTwoLine,
               contentDescription = nativeString("Show Sidebar"),
               onClick = onOpenSidebar,
@@ -333,22 +336,24 @@ internal fun SessionsScreen(
           }
         },
       ) {
-        ClawCircleIconButton(
-          icon = if (searchVisible) ClawIcons.Close else ClawIcons.Search,
-          contentDescription = if (searchVisible) nativeString("Close search") else nativeString("Search threads"),
-          onClick =
-            when {
-              searchVisible -> ::closeSearch
+        ClawFloatingPill(Modifier.padding(end = ClawTheme.spacing.xxxs)) {
+          ClawCircleIconButton(
+            icon = if (searchVisible) ClawIcons.Close else ClawIcons.Search,
+            contentDescription = if (searchVisible) nativeString("Close search") else nativeString("Search threads"),
+            onClick =
+              when {
+                searchVisible -> ::closeSearch
 
-              // Global search cannot page through a filtered list, so a filtered view searches in place.
-              onOpenCommand != null && filter == SessionFilter.Recent -> onOpenCommand
+                // Global search cannot page through a filtered list, so a filtered view searches in place.
+                onOpenCommand != null && filter == SessionFilter.Recent -> onOpenCommand
 
-              else -> ({ searchVisible = true })
-            },
-          modifier = Modifier.testTag("threads-search-toggle"),
-        )
-        ClawCircleIconButton(icon = ClawIcons.FolderPlus, contentDescription = nativeString("New folder"), onClick = folders.create)
-        SessionFilterButton(options, viewModel::setSessionViewOptions)
+                else -> ({ searchVisible = true })
+              },
+            modifier = Modifier.testTag("threads-search-toggle"),
+          )
+          ClawCircleIconButton(icon = ClawIcons.FolderPlus, contentDescription = nativeString("New folder"), onClick = folders.create)
+          SessionFilterButton(options, viewModel::setSessionViewOptions, dotRing = ClawTheme.colors.surface)
+        }
       }
       if (searchVisible) {
         ThreadSearchField(
@@ -953,9 +958,8 @@ private fun NewChatDock(
         modifier =
           Modifier
             .heightIn(min = ClawTheme.spacing.dock)
+            .clawFloatingSurface(shape, elevation = if (colors.isDark) 2.dp else 4.dp, line = colors.hairlineStrong)
             .clip(shape)
-            .background(colors.surfaceRaised)
-            .border(1.dp, colors.hairlineStrongOn(colors.surfaceRaised), shape)
             .indication(interactionSource, LocalIndication.current)
             .alpha(if (creating) ClawDisabledAlpha else 1f)
             .padding(start = 14.dp, end = 18.dp),

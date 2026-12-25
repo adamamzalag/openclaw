@@ -3,6 +3,8 @@ package ai.openclaw.app.ui.design
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 internal const val ClawMinimumTextContrast = 4.5f
 
@@ -17,6 +19,10 @@ internal val ClawColors.hairline: Color
 
 internal val ClawColors.hairlineStrong: Color
   get() = hairlineStrongOn(surface)
+
+/** Lift of cards and floating controls. Dark separates layers by tone and hairline alone, where a shadow only muddies. */
+internal val ClawColors.surfaceElevation: Dp
+  get() = if (isDark) 0.dp else 1.5.dp
 
 internal val ClawColors.captionColor: Color
   get() = if (contrastRatio(textSubtle, surfaceRaised) >= ClawMinimumTextContrast) textSubtle else textMuted

@@ -14,6 +14,7 @@ import ai.openclaw.app.gateway.GatewayEndpoint
 import ai.openclaw.app.gateway.GatewaySession
 import ai.openclaw.app.ui.chat.RichBlockWebViewCompatShadow
 import ai.openclaw.app.ui.chat.RichBlockWebViewFeatureShadow
+import ai.openclaw.app.ui.sessions.SessionViewOptions
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
@@ -46,7 +47,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -662,15 +662,16 @@ class RootScreenFoldTest {
     }
   }
 
-  private fun openSidebarFilterSearch() {
-    composeRule.onNodeWithContentDescription("Filter and sort").performClick()
-    composeRule.onNode(hasText("On") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
+  /** A filtered drawer searches in place; the everyday one opens global search instead. */
+  private fun openSidebarSearch(model: MainViewModel) {
+    composeRule.runOnIdle { model.setSessionViewOptions(SessionViewOptions(status = SessionFilter.Current)) }
+    composeRule.onNodeWithTag("sidebar-search-toggle").performClick()
     composeRule.onNodeWithTag("sidebar-search").assertIsDisplayed()
   }
 
   @Test
   fun tabletopKeepsSidebarSearchOwnerAndScrolledExpansion() {
-    withRoot(completed = true, destination = HomeDestination.Chat) {
+    withRoot(completed = true, destination = HomeDestination.Chat) { model ->
       emit(listOf(testFold(Rect(0, 400, view.width, 420))))
       composeRule.onNodeWithContentDescription("Show Sidebar").performClick()
       composeRule.onNodeWithText("Android QA").performScrollTo().assertIsDisplayed()
@@ -680,7 +681,7 @@ class RootScreenFoldTest {
       emit(listOf(testFold(Rect(0, 420, view.width, 440))))
       assertEquals(position, scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value())
       composeRule.onNodeWithText("Android QA").assertIsDisplayed()
-      openSidebarFilterSearch()
+      openSidebarSearch(model)
       val search = composeRule.onNodeWithTag("sidebar-search")
       search.performClick().performTextReplacement("retained search")
       search.performTextInputSelection(TextRange(9, 15))
@@ -804,7 +805,7 @@ class RootScreenFoldTest {
 
   @Test
   fun bookDoesNotStealClearedOrTransferredFocusOrActivateHiddenSidebarInput() {
-    withRoot(completed = true, destination = HomeDestination.Chat) {
+    withRoot(completed = true, destination = HomeDestination.Chat) { model ->
       val editor = composeRule.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("chat-composer-surface")))
       val fold = listOf(testFold(Rect(400, 0, 420, view.height)))
       composeRule.runOnIdle { focusManager.clearFocus() }
@@ -820,7 +821,7 @@ class RootScreenFoldTest {
       composeRule.runOnIdle { focusManager.clearFocus() }
       emit(fold)
       editor.assertIsNotFocused()
-      openSidebarFilterSearch()
+      openSidebarSearch(model)
       val search = composeRule.onNodeWithTag("sidebar-search")
       editor.performClick().assertIsFocused()
       search.performClick().performTextReplacement("current intent")
@@ -855,10 +856,10 @@ class RootScreenFoldTest {
 
   @Test
   fun bookKeepsSidebarSearchAcrossModalMovesAndUsesOffCenterRtlPlanes() {
-    withRoot(completed = true) {
+    withRoot(completed = true) { model ->
       emit(emptyList())
       composeRule.onNodeWithTag("sidebar-open-settings").performClick()
-      openSidebarFilterSearch()
+      openSidebarSearch(model)
       val search = composeRule.onNodeWithTag("sidebar-search")
       search.performClick().performTextReplacement("retained search")
       val editorId = search.fetchSemanticsNode().id

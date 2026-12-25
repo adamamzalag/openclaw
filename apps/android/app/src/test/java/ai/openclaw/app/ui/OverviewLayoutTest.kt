@@ -17,14 +17,12 @@ import ai.openclaw.app.bindNodeRuntimeTestFixture
 import ai.openclaw.app.closeNodeRuntimeTestFixture
 import ai.openclaw.app.ui.design.assertCompleteText
 import ai.openclaw.app.ui.design.clawColorsForTheme
-import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.renderedLabelContrast
 import ai.openclaw.app.ui.sessions.SessionViewOptions
 import android.content.Context
 import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -257,13 +255,13 @@ class OverviewLayoutTest {
   }
 
   @Test
-  fun resumeUsesPrimaryAndTalkUsesNeutralFillAcrossThemes() {
+  fun resumeUsesPrimaryAndTalkFloatsOnTheCardSurfaceAcrossThemes() {
     composeRule.setContent { ShellScreen(model) }
     for (dark in listOf(true, false)) {
       composeRule.runOnIdle { prefs.setAppearanceThemeMode(if (dark) AppearanceThemeMode.Dark else AppearanceThemeMode.Light) }
       val colors = clawColorsForTheme(dark = dark, accentArgb = null)
       capture(if (dark) "primary-dark" else "primary-light")
-      for ((label, expected) in listOf("Resume chat" to colors.primary, "Talk" to colors.fill.compositeOver(colors.canvas))) {
+      for ((label, expected) in listOf("Resume chat" to colors.primary, "Talk" to colors.surface)) {
         val button = composeRule.onNodeWithText(label).assertIsDisplayed().assertHasClickAction()
         val pixels = button.captureToImage().toPixelMap()
         assertTrue("$label must retain its 48dp target", pixels.height >= 48 && pixels.width >= 48)

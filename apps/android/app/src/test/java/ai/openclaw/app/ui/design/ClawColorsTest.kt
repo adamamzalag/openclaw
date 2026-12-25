@@ -16,7 +16,9 @@ class ClawColorsTest {
   fun officialThemeFamiliesExposeTheirDarkPreviewPaletteAndParseWireValues() {
     for (family in AppearanceThemeFamily.entries) {
       val colors = clawColorsForTheme(dark = true, family = family, accentArgb = null)
-      assertEquals(Color(family.previewCanvasArgb), colors.canvas)
+      // Claw's app canvas is deeper than the swatch its picker still previews.
+      val canvas = if (family == AppearanceThemeFamily.Claw) Color(0xFF0C0E13) else Color(family.previewCanvasArgb)
+      assertEquals(canvas, colors.canvas)
       assertEquals(Color(family.previewAccentArgb), colors.accent)
       assertEquals(family, AppearanceThemeFamily.fromRawValue(family.rawValue.uppercase()))
     }

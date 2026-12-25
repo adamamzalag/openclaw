@@ -20,17 +20,14 @@ import ai.openclaw.app.i18n.resolveNativeText
 import ai.openclaw.app.operatorScopesAllowSessionWrite
 import ai.openclaw.app.operatorScopesAllowWrite
 import ai.openclaw.app.sanitizeSidebarPageOrder
+import ai.openclaw.app.ui.design.ClawActionSheet
 import ai.openclaw.app.ui.design.ClawCircleIconButton
 import ai.openclaw.app.ui.design.ClawColors
-import ai.openclaw.app.ui.design.ClawDot
 import ai.openclaw.app.ui.design.ClawExpandable
-import ai.openclaw.app.ui.design.ClawFilterChoice
-import ai.openclaw.app.ui.design.ClawFilterGroup
-import ai.openclaw.app.ui.design.ClawFilterSheet
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawSecondaryButton
-import ai.openclaw.app.ui.design.ClawSheetReset
+import ai.openclaw.app.ui.design.ClawSheetContainer
 import ai.openclaw.app.ui.design.ClawStatusDot
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ProviderBrandIcon
@@ -43,6 +40,7 @@ import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawSheetController
 import ai.openclaw.app.ui.design.rowBackground
 import ai.openclaw.app.ui.design.tabularNumerals
+import ai.openclaw.app.ui.sessions.SessionFilterButton
 import ai.openclaw.app.ui.sessions.SessionFolderMenu
 import ai.openclaw.app.ui.sessions.SessionViewOptions
 import ai.openclaw.app.ui.sessions.sessionFolderActions
@@ -78,14 +76,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -467,7 +463,6 @@ internal fun OpenClawSidebar(
     if (restoreSearchFocus) searchFocus.requestFocus()
   }
   var morePagesExpanded by rememberSaveable { mutableStateOf(false) }
-  var editingPages by rememberSaveable { mutableStateOf(false) }
   val storedLayoutMode by viewModel.sidebarLayoutMode.collectAsState()
   // Folding or resizing moves this sidebar between drawer and pane; an unchosen default must not reorganize it.
   val initialLayoutMode = rememberSaveable { defaultSidebarLayoutMode(modalDrawer = showCloseButton) }
@@ -647,7 +642,7 @@ internal fun OpenClawSidebar(
     return SidebarRowActions(
       onOpen = if (enabled) ({ sessionManagement.openMenu(session, anchor) }) else null,
       accessibility = if (enabled) sessionManagement.rowActions(session, pinAccess, sessionNowMs, alertSettings) else emptyList(),
-      button = { SessionActionsButton(state = sessionManagement, session = session, anchor = anchor, title = title, enabled = enabled) },
+      sheet = { SidebarSessionActionSheet(sessionManagement, anchor, title) },
     )
   }
 
@@ -955,14 +950,12 @@ internal fun OpenClawSidebar(
               searchVisible = false
             }
           } else {
-            onOpenCommand ?: { searchVisible = true }
+            // Global search cannot page through a filtered list, so a filtered drawer searches in place.
+            onOpenCommand?.takeIf { active } ?: { searchVisible = true }
           },
         modifier = Modifier.testTag("sidebar-search-toggle"),
       )
-      SidebarFilterButton(options, viewModel::setSessionViewOptions, layoutMode.takeIf { layoutApplies }, viewModel::setSidebarLayoutMode, palette, searchVisible) {
-        searchVisible = it
-        if (!it) query = ""
-      }
+      SessionFilterButton(options, viewModel::setSessionViewOptions, dotRing = palette.background)
     }
     if (searchVisible) {
       SidebarSearchField(
@@ -1047,11 +1040,9 @@ internal fun OpenClawSidebar(
               }
             }
             SidebarCustomizePagesRow(
-              editing = editingPages,
               destinations = orderedPages,
               visiblePageIds = visiblePageIdSet,
               palette = palette,
-              onEditingChange = { editingPages = it },
               onVisibilityChange = { destination, visible ->
                 viewModel.setSidebarVisiblePages(
                   updateSidebarDestinationVisibility(
@@ -1289,55 +1280,18 @@ private fun SidebarMorePagesRow(
 /** Last row of the open More list. Edits which pages have a row of their own above it. */
 @Composable
 private fun SidebarCustomizePagesRow(
-  editing: Boolean,
   destinations: List<SidebarDestination>,
   visiblePageIds: Set<String>,
   palette: SidebarPalette,
-  onEditingChange: (Boolean) -> Unit,
   onVisibilityChange: (SidebarDestination, Boolean) -> Unit,
   onMove: (SidebarDestination, Int) -> Boolean,
   onReset: () -> Unit,
   onDragActiveChange: (Boolean) -> Unit,
 ) {
-  Box {
-    Row(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .heightIn(min = ClawTheme.spacing.row)
-          .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
-          .clickable(role = Role.Button, onClick = { onEditingChange(true) })
-          .testTag("sidebar-pages-menu")
-          .padding(horizontal = ClawTheme.spacing.xs),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
-    ) {
-      ClawIcon(ClawIcons.Pencil, contentDescription = null, tint = palette.muted)
-      Text(
-        text = nativeString("Customize pages"),
-        style = ClawTheme.type.row,
-        color = palette.text,
-        modifier = Modifier.weight(1f),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-    AppDropdownMenu(
-      expanded = editing,
-      onDismissRequest = { onEditingChange(false) },
-      modifier = Modifier.widthIn(min = 210.dp, max = 340.dp),
-      containerColor = palette.elevated,
-    ) {
-      Text(
-        text = nativeString("EDIT PINNED ITEMS"),
-        style =
-          ClawTheme.type.caption.copy(
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.8.sp,
-          ),
-        color = palette.muted,
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-      )
+  val sheet = rememberClawSheetController()
+  SidebarCommandRow(ClawIcons.Pencil, nativeString("Customize pages"), palette, Modifier.testTag("sidebar-pages-menu")) { sheet.open() }
+  ClawSheetContainer(controller = sheet, title = nativeString("Customize pages"), doneLabel = nativeString("Done")) { scope ->
+    Column(Modifier.padding(horizontal = ClawTheme.spacing.xxs)) {
       destinations.forEachIndexed { index, destination ->
         key(destination.stableId) {
           val visible = destination.stableId in visiblePageIds
@@ -1346,7 +1300,7 @@ private fun SidebarCustomizePagesRow(
             selected = false,
             pinned = visible,
             palette = palette,
-            onClick = { onVisibilityChange(destination, !visible) },
+            onClick = { scope.update { onVisibilityChange(destination, !visible) } },
             canMoveUp = index > 0,
             canMoveDown = index < destinations.lastIndex,
             onMove = { direction -> onMove(destination, direction) },
@@ -1354,90 +1308,60 @@ private fun SidebarCustomizePagesRow(
           )
         }
       }
-      HorizontalDivider(color = palette.hairline)
-      DropdownMenuItem(
-        text = { Text(nativeString("Reset pinned items"), maxLines = 1) },
-        onClick = onReset,
-      )
+      HorizontalDivider(modifier = Modifier.padding(horizontal = ClawTheme.spacing.xs, vertical = 6.dp), color = palette.hairline)
+      SidebarCommandRow(ClawIcons.Refresh, nativeString("Reset pinned items"), palette) { scope.update(onReset) }
     }
   }
 }
 
+/** An action drawn with the icon and label of the page rows around it. */
 @Composable
-private fun SidebarFilterButton(
-  options: SessionViewOptions,
-  change: (SessionViewOptions) -> Unit,
-  layout: SidebarLayoutMode?,
-  changeLayout: (SidebarLayoutMode) -> Unit,
+private fun SidebarCommandRow(
+  icon: ImageVector,
+  label: String,
   palette: SidebarPalette,
-  searchVisible: Boolean,
-  onSearchVisible: (Boolean) -> Unit,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit,
 ) {
-  val sheet = rememberClawSheetController()
-  ClawCircleIconButton(
-    icon = ClawIcons.FilterLines,
-    contentDescription = if (options.modified) nativeString("Filter and sort, filters applied") else nativeString("Filter and sort"),
-    onClick = { sheet.open() },
-    dot = if (options.modified) ClawDot.Applied else null,
-    dotRing = palette.background,
-  )
-  if (!sheet.isOpen) return
+  Row(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .heightIn(min = ClawTheme.spacing.row)
+        .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
+        .clickable(role = Role.Button, onClick = onClick)
+        .padding(horizontal = ClawTheme.spacing.xs),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
+  ) {
+    ClawIcon(icon, contentDescription = null, tint = palette.muted)
+    Text(
+      text = label,
+      style = ClawTheme.type.row,
+      color = palette.text,
+      modifier = Modifier.weight(1f),
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
 
-  fun status(
-    value: SessionFilter,
-    label: String,
-  ) = ClawFilterChoice(label, options.status == value) { change(options.copy(status = value)) }
-  ClawFilterSheet(
-    controller = sheet,
-    title = nativeString("Filter and sort"),
-    doneLabel = nativeString("Done"),
-    reset = if (options.modified) ClawSheetReset(nativeString("Reset")) { change(SessionViewOptions()) } else null,
-    groups =
-      listOfNotNull(
-        ClawFilterGroup(
-          nativeString("Search sessions"),
-          listOf(
-            ClawFilterChoice(nativeString("Off"), !searchVisible) { onSearchVisible(false) },
-            ClawFilterChoice(nativeString("On"), searchVisible) {
-              sheet.close()
-              onSearchVisible(true)
-            },
-          ),
-        ),
-        ClawFilterGroup(
-          nativeString("Status"),
-          listOf(
-            status(SessionFilter.Recent, nativeString("Active")),
-            status(SessionFilter.Current, nativeString("Current")),
-            status(SessionFilter.Snoozed, nativeString("Snoozed")),
-            status(SessionFilter.Automations, nativeString("Automations")),
-            status(SessionFilter.Archived, nativeString("Archived")),
-          ),
-        ),
-        ClawFilterGroup(
-          nativeString("Sort"),
-          listOf(
-            ClawFilterChoice(nativeString("Last updated (newest)"), options.newest) { change(options.copy(newest = true)) },
-            ClawFilterChoice(nativeString("Oldest first"), !options.newest) { change(options.copy(newest = false)) },
-          ),
-        ),
-        ClawFilterGroup(
-          nativeString("Group by"),
-          listOf(
-            ClawFilterChoice(nativeString("Folders"), options.folders) { change(options.copy(folders = true)) },
-            ClawFilterChoice(nativeString("None"), !options.folders) { change(options.copy(folders = false)) },
-          ),
-        ),
-        layout?.let {
-          ClawFilterGroup(
-            nativeString("Sidebar layout"),
-            listOf(
-              ClawFilterChoice(nativeString("Recent first"), layout == SidebarLayoutMode.RecentFirst) { changeLayout(SidebarLayoutMode.RecentFirst) },
-              ClawFilterChoice(nativeString("By folder"), layout == SidebarLayoutMode.ByFolder) { changeLayout(SidebarLayoutMode.ByFolder) },
-            ),
-          )
-        },
-      ),
+/** The held occurrence draws its own sheet; a session listed twice must not open two. */
+@Composable
+private fun SidebarSessionActionSheet(
+  state: SessionManagementState,
+  anchor: String,
+  title: String,
+) {
+  val target = (state.surface as? SessionManagementSurface.Menu)?.takeIf { it.anchor == anchor }?.target ?: return
+  val session = state.current(target) ?: return
+  val alertsMuted = target.alertsMuted(session, state.notificationSettings())
+  val items = sessionManagementItems(session, state.pinAccess(), System.currentTimeMillis(), alertsMuted, state.canMoveToFolder)
+  ClawActionSheet(
+    controller = state.sheet,
+    title = title,
+    subtitle = session.category?.trim()?.takeIf(String::isNotEmpty),
+    groups = sessionManagementSheetGroups(items) { state.select(target, it) },
   )
 }
 
@@ -1786,7 +1710,7 @@ private fun SidebarCatalogSessionRow(
         }
       },
     onDragActiveChange = onDragActiveChange,
-    contentPadding = sidebarSessionRowPadding(start = 48.dp, hasActions = actions != null),
+    contentPadding = sidebarSessionRowPadding(start = 24.dp),
     actions = actions,
   ) {
     SidebarSessionContent(row, palette, activity, attention, pinned, enabled)

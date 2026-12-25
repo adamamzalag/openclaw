@@ -1,25 +1,34 @@
 package ai.openclaw.app.ui.design
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -28,6 +37,62 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+
+private val floatingInset = 4.dp
+
+/** Groups neighbouring top-bar controls in one capsule. Each control keeps its own full touch target. */
+@Composable
+internal fun ClawFloatingPill(
+  modifier: Modifier = Modifier,
+  content: @Composable RowScope.() -> Unit,
+) {
+  Box(modifier = modifier) {
+    Box(Modifier.matchParentSize().padding(vertical = floatingInset).clawFloatingSurface(CircleShape))
+    Row(verticalAlignment = Alignment.CenterVertically, content = content)
+  }
+}
+
+/** One top-bar control on its own floating circle, the same height as a [ClawFloatingPill]. */
+@Composable
+internal fun ClawFloatingIconButton(
+  icon: ImageVector,
+  contentDescription: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  enabled: Boolean = true,
+) {
+  val interactionSource = remember { MutableInteractionSource() }
+  Box(
+    modifier =
+      modifier
+        .size(ClawTheme.spacing.touchTarget)
+        .clickable(
+          interactionSource = interactionSource,
+          indication = null,
+          enabled = enabled,
+          role = Role.Button,
+          onClick = onClick,
+        ).padding(floatingInset),
+    contentAlignment = Alignment.Center,
+  ) {
+    Box(
+      modifier =
+        Modifier
+          .fillMaxSize()
+          .clawFloatingSurface(CircleShape)
+          .clip(CircleShape)
+          .indication(interactionSource, LocalIndication.current),
+      contentAlignment = Alignment.Center,
+    ) {
+      ClawIcon(
+        icon = icon,
+        contentDescription = contentDescription,
+        modifier = Modifier.alpha(if (enabled) 1f else ClawDisabledAlpha),
+        tint = ClawTheme.colors.text,
+      )
+    }
+  }
+}
 
 internal enum class ClawTopBarTitleAlignment {
   Start,

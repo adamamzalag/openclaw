@@ -29,14 +29,17 @@ import android.content.Context
 import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentDialog
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -46,8 +49,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -100,6 +104,13 @@ class SidebarSessionActionsTest {
   private val sessions = mutableStateOf(listOf(release, notes))
   private val selected = mutableListOf<String>()
   private val drags = mutableListOf<Boolean>()
+  private val haptics = mutableListOf<HapticFeedbackType>()
+  private val hapticRecorder =
+    object : HapticFeedback {
+      override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+        haptics += hapticFeedbackType
+      }
+    }
   private val requests = ConcurrentLinkedQueue<Pair<String, JsonObject>>()
   private lateinit var app: NodeApp
   private lateinit var runtime: NodeRuntime
@@ -154,27 +165,29 @@ class SidebarSessionActionsTest {
     ReflectionHelpers.getField<MutableStateFlow<NodeRuntime?>>(model, "runtimeRef").value = runtime
     restoration.setContent {
       if (mounted.value) {
-        ClawDesignTheme {
-          OpenClawSidebar(
-            viewModel = model,
-            agents = emptyList(),
-            selectedAgentId = "main",
-            sessions = sessions.value,
-            activeSessionKey = notes.key,
-            activeDestination = SidebarDestination.Home,
-            connection = GatewayConnectionDisplay(true, "Connected", null),
-            visible = visible.value,
-            showCloseButton = false,
-            onClose = {},
-            onDragActiveChange = { drags += it },
-            onNewSession = {},
-            onSelectAgent = {},
-            onSelectSession = { selected += it.key },
-            onSelectCatalogSession = {},
-            onCreateCatalogSession = {},
-            onSelectDestination = { destinations += it },
-            onOpenChat = { chatOpened += 1 },
-          )
+        CompositionLocalProvider(LocalHapticFeedback provides hapticRecorder) {
+          ClawDesignTheme {
+            OpenClawSidebar(
+              viewModel = model,
+              agents = emptyList(),
+              selectedAgentId = "main",
+              sessions = sessions.value,
+              activeSessionKey = notes.key,
+              activeDestination = SidebarDestination.Home,
+              connection = GatewayConnectionDisplay(true, "Connected", null),
+              visible = visible.value,
+              showCloseButton = false,
+              onClose = {},
+              onDragActiveChange = { drags += it },
+              onNewSession = {},
+              onSelectAgent = {},
+              onSelectSession = { selected += it.key },
+              onSelectCatalogSession = {},
+              onCreateCatalogSession = {},
+              onSelectDestination = { destinations += it },
+              onOpenChat = { chatOpened += 1 },
+            )
+          }
         }
       }
     }
@@ -283,10 +296,10 @@ class SidebarSessionActionsTest {
     composeRule.onNodeWithText("Work").performScrollTo().performClick()
     composeRule.onAllNodesWithTag("sidebar-session-children-toggle")[0].performScrollTo().performClick()
     for ((title, session) in listOf("Release planning" to release, "Draft changelog" to child)) {
-      val buttons = composeRule.onAllNodesWithContentDescription("Actions for $title")
-      assertEquals("$title is listed in Recent and in Work", 2, buttons.fetchSemanticsNodes().size)
+      val rows = composeRule.onAllNodesWithText(title)
+      assertEquals("$title is listed in Recent and in Work", 2, rows.fetchSemanticsNodes().size)
       for (occurrence in 0..1) {
-        buttons[occurrence].performScrollTo().performClick()
+        rows[occurrence].performScrollTo().performTouchInput { longClick() }
         assertEquals("$title, occurrence $occurrence", 1, composeRule.onAllNodes(actionSheet).fetchSemanticsNodes().size)
         choose("Mark as unread")
         assertRequest("""{"key":"${session.key}","agentId":"main","expectedSessionId":"${session.sessionId}","unread":true}""")
@@ -442,10 +455,10 @@ class SidebarSessionActionsTest {
   @Test
   fun aRenderedRowTheRosterHasReplacedCannotBeManaged() {
     composeRule.runOnIdle { publishRoster(release.copy(sessionId = "release-2")) }
-    composeRule.onNodeWithContentDescription("Actions for Release planning").performScrollTo().performClick()
+    hold("Release planning")
     composeRule.onNode(actionSheet).assertDoesNotExist()
     composeRule.runOnIdle { publishRoster(release.copy(ownerAgentId = "other")) }
-    composeRule.onNodeWithContentDescription("Actions for Release planning").performClick()
+    hold("Release planning")
     composeRule.onNode(actionSheet).assertDoesNotExist()
     composeRule.runOnIdle { publishRoster(release) }
     openMenu()
@@ -524,16 +537,41 @@ class SidebarSessionActionsTest {
   }
 
   @Test
-  fun actionsButtonAndRowKeepSeparateTouchTargets() {
-    val button = composeRule.onNodeWithContentDescription("Actions for Release planning").performScrollTo()
-    val bounds = button.fetchSemanticsNode().boundsInRoot
-    composeRule.runOnIdle { assertTrue(bounds.width >= 48f && bounds.height >= 48f) }
-    composeRule.onRoot().performTouchInput { click(Offset(bounds.left - 2.dp.toPx(), bounds.center.y)) }
+  fun theWholeRowOpensItsChatOnATapAndItsActionsOnAHold() {
+    composeRule.onNodeWithContentDescription("Actions for Release planning").assertDoesNotExist()
+    val row = composeRule.onNodeWithText("Release planning").performScrollTo()
+    // Where the actions button used to be.
+    row.performTouchInput { click(centerRight - Offset(2.dp.toPx(), 0f)) }
     composeRule.onNode(actionSheet).assertDoesNotExist()
     composeRule.runOnIdle { assertEquals(listOf(release.key), selected) }
-    composeRule.onRoot().performTouchInput { click(Offset(bounds.left + 2.dp.toPx(), bounds.center.y)) }
+    row.performTouchInput { longClick(centerRight - Offset(2.dp.toPx(), 0f)) }
     composeRule.onNode(actionSheet).assertIsDisplayed()
     composeRule.runOnIdle { assertEquals(listOf(release.key), selected) }
+  }
+
+  @Test
+  fun aRowThatCannotBeDraggedOpensItsActionsWhileStillHeld() {
+    val child = ChatSessionEntry(key = "agent:main:subagent:changelog", displayName = "Draft changelog", updatedAtMs = 90, sessionId = "changelog-1", ownerAgentId = "main", parentSessionKey = release.key)
+    composeRule.runOnIdle { sessions.value = listOf(release, child, notes) }
+    composeRule.onNodeWithTag("sidebar-session-children-toggle").performScrollTo().performClick()
+    // The open sheet repeats the chat's title.
+    val row = composeRule.onNode(hasText("Draft changelog") and !hasAnyAncestor(isDialog())).performScrollTo()
+    composeRule.runOnIdle { haptics.clear() }
+    row.performTouchInput { down(center) }
+    composeRule.mainClock.advanceTimeBy(1_000)
+    composeRule.onNode(actionSheet).assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(listOf(HapticFeedbackType.LongPress), haptics) }
+    row.performTouchInput {
+      moveBy(Offset(0f, -60.dp.toPx()))
+      up()
+    }
+    composeRule.onNode(actionSheet).assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertTrue("Releasing the hold must not open the chat", selected.isEmpty())
+      assertTrue("A child row never lifts", drags.isEmpty())
+    }
+    choose("Mark as unread")
+    assertRequest("""{"key":"${child.key}","agentId":"main","expectedSessionId":"changelog-1","unread":true}""")
   }
 
   @Test
@@ -584,17 +622,6 @@ class SidebarSessionActionsTest {
     }
     composeRule.onNode(actionSheet).assertDoesNotExist()
     assertTrue(requests.isEmpty())
-
-    // Holding the button must not start the row's drag.
-    drags.clear()
-    composeRule.onNodeWithContentDescription("Actions for Release planning").performTouchInput {
-      down(center)
-      advanceEventTime(viewConfiguration.longPressTimeoutMillis + 1L)
-      moveBy(Offset(0f, -60f))
-      up()
-    }
-    composeRule.runOnIdle { assertTrue(drags.isEmpty()) }
-    assertTrue(requests.isEmpty())
   }
 
   /** A row offers alerts only for the active Gateway, which the fixture's lease calls "fixture". */
@@ -612,7 +639,7 @@ class SidebarSessionActionsTest {
     val scope = ChatNotificationScope("fixture", "adam")
     publishAlertSettings(scope)
     val offered = listOf("Pin", "Snooze", "Mark as unread", "Mute alerts", "Move to folder", "Rename…", "Archive")
-    assertEquals(offered, rowActions("Release planning").map { it.label })
+    assertEquals(listOf("Chat actions") + offered, rowActions("Release planning").map { it.label })
     openMenu()
     for (label in offered) composeRule.onNode(hasText(label) and hasAnyAncestor(actionSheet)).assertExists()
     composeRule.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
@@ -621,6 +648,11 @@ class SidebarSessionActionsTest {
     composeRule.onNode(actionSheet).assertIsDisplayed()
     choose("Pin")
     assertRequest("""{"key":"${release.key}","agentId":"main","pinned":true}""")
+
+    runRowAction("Chat actions")
+    composeRule.onNode(actionSheet).assertIsDisplayed()
+    choose("Mark as unread")
+    assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","unread":true}""")
 
     runRowAction("Archive")
     assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","archived":true}""")
@@ -702,12 +734,15 @@ class SidebarSessionActionsTest {
   }
 
   @Test
-  fun onlyDurableRowsOfferActionsAndReadOnlyAccessDisablesThem() {
+  fun onlyDurableRowsOfferActionsAndReadOnlyAccessRemovesThem() {
     composeRule.runOnIdle { sessions.value = listOf(release.copy(sessionId = null), notes) }
     composeRule.onNodeWithText("Release planning").assertIsDisplayed()
-    composeRule.onNodeWithContentDescription("Actions for Release planning").assertDoesNotExist()
+    assertTrue(rowActions("Release planning").isEmpty())
+    hold("Release planning")
+    composeRule.onNode(actionSheet).assertDoesNotExist()
+    assertEquals("Chat actions", rowActions("Product notes").first().label)
     composeRule.runOnIdle { runtimeFlow<List<String>>("_operatorScopes").value = listOf("operator.read") }
-    composeRule.onNodeWithContentDescription("Actions for Product notes").assertIsNotEnabled()
+    assertTrue(rowActions("Product notes").isEmpty())
   }
 
   @Test
@@ -754,7 +789,7 @@ class SidebarSessionActionsTest {
     }
     composeRule.onNodeWithText("Codex").performScrollTo().performClick()
     composeRule.onNodeWithText("Locator only").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithContentDescription("Actions for Locator only").assertDoesNotExist()
+    assertTrue(rowActions("Locator only").isEmpty())
     openMenu()
     choose("Archive")
     assertRequest("""{"key":"${release.key}","agentId":"main","expectedSessionId":"release-1","archived":true}""")
@@ -813,8 +848,12 @@ class SidebarSessionActionsTest {
   private fun <T> runtimeFlow(name: String): MutableStateFlow<T> = ReflectionHelpers.getField(runtime, name)
 
   private fun openMenu(title: String = "Release planning") {
-    composeRule.onNodeWithContentDescription("Actions for $title").performScrollTo().performClick()
+    hold(title)
     composeRule.onNode(actionSheet).assertIsDisplayed()
+  }
+
+  private fun hold(title: String) {
+    composeRule.onNodeWithText(title).performScrollTo().performTouchInput { longClick() }
   }
 
   private fun rowActions(title: String): List<CustomAccessibilityAction> =

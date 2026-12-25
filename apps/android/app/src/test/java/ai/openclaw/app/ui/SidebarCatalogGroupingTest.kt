@@ -24,7 +24,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -374,9 +374,9 @@ class SidebarCatalogGroupingTest {
 
       composeRule.onNodeWithTag("sidebar-more-pages").performClick()
       composeRule.onNodeWithTag("sidebar-pages-menu").performScrollTo().performClick()
-      composeRule.onNodeWithText("EDIT PINNED ITEMS").performScrollTo().assertIsDisplayed()
+      composeRule.onNode(hasText("Customize pages") and hasAnyAncestor(isDialog())).performScrollTo().assertIsDisplayed()
       composeRule
-        .onNode(hasText("Overview") and hasAnyAncestor(isPopup()))
+        .onNode(hasText("Overview") and hasAnyAncestor(isDialog()))
         .performScrollTo()
         .assertIsDisplayed()
         .performTouchInput(dragOnePageDown)

@@ -3,6 +3,8 @@ package ai.openclaw.app.ui.design
 import ai.openclaw.app.AppearanceThemeFamily
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,7 +42,7 @@ class ClawRolesTest {
         assertReadable("$palette caption on $name", palette.colors.captionColor, surface)
       }
     }
-    assertEquals(7.22f, contrastRatio(palette(AppearanceThemeFamily.Claw, dark = false).colors.captionColor, Color(0xFFF7F7F9)), 0.01f)
+    assertEquals(6.91f, contrastRatio(palette(AppearanceThemeFamily.Claw, dark = false).colors.captionColor, Color(0xFFF1F2F5)), 0.01f)
   }
 
   @Test
@@ -58,8 +60,26 @@ class ClawRolesTest {
         }
       }
     }
-    val claw = palette(AppearanceThemeFamily.Claw, dark = true).colors
-    assertEquals("Legible tones keep their status color", claw.warning, claw.statusColorOn(claw.warning, claw.canvas))
+    for (dark in listOf(true, false)) {
+      val claw = palette(AppearanceThemeFamily.Claw, dark).colors
+      for (surface in listOf(claw.canvas, claw.surface, claw.surfaceRaised)) {
+        for (tone in listOf(claw.warning, claw.danger, claw.success)) {
+          assertEquals("Legible tones keep their status color", tone, claw.statusColorOn(tone, surface))
+        }
+      }
+    }
+  }
+
+  @Test
+  fun clawLayersSeparateAndOnlyLightCardsCastAShadow() {
+    val light = palette(AppearanceThemeFamily.Claw, dark = false).colors
+    assertEquals(Color(0xFFF1F2F5), light.canvas)
+    assertEquals(Color.White, light.surface)
+    assertEquals(Color.White, light.surfaceRaised)
+    val dark = palette(AppearanceThemeFamily.Claw, dark = true).colors
+    val layers = listOf(dark.canvas, dark.surface, dark.surfaceRaised, dark.surfacePressed).map { it.luminance() }
+    assertEquals("Each dark layer is lighter than the one beneath it", layers.sorted().distinct(), layers)
+    for (palette in palettes) assertEquals("$palette", if (palette.dark) 0.dp else 1.5.dp, palette.colors.surfaceElevation)
   }
 
   @Test
@@ -87,7 +107,7 @@ class ClawRolesTest {
       assertEquals(beacon.borderStrong, beacon.hairlineStrong)
     }
     val claw = palette(AppearanceThemeFamily.Claw, dark = true).colors
-    assertEquals(1.08f, contrastRatio(claw.border, claw.surface), 0.01f)
+    assertEquals(1.18f, contrastRatio(claw.border, claw.surface), 0.01f)
     assertEquals(1.27f, contrastRatio(claw.hairline, claw.surface), 0.01f)
   }
 

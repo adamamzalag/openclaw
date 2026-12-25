@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -128,12 +129,13 @@ internal fun ClawPrimaryButton(
   loading: Boolean = false,
   contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
   disabledContentColor: Color = ClawTheme.colors.textSubtle,
+  shape: Shape = RoundedCornerShape(ClawTheme.radii.button),
 ) {
   Button(
     onClick = onClick,
     enabled = enabled,
     modifier = modifier.heightIn(min = ClawTheme.spacing.touchTarget),
-    shape = RoundedCornerShape(ClawTheme.radii.button),
+    shape = shape,
     colors =
       ButtonDefaults.buttonColors(
         containerColor = ClawTheme.colors.primary,

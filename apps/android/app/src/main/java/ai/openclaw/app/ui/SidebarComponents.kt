@@ -151,14 +151,21 @@ internal fun SidebarDisclosureIcon(
   expanded: Boolean,
   palette: SidebarPalette,
   description: String? = null,
+  /** Points down while closed and up while open, for a disclosure that trails its label. */
+  trailing: Boolean = false,
 ) {
   val sign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
   val rotation by animateFloatAsState(
-    targetValue = if (expanded) sign * 90f else 0f,
+    targetValue =
+      when {
+        !expanded -> 0f
+        trailing -> 180f
+        else -> sign * 90f
+      },
     animationSpec = rememberClawMotionSpec(ClawMotion.ExpandDurationMs),
   )
   ClawIcon(
-    icon = ClawIcons.ChevronRight,
+    icon = if (trailing) ClawIcons.ChevronDown else ClawIcons.ChevronRight,
     contentDescription = description,
     tint = palette.muted,
     size = ClawTheme.spacing.iconChevron,
@@ -387,7 +394,7 @@ internal fun SidebarSessionActivityIndicator(
       Box(
         modifier =
           Modifier
-            .size(7.dp)
+            .size(8.dp)
             .clip(CircleShape)
             .background(ClawTheme.colors.accent)
             .clearAndSetSemantics { stateDescription = nativeString("Needs attention") },
@@ -410,21 +417,18 @@ private val sidebarChildIndent = 16.dp
 /** Movement that turns a held row into a drag; less than this and the hold opens the row's actions. */
 private val sidebarDragSlop = 8.dp
 
-/** Every way into one row's actions: its button, a long-press, and TalkBack's own menu. */
+/** Every way into one row's actions: a long-press, and TalkBack's own menu. */
 @Immutable
 internal class SidebarRowActions(
   /** Null while the row's actions are unavailable. */
   val onOpen: (() -> Unit)?,
   val accessibility: List<ClawRowAction>,
-  /** Shares the row's highlight but not its selection or drag target. */
-  val button: @Composable () -> Unit,
+  /** Draws the row's action sheet while it is open, so the sheet goes when the row does. */
+  val sheet: @Composable () -> Unit,
 )
 
-/** Rows without session actions keep the button's space, so times and status slots share one track. */
-internal fun sidebarSessionRowPadding(
-  start: Dp,
-  hasActions: Boolean,
-): PaddingValues = PaddingValues(start = start, end = if (hasActions) 4.dp else 4.dp + 48.dp)
+/** Every session row ends on the same edge, so times and status slots share one track. */
+internal fun sidebarSessionRowPadding(start: Dp): PaddingValues = PaddingValues(start = start, end = 12.dp)
 
 @Composable
 internal fun SidebarSessionRow(
@@ -459,12 +463,10 @@ internal fun SidebarSessionRow(
     dragKey = session.key,
     onDragCommit = onDragCommit,
     onDragActiveChange = onDragActiveChange,
-    contentPadding = sidebarSessionRowPadding(start = 12.dp + sidebarChildIndent * depth, hasActions = actions != null),
+    contentPadding = sidebarSessionRowPadding(start = 12.dp + sidebarChildIndent * depth),
     actions = actions,
   ) {
-    SidebarSessionContent(row, palette, activity, attention, showPin) {
-      children?.let { SidebarSessionChildrenToggle(it, palette, selected) }
-    }
+    SidebarSessionContent(row, palette, activity, attention, showPin, children = children)
   }
 }
 
@@ -496,6 +498,7 @@ internal fun sidebarRowState(
   )
 }
 
+/** The title shares its line only with the time and status; everything else sits beneath it. */
 @Composable
 internal fun RowScope.SidebarSessionContent(
   state: ClawSessionRowState,
@@ -504,58 +507,76 @@ internal fun RowScope.SidebarSessionContent(
   attention: SidebarAttention?,
   pinned: Boolean,
   enabled: Boolean = true,
-  /** Drawn before the time, so times and status slots line up on every row. */
-  beforeTime: @Composable () -> Unit = {},
+  children: SidebarSessionChildren? = null,
 ) {
   val colors = ClawTheme.colors
   val background = colors.rowBackground(palette.background, state.selected)
   val caption = colors.captionColorOn(background)
   val detail = state.detail
   Column(
-    modifier = Modifier.weight(1f).heightIn(min = if (detail == null) ClawTheme.spacing.row else 56.dp).padding(vertical = 6.dp),
+    modifier =
+      Modifier
+        .weight(1f)
+        .heightIn(min = if (detail == null && children == null) ClawTheme.spacing.row else 56.dp)
+        .padding(vertical = 6.dp),
     verticalArrangement = Arrangement.Center,
   ) {
-    Text(
-      text = state.title,
-      style = ClawTheme.type.row,
-      fontWeight = if (state.selected || state.unread != null) FontWeight.SemiBold else null,
-      color = if (enabled) palette.text else caption,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
-    if (detail != null) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
       Text(
-        text = detail,
-        style = ClawTheme.type.rowCaption,
-        fontWeight = if (state.attention != null || state.failure != null) FontWeight.SemiBold else null,
-        color =
-          when {
-            state.attention != null -> colors.statusColorOn(colors.warning, background)
-            state.failure != null -> colors.statusColorOn(colors.danger, background)
-            else -> caption
-          },
+        text = state.title,
+        style = ClawTheme.type.row,
+        fontWeight = if (state.selected || state.unread != null) FontWeight.SemiBold else null,
+        color = if (enabled) palette.text else caption,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
       )
+      if (pinned) ClawIcon(ClawIcons.Pin, nativeString("Pinned"), size = 16.dp, tint = caption, modifier = Modifier.padding(start = 6.dp))
+      state.time?.let { time ->
+        Text(
+          text = time,
+          style = ClawTheme.type.rowCaption.tabularNumerals(),
+          color = caption,
+          maxLines = 1,
+          modifier = Modifier.padding(start = 8.dp).testTag("sidebar-session-time"),
+        )
+      }
+      // Holds its place when empty, so times line up. The attention button is larger and overhangs it evenly.
+      Box(
+        Modifier
+          .padding(start = 4.dp)
+          .size(16.dp)
+          .testTag("sidebar-session-slot")
+          .wrapContentSize(unbounded = true),
+        contentAlignment = Alignment.Center,
+      ) {
+        when {
+          attention != null -> SidebarAttentionIndicator(attention, palette)
+          activity != null -> SidebarSessionActivityIndicator(activity, palette)
+          state.attention != null -> ClawIcon(ClawIcons.AlertCircle, null, size = 16.dp, tint = colors.warning)
+        }
+      }
     }
-  }
-  beforeTime()
-  if (pinned) ClawIcon(ClawIcons.Pin, nativeString("Pinned"), size = 16.dp, tint = caption)
-  state.time?.let { time ->
-    Text(
-      text = time,
-      style = ClawTheme.type.rowCaption.tabularNumerals(),
-      color = caption,
-      maxLines = 1,
-      modifier = Modifier.testTag("sidebar-session-time"),
-    )
-  }
-  // Holds its place when empty. The attention button is larger and overhangs it evenly.
-  Box(Modifier.size(16.dp).testTag("sidebar-session-slot").wrapContentSize(unbounded = true), contentAlignment = Alignment.Center) {
-    when {
-      attention != null -> SidebarAttentionIndicator(attention, palette)
-      activity != null -> SidebarSessionActivityIndicator(activity, palette)
-      state.attention != null -> ClawIcon(ClawIcons.AlertCircle, null, size = 16.dp, tint = colors.warning)
+    if (detail != null || children != null) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (detail != null) {
+          Text(
+            text = detail,
+            style = ClawTheme.type.rowCaption,
+            fontWeight = if (state.attention != null || state.failure != null) FontWeight.SemiBold else null,
+            color =
+              when {
+                state.attention != null -> colors.statusColorOn(colors.warning, background)
+                state.failure != null -> colors.statusColorOn(colors.danger, background)
+                else -> caption
+              },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+        }
+        children?.let { SidebarSessionChildrenToggle(it, palette) }
+      }
     }
   }
 }
@@ -564,29 +585,31 @@ internal fun RowScope.SidebarSessionContent(
 private fun SidebarSessionChildrenToggle(
   children: SidebarSessionChildren,
   palette: SidebarPalette,
-  selected: Boolean,
 ) {
   // The toggle merges the count and chevron into one control, read as "3, Expand child sessions".
+  // It paints a small chip; Compose extends its touch area to the full target around it.
   Row(
     modifier =
       Modifier
-        .heightIn(min = 48.dp)
-        .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
+        .heightIn(min = 28.dp)
+        .clip(CircleShape)
+        .background(palette.selection)
         .clickable(role = Role.Button, onClick = children.onToggle)
         .widthIn(min = ClawTheme.spacing.touchTarget)
         .testTag("sidebar-session-children-toggle")
-        .padding(horizontal = 6.dp),
+        .padding(horizontal = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
   ) {
     if (!children.expanded) {
       children.collapsedActivity?.let { SidebarSessionActivityIndicator(activity = it, palette = palette) }
     }
-    Text(text = children.count.toString(), style = ClawTheme.type.rowCaption.tabularNumerals(), color = palette.caption(selected))
+    Text(text = children.count.toString(), style = ClawTheme.type.rowCaption.tabularNumerals(), color = palette.text)
     SidebarDisclosureIcon(
       children.expanded,
       palette,
       if (children.expanded) nativeString("Collapse child sessions") else nativeString("Expand child sessions"),
+      trailing = true,
     )
   }
 }
@@ -628,45 +651,36 @@ internal fun SidebarRowSurface(
             } else {
               Color.Transparent
             },
-          ).sessionColorStripe(stripeColor),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Row(
-        modifier =
-          Modifier
-            .weight(1f)
-            .heightIn(min = 48.dp)
-            .then(
-              if (selected == null) {
-                Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-              } else {
-                Modifier.selectable(enabled = enabled, selected = selected, role = Role.Button, onClick = onClick)
-              },
-            ).semantics {
-              if (stateDescription != null) this.stateDescription = stateDescription
-              actions?.onOpen?.let { open ->
-                onLongClick(actionsLabel) {
-                  open()
-                  true
-                }
+          ).sessionColorStripe(stripeColor)
+          .then(
+            if (selected == null) {
+              Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            } else {
+              Modifier.selectable(enabled = enabled, selected = selected, role = Role.Button, onClick = onClick)
+            },
+          ).semantics {
+            if (stateDescription != null) this.stateDescription = stateDescription
+            actions?.onOpen?.let { open ->
+              onLongClick(actionsLabel) {
+                open()
+                true
               }
-              if (!actions?.accessibility.isNullOrEmpty()) {
-                customActions =
-                  actions.accessibility.map { action ->
-                    CustomAccessibilityAction(action.label) {
-                      action.onAction()
-                      true
-                    }
+              // The same sheet by name, then each of its choices without opening it.
+              customActions =
+                (listOf(ClawRowAction(actionsLabel, open)) + actions.accessibility).map { action ->
+                  CustomAccessibilityAction(action.label) {
+                    action.onAction()
+                    true
                   }
-              }
-            }.then(dragModifier)
-            .padding(contentPadding),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        content = content,
-      )
-      actions?.button?.invoke()
-    }
+                }
+            }
+          }.then(dragModifier)
+          .padding(contentPadding),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      content = content,
+    )
+    actions?.sheet?.invoke()
   }
 }
 

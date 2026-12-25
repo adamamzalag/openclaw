@@ -118,20 +118,20 @@ internal data class ClawTypography(
 
 internal fun TextStyle.tabularNumerals(): TextStyle = copy(fontFeatureSettings = "tnum")
 
-// Control UI palette (canvas #0e1015 through accent #ff5c5c). Soft variants stay
-// alpha-based so a tint composites correctly over canvas, panel, and row surfaces.
+// Control UI accents over a deeper canvas, so cards and floating controls read as layers.
+// Soft variants stay alpha-based so a tint composites correctly over canvas, panel, and row surfaces.
 private val ClawDarkColors =
   ClawColors(
-    canvas = Color(0xFF0E1015),
-    surface = Color(0xFF161920),
-    surfaceRaised = Color(0xFF191C24),
-    surfacePressed = Color(0xFF1F2330),
+    canvas = Color(0xFF0C0E13),
+    surface = Color(0xFF151922),
+    surfaceRaised = Color(0xFF1B202C),
+    surfacePressed = Color(0xFF222838),
     accent = Color(0xFFFF5C5C),
     accentSoft = Color(0x1AFF5C5C),
     accentBorder = Color(0xFFD13C3C),
-    userMessageSurface = Color(0xFFFF5C5C).copy(alpha = 0.12f).compositeOver(Color(0xFF0E1015)),
-    border = Color(0xFF1E2028),
-    borderStrong = Color(0xFF2E3040),
+    userMessageSurface = Color(0xFFFF5C5C).copy(alpha = 0.12f).compositeOver(Color(0xFF0C0E13)),
+    border = Color(0xFF222734),
+    borderStrong = Color(0xFF343B4D),
     text = Color(0xFFF4F4F5),
     textMuted = Color(0xFFBCBCC0),
     textSubtle = Color(0xFF8B8B94),
@@ -147,33 +147,35 @@ private val ClawDarkColors =
     codeBg = Color(0xFF0A0C10),
   )
 
-// Light mirrors the dark hierarchy on a neutral canvas and keeps the same red
-// accent family, so both themes read as one product rather than two designs.
+// Light puts white cards and floating controls on a tinted neutral canvas and keeps the same
+// red accent family, so both themes read as one product rather than two designs.
 private val ClawLightColors =
   ClawColors(
-    canvas = Color(0xFFF7F7F9),
+    canvas = Color(0xFFF1F2F5),
     surface = Color(0xFFFFFFFF),
     surfaceRaised = Color(0xFFFFFFFF),
-    surfacePressed = Color(0xFFEFEFF3),
+    surfacePressed = Color(0xFFE6E8EE),
     accent = Color(0xFFC23434),
     accentSoft = Color(0x1AC23434),
     accentBorder = Color(0xFFA32C2C),
-    userMessageSurface = Color(0x26C23434).compositeOver(Color(0xFFF7F7F9)),
-    border = Color(0xFFE4E4EA),
-    borderStrong = Color(0xFFCFCFD8),
+    userMessageSurface = Color(0x26C23434).compositeOver(Color(0xFFF1F2F5)),
+    border = Color(0xFFE0E2E8),
+    borderStrong = Color(0xFFC8CBD4),
     text = Color(0xFF101014),
     textMuted = Color(0xFF52525B),
     textSubtle = Color(0xFF787885),
     primary = Color(0xFFC23434),
     primaryText = Color(0xFFFFFFFF),
     secondary = Color(0xFF0F8F81),
-    success = Color(0xFF15803D),
-    successSoft = Color(0x2215803D),
-    warning = Color(0xFFB45309),
-    warningSoft = Color(0x22B45309),
+    // Both hold 4.5:1 on the canvas; below that a status line falls back to plain text color.
+    success = Color(0xFF147C3B),
+    successSoft = Color(0x22147C3B),
+    warning = Color(0xFFB05008),
+    warningSoft = Color(0x22B05008),
     danger = Color(0xFFB91C1C),
     dangerSoft = Color(0x22B91C1C),
-    codeBg = Color(0xFFF1F1F4),
+    // One step below the canvas, so a code block still shows on it and on a white card.
+    codeBg = Color(0xFFE8EAEF),
   )
 
 private data class WebThemePalette(

@@ -1,13 +1,17 @@
 package ai.openclaw.app.ui.design
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -58,6 +62,44 @@ class ClawTopBarTest {
       .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Filters applied"))
     composeRule.onNodeWithContentDescription("Open menu").performTouchInput { click(Offset(1f, height / 2f)) }
     assertEquals("The edge outside the painted circle still responds", 1, clicks)
+  }
+
+  @Test
+  fun floatingControlsPaintTheCardSurfaceInsideFullTouchTargets() {
+    val dark = mutableStateOf(false)
+    val clicks = mutableListOf<String>()
+    composeRule.setContent {
+      ClawDesignTheme(dark = dark.value) {
+        ClawTopBar(
+          title = "Threads",
+          modifier = Modifier.background(ClawTheme.colors.canvas).testTag("bar"),
+          navigation = { ClawFloatingIconButton(ClawIcons.MenuTwoLine, "Open menu", onClick = { clicks += "menu" }) },
+          actions = {
+            ClawFloatingPill {
+              ClawCircleIconButton(ClawIcons.Search, "Search", onClick = { clicks += "search" })
+              ClawCircleIconButton(ClawIcons.FolderPlus, "New folder", onClick = { clicks += "folder" })
+            }
+            ClawFloatingIconButton(ClawIcons.Close, "Unavailable", onClick = { error("disabled") }, enabled = false)
+          },
+        )
+      }
+    }
+    assertEquals(56f, bounds("bar").height, 0.5f)
+    for (theme in listOf(false, true)) {
+      composeRule.runOnIdle { dark.value = theme }
+      val colors = clawColorsForTheme(dark = theme, accentArgb = null)
+      val pixels = composeRule.onNodeWithTag("bar").captureToImage().toPixelMap()
+      for (label in listOf("Open menu", "Search", "New folder", "Unavailable")) {
+        val target = composeRule.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+        assertTrue("$label target is $target", target.width >= 48f && target.height >= 48f)
+        assertEquals("$label sits on the card surface", colors.surface, pixels[target.center.x.toInt(), target.top.toInt() + 8])
+      }
+    }
+    composeRule.onNodeWithContentDescription("Open menu").performTouchInput { click(Offset(1f, height / 2f)) }
+    composeRule.onNodeWithContentDescription("Search").performTouchInput { click(Offset(width / 2f, 1f)) }
+    composeRule.onNodeWithContentDescription("New folder").performClick()
+    assertEquals("Edges outside the painted shape still respond", listOf("menu", "search", "folder"), clicks)
+    composeRule.onNodeWithContentDescription("Unavailable").assertIsNotEnabled()
   }
 
   @Test
