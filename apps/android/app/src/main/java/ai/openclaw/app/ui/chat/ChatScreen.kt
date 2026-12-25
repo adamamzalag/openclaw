@@ -3532,9 +3532,19 @@ private fun ChatComposer(
   // An empty, unfocused composer rests as one row; anything to edit or send opens its toolbar.
   val composerOpen = editorFocused || value.isNotEmpty() || attachments.isNotEmpty()
   CollapseIdleComposerWithKeyboard(idle = value.isEmpty() && attachments.isEmpty())
+  // Compact panes keep the header, notices and pills only in Details, so whatever fills the input row must offer it.
+  val detailsButton: (@Composable () -> Unit)? =
+    if (compactHeight) {
+      {
+        IconButton(onClick = { onDetailsExpandedChange(true) }, modifier = Modifier.size(ClawTheme.spacing.touchTarget)) {
+          ClawIcon(ClawIcons.MoreHorizontal, contentDescription = nativeString("Details"))
+        }
+      }
+    } else {
+      null
+    }
   val inputContent: @Composable RowScope.(Dp) -> Unit = { composerWidth ->
     val inputEnabled = ownerReady && !detailsExpanded
-    val onOpenDetails: (() -> Unit)? = if (compactHeight) ({ onDetailsExpandedChange(true) }) else null
     val hardwareEnterHandler = remember { PhysicalChatSendKeyHandler() }
     var voiceOptionsExpanded by remember { mutableStateOf(false) }
     val draftStyle = chatDraftStyle()
@@ -3544,11 +3554,7 @@ private fun ChatComposer(
       modifier = Modifier.weight(1f).onGloballyPositioned(onInputPositioned).testTag("chat-composer-surface"),
       leading = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-          if (onOpenDetails != null) {
-            IconButton(onClick = onOpenDetails, modifier = Modifier.size(ClawTheme.spacing.touchTarget)) {
-              ClawIcon(ClawIcons.MoreHorizontal, contentDescription = nativeString("Details"))
-            }
-          }
+          detailsButton?.invoke()
           IconButton(onClick = onOpenAttachments, enabled = inputEnabled, modifier = Modifier.size(ClawTheme.spacing.touchTarget)) {
             ClawIcon(ClawIcons.Plus, contentDescription = nativeString("Add attachment"), tint = ClawTheme.colors.textMuted, size = 22.dp)
           }
@@ -3557,7 +3563,7 @@ private fun ChatComposer(
       options = {
         val showEffort = thinkingSupported || fastModeEnabled || fastMode
         // Below this the label would squeeze the model name out of the toolbar.
-        val labelWidth = if (onOpenDetails != null) composerWidth - ClawTheme.spacing.touchTarget else composerWidth
+        val labelWidth = if (detailsButton != null) composerWidth - ClawTheme.spacing.touchTarget else composerWidth
         Row(verticalAlignment = Alignment.CenterVertically) {
           ChatComposerModelPicker(
             label = selectedModelLabel,
@@ -3741,6 +3747,7 @@ private fun ChatComposer(
             onCancel = onCancelVoiceNote,
             onDone = onFinishVoiceNote,
             modifier = Modifier.weight(1f),
+            leading = detailsButton,
           )
         } else {
           inputContent(composerWidth)

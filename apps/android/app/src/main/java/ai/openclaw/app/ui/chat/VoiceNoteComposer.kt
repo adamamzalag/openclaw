@@ -132,6 +132,7 @@ internal fun VoiceNoteControls(
   onCancel: () -> Unit,
   onDone: () -> Unit,
   modifier: Modifier = Modifier,
+  leading: (@Composable () -> Unit)? = null,
 ) {
   Surface(
     modifier = modifier.fillMaxWidth().heightIn(min = 54.dp),
@@ -141,10 +142,11 @@ internal fun VoiceNoteControls(
     border = BorderStroke(1.dp, ClawTheme.colors.hairlineStrong),
   ) {
     Row(
-      modifier = Modifier.padding(start = 18.dp, end = if (preparing) 18.dp else 3.dp, top = 3.dp, bottom = 3.dp),
+      modifier = Modifier.padding(start = if (leading == null) 18.dp else 3.dp, end = if (preparing) 18.dp else 3.dp, top = 3.dp, bottom = 3.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+      leading?.invoke()
       if (preparing) {
         ClawIcon(ClawIcons.Mic, contentDescription = null, size = 18.dp)
         Text(text = nativeString("Preparing voice note…"), style = ClawTheme.type.label)

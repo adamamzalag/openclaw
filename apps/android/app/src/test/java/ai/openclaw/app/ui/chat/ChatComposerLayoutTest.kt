@@ -6393,7 +6393,89 @@ class ChatComposerLayoutTest {
 
   @Test
   @Config(qualifiers = "w360dp-h800dp-mdpi")
-  fun progressPillStaysAboveTheRecorderWhileRecordingVoiceNote() {
+  fun progressPillStaysAboveTheRecorderWhileRecordingVoiceNote() =
+    withVoiceNoteRecording(viewportHeight = { 640.dp }, fontScale = { 2f }) {
+      captureComposerProof("voice-controls-320-2.0")
+      assertCompactComposerCircle(composeRule.onNodeWithContentDescription(nativeString("Cancel voice note")))
+      assertCompactComposerCircle(composeRule.onNodeWithContentDescription(nativeString("Finish voice note")))
+      composeRule.onNodeWithContentDescription(nativeString("Details")).assertDoesNotExist()
+
+      val recorder = composeRule.onNodeWithContentDescription(nativeString("Cancel voice note")).getUnclippedBoundsInRoot()
+      val pill = composeRule.onNodeWithTag("chat-progress-pill").assertIsDisplayed().getUnclippedBoundsInRoot()
+      assertTrue("Progress stays reachable above the recorder: $pill $recorder", pill.bottom <= recorder.top)
+    }
+
+  @Test
+  @Config(qualifiers = "w360dp-h800dp-mdpi")
+  fun compactRecorderKeepsProgressAndAttachmentsReachableThroughDetails() {
+    val height = mutableStateOf(232.dp)
+    val fontScale = mutableStateOf(1f)
+    withVoiceNoteRecording(
+      viewportHeight = { height.value },
+      fontScale = { fontScale.value },
+      prepare = { model ->
+        val owner = model.captureChatShareOwner()
+        composeRule.runOnIdle {
+          model.chatComposerState.addAttachments(owner, listOf(PendingAttachment(id = "note", fileName = "note.txt", mimeType = "text/plain", base64 = "SGVsbG8=")))
+        }
+      },
+    ) {
+      for (scale in listOf(1f, 2f)) {
+        for (paneHeight in listOf(232.dp, 256.dp, 284.dp)) {
+          composeRule.runOnIdle {
+            fontScale.value = scale
+            height.value = paneHeight
+          }
+          composeRule.waitForIdle()
+          val pane = "320x${paneHeight.value.toInt()}dp at ${scale}x"
+          composeRule.onNodeWithTag("chat-progress-pill").assertDoesNotExist()
+          composeRule.onNodeWithContentDescription(nativeString("Remove attachment")).assertDoesNotExist()
+          val viewport = composeRule.onNodeWithTag("chat-viewport").getUnclippedBoundsInRoot()
+          val controls =
+            listOf("Details", "Cancel voice note", "Finish voice note").map { label ->
+              composeRule
+                .onNodeWithContentDescription(nativeString(label))
+                .assertIsDisplayed()
+                .assertHasClickAction()
+                .getUnclippedBoundsInRoot()
+            }
+          for (bounds in controls) {
+            assertEquals("$pane keeps full-width recorder targets", 48f, (bounds.right - bounds.left).value, 0.5f)
+            assertEquals("$pane keeps full-height recorder targets", 48f, (bounds.bottom - bounds.top).value, 0.5f)
+            assertTrue(
+              "$pane keeps recorder controls inside $viewport: $bounds",
+              bounds.left >= viewport.left && bounds.right <= viewport.right && bounds.top >= viewport.top && bounds.bottom <= viewport.bottom,
+            )
+          }
+          val elapsed =
+            composeRule
+              .onNode(hasText(":", substring = true) and hasAnySibling(hasContentDescription(nativeString("Cancel voice note"))))
+              .assertIsDisplayed()
+              .getUnclippedBoundsInRoot()
+          for ((left, right) in listOf(controls[0], elapsed, controls[1], controls[2]).zipWithNext()) {
+            assertTrue("$pane must not overlap recorder content: $left $right", left.right <= right.left)
+          }
+
+          composeRule.onNodeWithContentDescription(nativeString("Details")).performClick()
+          composeRule
+            .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasTestTag("chat-progress-pill")))
+            .performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, 10_000f)) }
+          composeRule.onNodeWithTag("chat-progress-pill").performScrollTo().assertIsDisplayed()
+          composeRule.onNodeWithContentDescription(nativeString("Remove attachment")).performScrollTo().assertIsDisplayed()
+          composeRule.onNodeWithContentDescription(nativeString("Close")).performClick()
+          composeRule.onNodeWithContentDescription(nativeString("Finish voice note")).assertIsDisplayed()
+        }
+      }
+    }
+  }
+
+  /** Records a voice note beside a progress card, runs [assertions] while it is active, then cancels it. */
+  private fun withVoiceNoteRecording(
+    viewportHeight: () -> Dp,
+    fontScale: () -> Float,
+    prepare: (MainViewModel) -> Unit = {},
+    assertions: () -> Unit,
+  ) {
     val permission = Manifest.permission.RECORD_AUDIO
     val permissionWasGranted = app.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     shadowOf(app).grantPermissions(permission)
@@ -6410,7 +6492,7 @@ class ChatComposerLayoutTest {
         ),
       )
       prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
-      val viewModel = showChat(viewportWidth = 320.dp, viewportHeight = { 640.dp }, fontScale = { 2f })
+      val viewModel = showChat(viewportWidth = 320.dp, viewportHeight = viewportHeight, fontScale = fontScale)
       composeRule.runOnIdle {
         viewModel.attachRuntimeUi(lifecycleOwner, app.permissionRequester)
         controller.handleGatewayEvent(
@@ -6419,6 +6501,7 @@ class ChatComposerLayoutTest {
         )
       }
       showProgressCard(viewModel, listOf("Keep voice-note progress independent"))
+      prepare(viewModel)
       composeRule
         .onNode(
           SemanticsMatcher("voice-note long press") { node ->
@@ -6429,13 +6512,7 @@ class ChatComposerLayoutTest {
       composeRule.onNodeWithText(nativeString("Start Talk")).assertDoesNotExist()
       composeRule.onNodeWithText(nativeString("Record voice note")).performClick()
       composeRule.onNodeWithContentDescription(nativeString("Cancel voice note")).assertIsDisplayed()
-      captureComposerProof("voice-controls-320-2.0")
-      assertCompactComposerCircle(composeRule.onNodeWithContentDescription(nativeString("Cancel voice note")))
-      assertCompactComposerCircle(composeRule.onNodeWithContentDescription(nativeString("Finish voice note")))
-
-      val recorder = composeRule.onNodeWithContentDescription(nativeString("Cancel voice note")).getUnclippedBoundsInRoot()
-      val pill = composeRule.onNodeWithTag("chat-progress-pill").assertIsDisplayed().getUnclippedBoundsInRoot()
-      assertTrue("Progress stays reachable above the recorder: $pill $recorder", pill.bottom <= recorder.top)
+      assertions()
       composeRule.onNodeWithContentDescription(nativeString("Cancel voice note")).performTouchInput {
         click(Offset(width / 2f, 2f))
       }
