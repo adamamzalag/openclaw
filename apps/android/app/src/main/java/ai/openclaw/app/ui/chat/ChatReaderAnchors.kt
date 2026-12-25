@@ -30,6 +30,7 @@ import kotlin.math.roundToInt
 
 internal class ChatReaderAnchors(
   private val listState: LazyListState?,
+  private val clearancePx: Int,
 ) {
   internal class Row(
     val owner: ChatReaderAnchors,
@@ -60,6 +61,10 @@ internal class ChatReaderAnchors(
   var revision by mutableIntStateOf(0)
     private set
   val layoutInfo: LazyListLayoutInfo? get() = listState?.layoutInfo
+
+  val dockInset: Int get() = chatDockInsetPx(layoutInfo?.beforeContentPadding ?: 0, clearancePx)
+
+  private fun visibleSize(view: LayoutCoordinates): IntSize = IntSize(view.size.width, (view.size.height - dockInset).coerceAtLeast(0))
 
   fun invalidate() {
     clearReading()
@@ -124,9 +129,10 @@ internal class ChatReaderAnchors(
     val height = view.localPositionOf(value.coordinates, local.bottomRight).y - top
     // Width reflow can move scroll boundaries without changing the glyph's height.
     // Reapply the preferred position on geometry changes, retaining real clamps between them.
-    if (value.viewportSize != view.size || value.extentHeight != height) {
-      value.targetY = value.preferredY.coerceIn(0f, (view.size.height - height).coerceAtLeast(0f))
-      value.viewportSize = view.size
+    val viewportSize = visibleSize(view)
+    if (value.viewportSize != viewportSize || value.extentHeight != height) {
+      value.targetY = value.preferredY.coerceIn(0f, (viewportSize.height - height).coerceAtLeast(0f))
+      value.viewportSize = viewportSize
       value.extentHeight = height
     }
     return top
@@ -140,13 +146,14 @@ internal class ChatReaderAnchors(
       .mapNotNull { point ->
         if (point.measurement !== layoutInfo) return@mapNotNull null
         val coordinates = point.coordinates?.takeIf { it.isAttached } ?: return@mapNotNull null
-        val visible = view.localBoundingBoxOf(coordinates).intersect(Rect(0f, 0f, view.size.width.toFloat(), view.size.height.toFloat()))
+        val viewportSize = visibleSize(view)
+        val visible = view.localBoundingBoxOf(coordinates).intersect(Rect(0f, 0f, viewportSize.width.toFloat(), viewportSize.height.toFloat()))
         if (visible.width <= 0f || visible.height <= 0f) return@mapNotNull null
         val layout = point.textLayout
         val local = coordinates.localPositionOf(view, visible.topLeft)
         if (layout == null) {
           val bottom = view.localPositionOf(coordinates, Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())).y
-          Reading(point, coordinates, local, null, null, visible.top, view.size, bottom - visible.top)
+          Reading(point, coordinates, local, null, null, visible.top, viewportSize, bottom - visible.top)
         } else {
           val firstLine = layout.getLineForVerticalPosition(local.y)
           val bottom = coordinates.localPositionOf(view, visible.bottomRight).y
@@ -158,7 +165,7 @@ internal class ChatReaderAnchors(
             val top = view.localPositionOf(coordinates, glyph.topLeft)
             val end = view.localPositionOf(coordinates, glyph.bottomRight)
             if (glyph.width > 0f && glyph.height > 0f && visible.contains(top) && end.x <= visible.right && end.y <= visible.bottom) {
-              Reading(point, coordinates, glyph.topLeft, text, character, top.y, view.size, end.y - top.y)
+              Reading(point, coordinates, glyph.topLeft, text, character, top.y, viewportSize, end.y - top.y)
             } else {
               null
             }

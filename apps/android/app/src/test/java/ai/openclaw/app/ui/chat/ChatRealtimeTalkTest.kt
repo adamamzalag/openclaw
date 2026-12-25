@@ -202,7 +202,8 @@ class ChatRealtimeTalkTest {
         .fetchSemanticsNode()
         .boundsInRoot
     val pill = bounds("return-to-talk")
-    assertTrue(bounds("chat-transcript").bottom <= pill.top)
+    assertTrue(bounds("chat-transcript").bottom >= bounds("chat-composer-surface").bottom)
+    assertTrue(bounds("chat-transcript-dock-fade").bottom > pill.bottom)
     assertTrue(pill.bottom <= bounds("chat-composer-surface").top)
     composeRule.onNodeWithContentDescription("Show Sidebar").performClick()
     composeRule.onNodeWithContentDescription("Settings").performClick()

@@ -798,7 +798,7 @@ fun ChatCodeBlock(
               action.launch {
                 scroll.scrollToItem(0)
                 val size = scroll.layoutInfo.viewportSize
-                requester.bringIntoView(Rect(0f, 0f, size.width.toFloat(), action.viewportHeight(size.height).toFloat()))
+                requester.bringIntoView(Rect(0f, 0f, size.width.toFloat(), action.revealHeight(size.height).toFloat()))
               }
             }) { Text(nativeString("Start of code")) }
             TextButton(onClick = {

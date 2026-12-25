@@ -161,13 +161,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1374,9 +1372,9 @@ internal fun ChatScreen(
     features = features,
     composerStripVisible = composerStripVisible,
     conversationStatus = conversationStatus,
-    browser = { availableHeight ->
-      if (composerOwnerReady && dismissedBrowserPresentations[composerOwner] != browserPresentation?.identity) {
-        browserPresentation?.let { presentation ->
+    browser =
+      browserPresentation?.takeIf { composerOwnerReady && dismissedBrowserPresentations[composerOwner] != it.identity }?.let { presentation ->
+        { availableHeight ->
           key(composerOwner, selectionGeneration) {
             ChatBrowserCard(
               tab = presentation.tab,
@@ -1389,13 +1387,13 @@ internal fun ChatScreen(
             )
           }
         }
-      }
-    },
+      },
     header = { compactHeight, tabletop ->
       if ((!compactHeight || tabletop) && !detailsExpanded) headerContent { detailsExpanded = false }
     },
-  ) { compactHeight, tabletop ->
+  ) { compactHeight, tabletop, inputModifier ->
     ChatComposer(
+      inputModifier = inputModifier,
       agentName = viewModel.chatComposerAgentName(composerOwner),
       ownerReady = composerOwnerReady,
       compactHeight = compactHeight,
@@ -2169,9 +2167,9 @@ private fun ChatMessageList(
   features: List<DisplayFeature>,
   composerStripVisible: Boolean,
   conversationStatus: @Composable () -> Unit,
-  browser: @Composable (Dp) -> Unit,
+  browser: (@Composable (Dp) -> Unit)?,
   header: @Composable (Boolean, Boolean) -> Unit,
-  composer: @Composable (Boolean, Boolean) -> Unit,
+  composer: @Composable (Boolean, Boolean, Modifier) -> Unit,
 ) {
   val streamingAssistantText = streamingAssistant?.text
   val history = remember(messages, sessionKey, mainSessionKey) { prepareChatHistory(messages, sessionKey, mainSessionKey) }
@@ -2265,7 +2263,7 @@ private fun ChatMessageList(
     header = header,
     status = conversationStatus,
     composer = composer,
-    transcript = {
+    transcript = { measuredDockInset, dockFade ->
       CompositionLocalProvider(LocalChatReaderNavigation provides readerScroll.navigation) {
         ChatMessageDisclosure(
           messages = messages,
@@ -2278,19 +2276,23 @@ private fun ChatMessageList(
             key(fullMessageOwner, selectionGeneration, sessionKey) {
               rememberChatCodeReaderForRow(messages, streamingAssistant, fullMessageOwner, activeRunCount, visibleContent)
             }
-          ChatBrowserLayout(browser = browser, modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-            val imeVisible = WindowInsets.ime.getBottom(density) > 0
+          val browserInset = if (browser == null || measuredDockInset == 0.dp) 0.dp else measuredDockInset + ChatDockClearance
+          val dockInset = if (browser == null) measuredDockInset else 0.dp
+          val bottomPadding = if (dockInset > 0.dp) dockInset + ChatDockClearance else 3.dp
+          ChatBrowserLayout(
+            browser = { height -> if (browser != null) Box(Modifier.padding(horizontal = 20.dp)) { browser(height) } },
+            modifier = Modifier.fillMaxSize().padding(bottom = browserInset),
+          ) {
             val jumpVisible = readerScroll.showJumpToLatest
             LazyColumn(
               modifier =
                 Modifier
                   .fillMaxSize()
-                  .padding(bottom = if (imeVisible && jumpVisible) 52.dp else 0.dp)
                   .nestedScroll(readerScroll.nestedScrollConnection)
                   .onGloballyPositioned(readerScroll.navigation.anchors::viewportPlaced),
               state = readerScroll.listState,
               reverseLayout = true,
-              contentPadding = PaddingValues(top = 6.dp, bottom = 3.dp),
+              contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = bottomPadding),
             ) {
               if (historyPaging.hasNewer) {
                 item(key = "history-newer") {
@@ -2497,25 +2499,24 @@ private fun ChatMessageList(
             }
 
             if (timeline.items.isEmpty() && !historyPaging.hasOlder && !historyPaging.hasNewer) {
+              val emptyModifier = Modifier.align(Alignment.Center).padding(start = 20.dp, end = 20.dp, bottom = bottomPadding)
               if (showChatLoadingPlaceholder(historyLoading = historyLoading, healthOk = healthOk, gatewayOffline = gatewayOffline)) {
-                ClawLoadingState(title = nativeString("Loading thread"), modifier = Modifier.align(Alignment.Center))
+                ClawLoadingState(title = nativeString("Loading thread"), modifier = emptyModifier)
               } else {
                 EmptyChatHint(
                   healthOk = healthOk,
                   gatewayOffline = gatewayOffline,
                   onStarterPrompt = onStarterPrompt,
-                  modifier = Modifier.align(Alignment.Center),
+                  modifier = emptyModifier,
                 )
               }
             }
-            // Above the keyboard, keep the smaller jump target clear of the last readable line.
+            if (dockInset > 0.dp) Box(Modifier.matchParentSize().then(dockFade))
             ClawJumpToLatestPill(
               visible = jumpVisible,
               contentDescription = nativeString("Jump to latest"),
               onClick = readerScroll.jumpToLatest,
-              // Clear of the edge, so a swipe that starts there still scrolls the transcript.
-              modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
-              label = if (imeVisible) null else nativeString("Jump to latest"),
+              modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = dockInset + 4.dp),
             )
           }
         }
@@ -3118,7 +3119,7 @@ private fun ChatUserMessageText(
         pendingPlacement = placement
         action.launch {
           val size = placement.await()
-          requester.bringIntoView(Rect(0f, 0f, size.width.toFloat(), action.viewportHeight(size.height).toFloat()))
+          requester.bringIntoView(Rect(0f, 0f, size.width.toFloat(), action.revealHeight(size.height).toFloat()))
         }
       }
     }
@@ -3511,6 +3512,7 @@ private val COMPOSER_EDITOR_INSET = 2.dp
 
 @Composable
 private fun ChatComposer(
+  inputModifier: Modifier,
   agentName: String?,
   ownerReady: Boolean,
   compactHeight: Boolean,
@@ -3796,7 +3798,7 @@ private fun ChatComposer(
                 .fillMaxWidth()
                 .heightIn(min = COMPOSER_EDITOR_MIN_HEIGHT, max = with(LocalDensity.current) { (sixLines + COMPOSER_EDITOR_INSET.roundToPx() * 2).toDp() })
                 .padding(vertical = COMPOSER_EDITOR_INSET),
-              contentAlignment = Alignment.CenterStart,
+              contentAlignment = Alignment.TopStart,
             ) {
               BasicTextField(
                 value = textFieldValue,
@@ -3872,7 +3874,7 @@ private fun ChatComposer(
         if (stripVisible) pillStrip()
       }
       Row(
-        modifier = Modifier.fillMaxWidth().heightIn(max = inputHeightLimit),
+        modifier = inputModifier.fillMaxWidth().heightIn(max = inputHeightLimit),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {

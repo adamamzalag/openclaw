@@ -14,6 +14,7 @@ import android.view.ViewConfiguration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -971,6 +972,27 @@ class ChatReaderScrollOwnershipLayoutTest {
     composeRule.waitForIdle()
   }
 
+  @Test
+  fun jumpAppearsAsSoonAsTheLatestTailPassesTheDock() {
+    showReader(dockInset = 120.dp)
+    val clearance = with(composeRule.density) { ChatDockClearance.roundToPx() }
+
+    fun move(offset: Int) {
+      composeRule.runOnIdle {
+        reader.navigation.pause()
+        reader.listState.requestScrollToItem(0, offset)
+      }
+      composeRule.waitForIdle()
+    }
+    move(clearance)
+    assertFalse(reader.showJumpToLatest)
+    move(clearance + 1)
+    assertTrue(reader.showJumpToLatest)
+    click("Jump to latest")
+    composeRule.waitForIdle()
+    assertFalse(reader.showJumpToLatest)
+  }
+
   private fun viewport(): Viewport =
     composeRule.runOnUiThread {
       Viewport(
@@ -988,6 +1010,7 @@ class ChatReaderScrollOwnershipLayoutTest {
   }
 
   private fun showReader(
+    dockInset: Dp = 0.dp,
     initialHistoryLoading: Boolean = false,
     localSend: Boolean = false,
     readLatestOnNavigation: Boolean = false,
@@ -1090,6 +1113,7 @@ class ChatReaderScrollOwnershipLayoutTest {
             LazyColumn(
               state = current.listState,
               reverseLayout = true,
+              contentPadding = PaddingValues(bottom = if (dockInset > 0.dp) dockInset + ChatDockClearance else 0.dp),
               modifier =
                 Modifier
                   .size(width = viewportWidth(), height = viewportHeight())

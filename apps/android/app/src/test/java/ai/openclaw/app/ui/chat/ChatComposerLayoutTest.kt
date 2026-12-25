@@ -1064,6 +1064,7 @@ class ChatComposerLayoutTest {
         if (fits) {
           assertTrue("Equality must allocate the lower plane: font=$font editor=$bounds hinge=$hinge floors=$upperFloor,$lowerFloor", bounds.top >= hinge.bottom)
           assertTrue(chatWindowBounds(readerHeaderControl("Show Sidebar")).bottom <= hinge.top)
+          composeRule.onNodeWithTag("chat-transcript-dock-fade").assertDoesNotExist()
           assertTrue("Reserve a real reader band", chatWindowBounds(readerTranscript()).height >= readerFloor)
           assertComposerControlsVisible(primaryAction = "Send")
           val layouts = mutableListOf<TextLayoutResult>()
@@ -1211,6 +1212,34 @@ class ChatComposerLayoutTest {
   }
 
   @Test
+  @Config(qualifiers = "w360dp-h720dp-mdpi")
+  fun latestReplyActionsAndTextClearTheDockWithAndWithoutIme() {
+    withReaderHistory(assistantCount = 3, useChatShell = true) {
+      val latest = composeRule.onNode(hasContentDescription("OpenClaw") and hasText("Reader answer 3"))
+      val composer = composeRule.onNodeWithTag("chat-composer-surface")
+      val transcriptId = readerTranscript().fetchSemanticsNode().id
+
+      fun assertClear() {
+        val dock = composer.getUnclippedBoundsInRoot()
+        val tail = latest.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Resting reply $tail must clear dock $dock and fade", tail.bottom <= dock.top - 24.dp)
+        val transcript = readerTranscript()
+        assertTrue(transcript.getUnclippedBoundsInRoot().bottom >= dock.bottom)
+        assertEquals(transcriptId, transcript.fetchSemanticsNode().id)
+        composeRule.onAllNodesWithContentDescription("Reply").assertCountEquals(1)
+        composeRule.onNodeWithContentDescription("Reply").assert(hasAnyAncestor(hasText("Reader answer 3")))
+        jumpToLatestControl().assertDoesNotExist()
+      }
+      assertClear()
+      val before = composer.getUnclippedBoundsInRoot()
+      composerEditor().performClick()
+      applyChatImeInsets()
+      assertTrue(composer.getUnclippedBoundsInRoot().bottom < before.bottom)
+      assertClear()
+    }
+  }
+
+  @Test
   fun shortLoadedHistoryDoesNotOfferJumpWhenBothRowsFit() {
     withReaderHistory(assistantCount = 1) {
       assertReaderMessageVisible("You", "Reader prompt")
@@ -1307,7 +1336,8 @@ class ChatComposerLayoutTest {
       composeRule.runOnIdle { height.value = 440.dp }
       val control = jumpToLatestControl().assertIsDisplayed().assertIsEnabled()
       val jump = control.fetchSemanticsNode().boundsInRoot
-      assertTrue("Jump clears the transcript while typing", readerTranscript().fetchSemanticsNode().boundsInRoot.bottom <= jump.top)
+      val input = composeRule.onNodeWithTag("chat-composer-surface").fetchSemanticsNode().boundsInRoot
+      assertTrue("Jump clears the composer while typing", jump.bottom <= input.top)
       composeRule.onNodeWithContentDescription(nativeString("Details")).assertIsDisplayed().performClick()
 
       val detailsPane = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, nativeString("Details"))
@@ -1456,6 +1486,9 @@ class ChatComposerLayoutTest {
 
       fun assertTailVisible() {
         val ending = readerMarkerBounds(tail)
+        val composer = composeRule.onNodeWithTag("chat-composer-surface").getUnclippedBoundsInRoot()
+        assertTrue(viewport.bottom >= composer.bottom)
+        assertTrue("The latest glyph stays above the fade", ending.bottom <= composer.top - 24.dp)
         assertTrue(
           "The actual ending glyphs must be fully inside the transcript: $ending within $viewport",
           ending.left >= viewport.left && ending.right <= viewport.right && ending.top >= viewport.top && ending.bottom <= viewport.bottom,
@@ -1613,7 +1646,8 @@ class ChatComposerLayoutTest {
       val initialMessages = controller.messages.value
       val initialRoot = composeRule.onNodeWithTag("chat-viewport").getUnclippedBoundsInRoot()
       val initialViewport = transcript.getUnclippedBoundsInRoot()
-      val chrome = (initialRoot.bottom - initialRoot.top) - (initialViewport.bottom - initialViewport.top)
+      val composer = composeRule.onNodeWithTag("chat-composer-surface").getUnclippedBoundsInRoot()
+      val chrome = (initialRoot.bottom - initialRoot.top) - (composer.top - ChatDockClearance - initialViewport.top)
       val targetHeight = chrome + contentSpan + 24.dp
       assertTrue(
         "The measured near-fit target must leave room for a smaller starting viewport: $targetHeight",
@@ -1645,7 +1679,8 @@ class ChatComposerLayoutTest {
         )
         val measuredSpan = assertReaderHistoryFits(assistantCount)
         val viewport = transcript.getUnclippedBoundsInRoot()
-        val actualSpare = (viewport.bottom - viewport.top) - measuredSpan
+        val dock = composeRule.onNodeWithTag("chat-composer-surface").getUnclippedBoundsInRoot()
+        val actualSpare = (dock.top - ChatDockClearance - viewport.top) - measuredSpan
         assertTrue(
           "Cycle $cycle leaves positive space smaller than the former jump strip: $actualSpare",
           actualSpare > 0.dp && actualSpare < 56.dp,
@@ -7578,7 +7613,7 @@ class ChatComposerLayoutTest {
     val transcript = readerTranscript().fetchSemanticsNode().boundsInRoot
     with(composeRule.density) {
       assertTrue("Jump keeps a 48dp touch height: ${node.touchBoundsInRoot}", node.touchBoundsInRoot.height.roundToInt() >= 48.dp.roundToPx())
-      assertEquals("Jump stays centered over the transcript", transcript.center.x, node.boundsInRoot.center.x, 1f)
+      assertEquals("Jump aligns its circle with the composer", composer.right, node.boundsInRoot.right - 4.dp.toPx(), 1.5f)
       assertTrue("Jump overlays the transcript: ${node.boundsInRoot} in $transcript", node.boundsInRoot.top >= transcript.top && node.boundsInRoot.bottom <= transcript.bottom)
       assertTrue("Jump sits directly above the composer: ${node.boundsInRoot} over $composer", composer.top - node.boundsInRoot.bottom in 0f..32.dp.toPx())
     }
