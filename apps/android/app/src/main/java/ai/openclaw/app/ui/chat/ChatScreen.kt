@@ -1863,7 +1863,7 @@ private fun ChatHeader(
       else -> ClawTheme.colors.danger
     }
 
-  Box(modifier = Modifier.fillMaxWidth().heightIn(min = ClawTheme.spacing.touchTarget).background(ClawTheme.colors.canvas)) {
+  Box(modifier = Modifier.fillMaxWidth().heightIn(min = ClawTheme.spacing.touchTarget)) {
     Box(
       modifier = Modifier.align(Alignment.CenterStart).size(ClawTheme.spacing.touchTarget),
       contentAlignment = Alignment.Center,
