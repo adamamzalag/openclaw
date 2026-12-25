@@ -18,6 +18,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -29,6 +31,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
@@ -161,6 +164,34 @@ internal fun ClawGroupedSelectionRow(
   )
 }
 
+private fun Color.neutral(): Color {
+  val gray = (red + green + blue) / 3f
+  return Color(gray, gray, gray)
+}
+
+@Composable
+internal fun clawSwitchColors(): SwitchColors {
+  val colors = ClawTheme.colors
+  val ink = colors.text.neutral()
+  val paper = colors.canvas.neutral()
+  val track = colors.fill.compositeOver(colors.surface).neutral()
+  val outline = colors.textMuted.neutral()
+  return SwitchDefaults.colors(
+    checkedThumbColor = paper,
+    checkedTrackColor = ink,
+    checkedBorderColor = ink,
+    uncheckedThumbColor = ink,
+    uncheckedTrackColor = track,
+    uncheckedBorderColor = outline,
+    disabledCheckedThumbColor = paper,
+    disabledCheckedTrackColor = ink.copy(alpha = ClawDisabledAlpha),
+    disabledCheckedBorderColor = Color.Transparent,
+    disabledUncheckedThumbColor = ink.copy(alpha = ClawDisabledAlpha),
+    disabledUncheckedTrackColor = track,
+    disabledUncheckedBorderColor = outline.copy(alpha = ClawDisabledAlpha),
+  )
+}
+
 @Composable
 internal fun ClawGroupedSwitchRow(
   title: String,
@@ -184,7 +215,7 @@ internal fun ClawGroupedSwitchRow(
     interaction = Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
     modifier = modifier,
   ) {
-    Switch(checked = checked, onCheckedChange = null)
+    Switch(checked = checked, onCheckedChange = null, colors = clawSwitchColors())
   }
 }
 

@@ -57,12 +57,16 @@ import ai.openclaw.app.i18n.verbatimText
 import ai.openclaw.app.providerQualifiedRef
 import ai.openclaw.app.ui.BrowserNavigationRequest
 import ai.openclaw.app.ui.FoldAwareContent
+import ai.openclaw.app.ui.SessionManagementAction
+import ai.openclaw.app.ui.SessionManagementItem
 import ai.openclaw.app.ui.TabletopPaneBounds
 import ai.openclaw.app.ui.UnifiedChatShellScreen
 import ai.openclaw.app.ui.WindowDisplayFeatureSnapshot
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.design.ClawSheetController
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.RecordingHaptics
+import ai.openclaw.app.ui.design.rememberClawSheetController
 import ai.openclaw.app.ui.testFold
 import ai.openclaw.app.voice.TalkModeManager
 import android.Manifest
@@ -379,6 +383,7 @@ class ChatComposerLayoutTest {
 
     publishSessionId(null)
     openActions()
+    assertLabelRail("Refresh chat", "Context", "Dashboard")
     manageItem().assertDoesNotExist()
     // Becoming manageable must not close the menu under the user's finger.
     publishSessionId("release-1")
@@ -433,6 +438,65 @@ class ChatComposerLayoutTest {
     }
   }
 
+  private fun assertLabelRail(vararg labels: String) {
+    fun left(label: String) =
+      composeRule
+        .onNodeWithText(label, useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .boundsInWindow.left
+    val start = left(labels.first())
+    for (label in labels.drop(1)) assertEquals(label, start, left(label), 1f)
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h800dp-mdpi")
+  fun archivedChatInfoKeepsDeleteFullyVisibleWithoutScrolling() {
+    val dark = mutableStateOf(true)
+    lateinit var sheet: ClawSheetController
+    composeRule.setContent {
+      ClawDesignTheme(dark = dark.value) {
+        sheet = rememberClawSheetController()
+        ChatInfoSheet(
+          controller = sheet,
+          info =
+            ChatInfo(
+              title = "Release planning",
+              model = "Default model",
+              onChooseModel = {},
+              stored = true,
+              folder = null,
+              onMoveToFolder = null,
+              context = "25%",
+              onOpenContext = {},
+              compact = ChatInfoCompact(running = false, enabled = true) {},
+              alertsMuted = null,
+              onMuteAlerts = {},
+              manage =
+                listOf(
+                  SessionManagementItem(SessionManagementAction.Unarchive, "Unarchive"),
+                  SessionManagementItem(SessionManagementAction.Delete, "Delete…"),
+                ),
+              onOpenManage = {},
+              onManage = {},
+            ),
+        )
+      }
+    }
+    composeRule.runOnIdle { assertTrue(sheet.open()) }
+    for (mode in listOf(true, false)) {
+      composeRule.runOnIdle { dark.value = mode }
+      assertLabelRail("Model", "Unarchive", "Delete…")
+      composeRule.onNodeWithText("Manage chat…").assertDoesNotExist()
+      val delete =
+        composeRule
+          .onNodeWithText("Delete…")
+          .assertIsDisplayed()
+          .fetchSemanticsNode()
+          .boundsInWindow
+      assertTrue("$delete", delete.height >= 48f && delete.bottom < 800f)
+    }
+  }
+
   @Test
   fun chatTitleOpensInfoThatBelongsToTheOpenChat() {
     val gateway = AndroidScreenshotFixture.gatewayId
@@ -484,6 +548,7 @@ class ChatComposerLayoutTest {
       openInfo()
       composeRule.onNode(hasText("Folder") and hasText("Work") and hasAnyAncestor(isDialog())).assertExists()
       for (action in listOf("Model", "Folder", "Context", "Compact context", "Alerts for this chat", "Manage chat…", "Rename…", "Archive")) inSheet(action).assertIsDisplayed()
+      assertLabelRail("Model", "Folder", "Context", "Compact context", "Alerts for this chat", "Manage chat…", "Rename…", "Archive")
       // The Gateway deletes only archived chats.
       composeRule.onNodeWithText("Delete…").assertDoesNotExist()
       inSheet("Alerts for this chat").performScrollTo().assertIsOn().performClick()

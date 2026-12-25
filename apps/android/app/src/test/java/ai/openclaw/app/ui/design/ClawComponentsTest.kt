@@ -88,6 +88,32 @@ class ClawComponentsTest {
   val composeRule = createComposeRule()
 
   @Test
+  fun switchesStayNeutralAndDistinctAcrossPalettes() {
+    composeRule.setContent {
+      for (family in AppearanceThemeFamily.entries) {
+        for (dark in listOf(false, true)) {
+          ClawDesignTheme(dark = dark, family = family) {
+            val colors = ClawTheme.colors
+            val switch = clawSwitchColors()
+            val label = "$family dark=$dark"
+            for (color in listOf(switch.uncheckedThumbColor, switch.uncheckedBorderColor, switch.uncheckedTrackColor, switch.checkedThumbColor, switch.checkedTrackColor)) {
+              assertEquals(label, color.red, color.green, 0f)
+              assertEquals(label, color.green, color.blue, 0f)
+            }
+            assertTrue(label, contrastRatio(switch.uncheckedThumbColor, switch.uncheckedTrackColor) >= 3f)
+            assertTrue(label, contrastRatio(switch.uncheckedBorderColor, switch.uncheckedTrackColor) >= 3f)
+            assertTrue(label, contrastRatio(switch.checkedThumbColor, switch.checkedTrackColor) >= 3f)
+            for (surface in listOf(colors.canvas, colors.surface, colors.surfaceRaised)) {
+              assertTrue(label, contrastRatio(switch.uncheckedBorderColor, surface) >= 3f)
+              assertTrue(label, contrastRatio(switch.checkedTrackColor, surface) >= 3f)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @Test
   fun plainBackButtonPaintsTheSameOutlineAsTheScaledGlyph() {
     composeRule.setContent {
       ClawDesignTheme {

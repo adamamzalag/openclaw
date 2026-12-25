@@ -1,5 +1,6 @@
 package ai.openclaw.app.ui
 
+import ai.openclaw.app.AppLanguage
 import ai.openclaw.app.AppearanceThemeMode
 import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.GatewayChannelSummary
@@ -46,6 +47,15 @@ class ShellScreenLogicTest {
   fun appearanceThemeModeDefaultsToDarkForExistingInstalls() {
     assertEquals(AppearanceThemeMode.Dark, AppearanceThemeMode.fromRawValue(null))
     assertEquals(AppearanceThemeMode.Dark, AppearanceThemeMode.fromRawValue("unknown"))
+  }
+
+  @Test
+  fun appearanceSummaryShowsOnlyExplicitLanguageOverrides() {
+    for (mode in AppearanceThemeMode.entries) {
+      val theme = appearanceThemeSummary(mode)
+      assertEquals(theme, appearanceSettingsSummary(mode, AppLanguage.System).resolveNativeText())
+      assertEquals("$theme · Español", appearanceSettingsSummary(mode, AppLanguage.Spanish).resolveNativeText())
+    }
   }
 
   @Test
@@ -628,6 +638,29 @@ class ShellScreenLogicTest {
       ),
     )
     assertEquals("OC", overviewAgentBadgeText(agents = emptyList(), defaultAgentId = null))
+  }
+
+  @Test
+  fun overviewCountsWorkingRowsEvenWhenTheOpenChatIsIdle() {
+    val sessions = listOf(ChatSessionEntry(key = "other", updatedAtMs = null, status = " Running "))
+    assertEquals("Working", overviewRecentSessionRows(sessions, null).single().state.working)
+    val count = overviewWorkingCount(sessions, activeSessionKey = "main", pendingRunCount = 0)
+    assertEquals("1 working, 1 needs you", overviewAgentActivityText(true, count, needsYou = 1))
+  }
+
+  @Test
+  fun overviewCountsEachWorkingKeyOnceAndAddsOnlyUnlistedPendingRuns() {
+    val active = ChatSessionEntry(key = "main", updatedAtMs = null, hasActiveRun = true)
+    val sessions =
+      listOf(
+        active,
+        active,
+        active.copy(key = "queued", status = "queued"),
+        active.copy(key = "done", status = "completed"),
+        active.copy(key = "idle", status = "running", hasActiveRun = false),
+      )
+    assertEquals(2, overviewWorkingCount(sessions, activeSessionKey = "main", pendingRunCount = 1))
+    assertEquals(4, overviewWorkingCount(sessions, activeSessionKey = "idle", pendingRunCount = 2))
   }
 
   @Test

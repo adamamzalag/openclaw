@@ -6,6 +6,7 @@ import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.captionColor
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.clawColorsForTheme
 import ai.openclaw.app.ui.design.fill
@@ -50,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -109,7 +111,10 @@ internal fun talkTime(elapsedMs: Long): String {
 }
 
 @Composable
-private fun Timer(started: Long) {
+private fun Timer(
+  started: Long,
+  color: Color,
+) {
   val time by produceState(talkTime(SystemClock.elapsedRealtime() - started), started) {
     while (true) {
       val elapsed = SystemClock.elapsedRealtime() - started
@@ -117,7 +122,7 @@ private fun Timer(started: Long) {
       delay(1000 - elapsed % 1000)
     }
   }
-  Text(time, style = ClawTheme.type.rowCaption.copy(fontFeatureSettings = "tnum"), maxLines = 1, modifier = Modifier.testTag("talk-time"))
+  Text(time, color = color, style = ClawTheme.type.rowCaption.copy(fontFeatureSettings = "tnum"), maxLines = 1, modifier = Modifier.testTag("talk-time"))
 }
 
 @Composable
@@ -141,7 +146,7 @@ internal fun TalkReturnPill(
     ) {
       ClawIcon(ClawIcons.Waveform, null, tint = colors.text)
       Text(state.label(), Modifier.weight(1f, fill = false), style = ClawTheme.type.label, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      Timer(started)
+      Timer(started, colors.captionColorOn(colors.fill))
     }
     ClawPlainIconButton(ClawIcons.Stop, nativeString("End Talk"), onEnd, Modifier.testTag("talk-pill-end"))
   }
@@ -170,7 +175,7 @@ internal fun TalkFullScreen(
       Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {
           Text(title, style = ClawTheme.type.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-          Timer(started)
+          Timer(started, colors.captionColor)
         }
         Row(
           Modifier

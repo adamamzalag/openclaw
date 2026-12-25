@@ -12,8 +12,7 @@ import ai.openclaw.app.ui.design.ClawSheetContainer
 import ai.openclaw.app.ui.design.ClawSheetController
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.sessionManagementSheetGroups
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -65,6 +64,7 @@ internal fun ChatInfoSheet(
   ClawSheetContainer(controller = controller, title = nativeString("Chat info"), subtitle = info.title) { sheet ->
     // Each of these opens or changes something else, so the sheet gets out of the way first.
     fun leavingFor(action: (() -> Unit)?): (() -> Unit)? = action?.let { { sheet.finish(it) } }
+    val manage = info.manage.filter { it.action in quickManageActions }
     ClawGroupedCard(Modifier.padding(horizontal = ClawTheme.spacing.sm)) {
       ClawGroupedRow(title = nativeString("Model"), icon = ClawIcons.Providers, value = info.model, onClick = leavingFor(info.onChooseModel))
       ClawGroupedRow(
@@ -95,17 +95,20 @@ internal fun ChatInfoSheet(
         checked = muted == false,
         onCheckedChange = { on -> sheet.update { info.onMuteAlerts(!on) } },
       )
-      ClawGroupedRow(
-        title = nativeString("Manage chat…"),
-        icon = ChatIcons.SlidersHorizontal,
-        enabled = info.onOpenManage != null,
-        onClick = leavingFor(info.onOpenManage),
-      )
+      if (manage.isEmpty() || manage.size < info.manage.size) {
+        ClawGroupedRow(
+          title = nativeString("Manage chat…"),
+          icon = ChatIcons.SlidersHorizontal,
+          enabled = info.onOpenManage != null,
+          onClick = leavingFor(info.onOpenManage),
+        )
+      }
     }
-    val manage = info.manage.filter { it.action in quickManageActions }
     if (manage.isNotEmpty()) {
-      Spacer(Modifier.height(ClawTheme.spacing.xs))
-      ClawSheetActions(sheet, sessionManagementSheetGroups(manage, info.onManage))
+      val actions = sessionManagementSheetGroups(manage, info.onManage).flatten()
+      Column(Modifier.padding(top = ClawTheme.spacing.xxs).padding(horizontal = ClawTheme.spacing.xs)) {
+        ClawSheetActions(sheet, listOf(actions))
+      }
     }
   }
 }

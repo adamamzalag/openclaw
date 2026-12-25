@@ -1,10 +1,14 @@
 package ai.openclaw.app.ui.talk
 
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.clawColorsForTheme
+import ai.openclaw.app.ui.design.contrastRatio
+import ai.openclaw.app.ui.design.fill
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -37,6 +41,32 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "en-rUS-w360dp-h800dp-mdpi")
 class TalkFullScreenTest {
   @get:Rule val ui = createComposeRule()
+
+  @Test
+  fun returnPillTimerIsReadableInDarkAndLight() {
+    val dark = mutableStateOf(true)
+    val started = SystemClock.elapsedRealtime()
+    ui.setContent {
+      ClawDesignTheme(dark = dark.value) {
+        TalkReturnPill(TalkState.Listening, started, {}, {})
+      }
+    }
+    for (mode in listOf(true, false)) {
+      ui.runOnIdle { dark.value = mode }
+      val layouts = mutableListOf<TextLayoutResult>()
+      ui
+        .onNodeWithTag("talk-time", useUnmergedTree = true)
+        .assertIsDisplayed()
+        .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+      val color =
+        layouts
+          .single()
+          .layoutInput.style.color
+      val colors = clawColorsForTheme(dark = mode, accentArgb = null)
+      assertEquals(colors.captionColorOn(colors.fill), color)
+      assertTrue(contrastRatio(color, colors.fill.compositeOver(colors.canvas)) >= 4.5f)
+    }
+  }
 
   @Test
   fun statePriorityAndTimer() {

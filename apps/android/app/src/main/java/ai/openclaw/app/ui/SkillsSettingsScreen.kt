@@ -25,6 +25,7 @@ import ai.openclaw.app.ui.design.ClawTextBadge
 import ai.openclaw.app.ui.design.ClawTextField
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.badgeInitials
+import ai.openclaw.app.ui.design.clawSwitchColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -356,6 +357,7 @@ private fun SkillSwitchPanel(
         )
       }
       Switch(
+        colors = clawSwitchColors(),
         checked = !skill.disabled,
         onCheckedChange = { onSkillEnabledChange(skill.skillKey, it) },
         enabled = canManageSkills && !isMutating,
@@ -409,6 +411,7 @@ private fun SkillListRow(
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         ClawStatusPill(text = skillStatusText(skill), status = skillStatus(skill))
         Switch(
+          colors = clawSwitchColors(),
           checked = !skill.disabled,
           onCheckedChange = { onSkillEnabledChange(skill.skillKey, it) },
           enabled = canManageSkills && !isMutating,

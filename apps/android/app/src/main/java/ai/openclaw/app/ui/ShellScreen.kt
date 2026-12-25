@@ -1,5 +1,7 @@
 package ai.openclaw.app.ui
 
+import ai.openclaw.app.AppLanguage
+import ai.openclaw.app.AppearanceThemeMode
 import ai.openclaw.app.BuildConfig
 import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.GatewayChannelsSummary
@@ -10,6 +12,7 @@ import ai.openclaw.app.HomeDestination
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.R
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.chat.isSessionRunActive
 import ai.openclaw.app.currentAppLanguage
 import ai.openclaw.app.firstGraphemeOrNull
 import ai.openclaw.app.gateway.GatewaySessionRouting
@@ -494,6 +497,11 @@ private fun OverviewScreen(
 ) {
   val sessions by viewModel.chatSessions.collectAsState()
   val pendingRunCount by viewModel.pendingRunCount.collectAsState()
+  val activeSessionKey by viewModel.chatSessionKey.collectAsState()
+  val workingCount =
+    remember(sessions, activeSessionKey, pendingRunCount) {
+      overviewWorkingCount(sessions, activeSessionKey, pendingRunCount)
+    }
   val gatewayConnectionDisplay by viewModel.gatewayConnectionDisplay.collectAsState()
   val isConnected = gatewayConnectionDisplay.isConnected
   val models by viewModel.providerModelCatalog.collectAsState()
@@ -609,7 +617,7 @@ private fun OverviewScreen(
             Column(modifier = Modifier.weight(1f)) {
               Text(text = activeAgentName, style = ClawTheme.type.title, color = ClawTheme.colors.text)
               Text(
-                text = overviewAgentActivityText(isConnected, pendingRunCount, pendingApprovalsCount + pendingQuestions),
+                text = overviewAgentActivityText(isConnected, workingCount, pendingApprovalsCount + pendingQuestions),
                 style = ClawTheme.type.body.tabularNumerals(),
                 color = ClawTheme.colors.captionColor,
               )
@@ -857,6 +865,15 @@ private fun overviewAgent(
   return defaultId?.let { id -> agents.firstOrNull { it.id == id } } ?: agents.firstOrNull()
 }
 
+internal fun overviewWorkingCount(
+  sessions: List<ChatSessionEntry>,
+  activeSessionKey: String,
+  pendingRunCount: Int,
+): Int {
+  val workingKeys = sessions.filter { isSessionRunActive(it.hasActiveRun, it.status) }.mapTo(mutableSetOf()) { it.key }
+  return workingKeys.size + if (activeSessionKey in workingKeys) 0 else pendingRunCount
+}
+
 internal fun overviewAgentActivityText(
   isConnected: Boolean,
   pendingRunCount: Int,
@@ -1011,6 +1028,15 @@ internal fun stableOverviewRecentRows(
   }
 }
 
+internal fun appearanceSettingsSummary(
+  mode: AppearanceThemeMode,
+  language: AppLanguage,
+): NativeText {
+  val theme = appearanceThemeSummary(mode)
+  if (language.languageTag == null || language.displayName == theme) return verbatimText(theme)
+  return joinedNativeText(separator = " · ", parts = listOf(verbatimText(theme), verbatimText(language.displayName)))
+}
+
 @Composable
 private fun SettingsShellScreen(
   viewModel: MainViewModel,
@@ -1058,10 +1084,7 @@ private fun SettingsShellScreen(
     listOf(
       SettingsRow(
         SettingsRoute.Appearance,
-        joinedNativeText(
-          separator = " · ",
-          parts = listOf(verbatimText(appearanceThemeSummary(appearanceThemeMode)), verbatimText(appLanguage.displayName)),
-        ),
+        appearanceSettingsSummary(appearanceThemeMode, appLanguage),
       ),
       SettingsRow(SettingsRoute.Voice, if (speakerEnabled) nativeText("Speaker on") else nativeText("Speaker muted")),
       SettingsRow(

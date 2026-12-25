@@ -101,6 +101,7 @@ import ai.openclaw.app.ui.design.ProviderBrandIcon
 import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.captionColor
 import ai.openclaw.app.ui.design.captionColorOn
+import ai.openclaw.app.ui.design.clawSwitchColors
 import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawSheetController
@@ -1961,7 +1962,7 @@ private fun ChatHeader(
                       leading = {
                         CircularProgressIndicator(
                           progress = { summary?.fraction ?: 0f },
-                          modifier = Modifier.size(18.dp).clearAndSetSemantics { summary?.let { stateDescription = it.detail } },
+                          modifier = Modifier.size(ClawTheme.spacing.iconV3).clearAndSetSemantics { summary?.let { stateDescription = it.detail } },
                           color = chatContextColor(summary),
                           trackColor = ClawTheme.colors.borderStrong,
                           strokeWidth = 2.dp,
@@ -4178,6 +4179,7 @@ private fun ChatEffortSheet(
           )
         }
         Switch(
+          colors = clawSwitchColors(),
           checked = fastMode,
           onCheckedChange = { if (admitAction()) onFastModeChange(it) },
           enabled = fastModeEnabled,

@@ -80,6 +80,7 @@ import ai.openclaw.app.ui.design.TalkWaveformPhase
 import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.badgeInitials
 import ai.openclaw.app.ui.design.captionColor
+import ai.openclaw.app.ui.design.clawSwitchColors
 import ai.openclaw.app.uppercaseFirstGraphemeOrNull
 import ai.openclaw.app.voice.AudioInputDeviceOption
 import ai.openclaw.app.voice.TalkChime
@@ -1875,6 +1876,7 @@ private fun GatewaySettingsScreen(
             icon = if (entry.stableId == activeGatewayStableId) ClawIcons.Check else ClawIcons.Cloud,
             trailing = {
               Switch(
+                colors = clawSwitchColors(),
                 modifier = Modifier.semantics { contentDescription = entry.displayName },
                 checked = entry.stableId == activeGatewayStableId || entry.stableId in connectedGatewayStableIds,
                 onCheckedChange = { enabled ->

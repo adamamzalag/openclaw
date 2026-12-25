@@ -386,7 +386,7 @@ internal fun SessionsScreen(
                 }
               },
             // The dock floats over the list, so the last row can always scroll clear of it.
-            contentPadding = PaddingValues(bottom = dockSpace),
+            contentPadding = PaddingValues(bottom = dockSpace + 20.dp),
           ) {
             // Keeps a list at rest pinned to its top; otherwise the first row holds its place and "Needs you" arrives above the screen.
             item(key = "top") { Spacer(Modifier.height(ClawTheme.spacing.xxxs)) }
@@ -805,7 +805,7 @@ internal fun sessionRowState(
   val session = entry.session
   // Children that are not loaded have no rows of their own, so the parent speaks for them too.
   val hidden = entry.descendantState.takeIf { !expanded || !entry.hasChildren } ?: SessionDescendantState()
-  val running = isSessionRunActive(session.hasActiveRun, session.status?.trim()?.lowercase())
+  val running = isSessionRunActive(session.hasActiveRun, session.status)
   val agentStatus = session.liveAgentStatus(nowMs)
   val runError = session.unreadRunError()
   val failedHeadline = session.observerHeadline(running)?.takeIf { !running && session.observerDigest?.health == "failed" }

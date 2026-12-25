@@ -23,6 +23,7 @@ import ai.openclaw.app.ui.design.ClawStatus
 import ai.openclaw.app.ui.design.ClawStatusPill
 import ai.openclaw.app.ui.design.ClawTextField
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.clawSwitchColors
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -325,6 +326,7 @@ private fun CronSwitchRow(
       )
     }
     Switch(
+      colors = clawSwitchColors(),
       checked = checked,
       onCheckedChange = onCheckedChange,
       enabled = enabled,
