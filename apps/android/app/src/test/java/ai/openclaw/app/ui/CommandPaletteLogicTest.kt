@@ -484,15 +484,18 @@ class CommandPaletteLogicTest {
         }
         if (sidebar) {
           composeRule.onNodeWithTag("sidebar-open-settings").performClick()
-          for ((title, state) in listOf("Activity active" to "Queued", "Activity queued" to "Queued", "Activity idle" to null, "Activity finished" to null)) {
+          for ((title, waiting) in listOf("Activity active" to true, "Activity queued" to true, "Activity idle" to false, "Activity finished" to false)) {
             val row =
               composeRule
                 .onNode(hasText(title) and hasClickAction() and hasAnyAncestor(hasTestTag("sidebar-drawer")))
                 .performScrollTo()
                 .assertIsDisplayed()
-            assertEquals("$title must describe current activity", state?.let { nativeString(it) }, row.fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
+            val semantics = row.fetchSemanticsNode().config
+            val detail = nativeString("Waiting for a concurrency slot")
+            assertEquals("$title must describe current activity", waiting, semantics[SemanticsProperties.Text].any { it.text == detail })
+            assertEquals("$title must not announce the visible detail twice", null, semantics.getOrNull(SemanticsProperties.StateDescription))
           }
-          composeRule.onNodeWithTag("sidebar-close").performClick()
+          composeRule.onNodeWithContentDescription("Close navigation menu").performSemanticsAction(SemanticsActions.OnClick)
           return@withShell
         }
         composeRule.onNodeWithContentDescription(nativeString("Search settings")).performClick()

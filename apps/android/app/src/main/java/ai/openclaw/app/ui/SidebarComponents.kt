@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -400,6 +401,9 @@ internal fun SidebarSessionRow(
   session: ChatSessionEntry,
   selected: Boolean,
   palette: SidebarPalette,
+  nowMs: Long,
+  /** Marks a pinned chat listed outside the Pinned section, whose heading already says so. */
+  showPin: Boolean,
   onClick: () -> Unit,
   onDragCommit: ((Int) -> Unit)? = null,
   onDragActiveChange: (Boolean) -> Unit = {},
@@ -415,7 +419,7 @@ internal fun SidebarSessionRow(
       hasActiveRun = session.hasActiveRun,
       unread = session.unread == true,
     )
-  val row = sidebarRowState(sessionPresentationTitle(session) { session.key }, session, activity, attention, selected)
+  val row = sidebarRowState(sessionPresentationTitle(session) { session.key }, session, activity, attention, selected, nowMs)
   SidebarRowSurface(
     selected = selected,
     stateDescription = row.unseenStatus,
@@ -428,8 +432,9 @@ internal fun SidebarSessionRow(
     contentPadding = PaddingValues(start = 12.dp + sidebarChildIndent * depth, end = if (trailingAction == null) 12.dp else 4.dp),
     trailingAction = trailingAction,
   ) {
-    SidebarSessionContent(row, palette, activity, attention, session.pinned == true)
-    children?.let { SidebarSessionChildrenToggle(it, palette, selected) }
+    SidebarSessionContent(row, palette, activity, attention, showPin) {
+      children?.let { SidebarSessionChildrenToggle(it, palette, selected) }
+    }
   }
 }
 
@@ -439,11 +444,13 @@ internal fun sidebarRowState(
   activity: SidebarSessionActivity?,
   attention: SidebarAttention?,
   selected: Boolean,
+  nowMs: Long,
 ): ClawSessionRowState {
   val declared = session?.agentStatus?.takeIf { it.attention != null && it.expiresAt > System.currentTimeMillis() && it.note.isNotBlank() }
   val working = activity == SidebarSessionActivity.Queued || activity == SidebarSessionActivity.Running
   return ClawSessionRowState(
     title = title,
+    time = session?.let { it.lastActivityAt ?: it.updatedAtMs }?.let { relativeSessionTime(it, nowMs) },
     selected = selected,
     working =
       if (working) {
@@ -467,6 +474,8 @@ internal fun RowScope.SidebarSessionContent(
   attention: SidebarAttention?,
   pinned: Boolean,
   enabled: Boolean = true,
+  /** Drawn before the time, so times and status slots line up on every row. */
+  beforeTime: @Composable () -> Unit = {},
 ) {
   val colors = ClawTheme.colors
   val background = colors.rowBackground(palette.background, state.selected)
@@ -500,12 +509,25 @@ internal fun RowScope.SidebarSessionContent(
       )
     }
   }
-  when {
-    attention != null -> SidebarAttentionIndicator(attention, palette)
-    activity != null -> SidebarSessionActivityIndicator(activity, palette)
-    state.attention != null -> ClawIcon(ClawIcons.AlertCircle, null, size = 16.dp, tint = colors.warning)
-  }
+  beforeTime()
   if (pinned) ClawIcon(ClawIcons.Pin, nativeString("Pinned"), size = 16.dp, tint = caption)
+  state.time?.let { time ->
+    Text(
+      text = time,
+      style = ClawTheme.type.rowCaption.tabularNumerals(),
+      color = caption,
+      maxLines = 1,
+      modifier = Modifier.testTag("sidebar-session-time"),
+    )
+  }
+  // Holds its place when empty. The attention button is larger and overhangs it evenly.
+  Box(Modifier.size(16.dp).testTag("sidebar-session-slot").wrapContentSize(unbounded = true), contentAlignment = Alignment.Center) {
+    when {
+      attention != null -> SidebarAttentionIndicator(attention, palette)
+      activity != null -> SidebarSessionActivityIndicator(activity, palette)
+      state.attention != null -> ClawIcon(ClawIcons.AlertCircle, null, size = 16.dp, tint = colors.warning)
+    }
+  }
 }
 
 @Composable

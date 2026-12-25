@@ -600,7 +600,7 @@ class RootScreenFoldTest {
         up()
       }
       composeRule.mainClock.advanceTimeBy(1_000)
-      composeRule.onNodeWithTag("sidebar-close").assertIsNotDisplayed()
+      composeRule.onNodeWithTag("sidebar-search-toggle").assertIsNotDisplayed()
 
       composeRule.onRoot().performTouchInput {
         down(Offset(2f, 400f))
@@ -621,40 +621,40 @@ class RootScreenFoldTest {
         up()
       }
       composeRule.mainClock.advanceTimeBy(1_000)
-      composeRule.onNodeWithTag("sidebar-close").assertIsDisplayed()
+      composeRule.onNodeWithTag("sidebar-search-toggle").assertIsDisplayed()
       composeRule.onNodeWithContentDescription("Close navigation menu").assertIsDisplayed()
 
-      val closeButton = composeRule.onNodeWithTag("sidebar-close")
-      val idleCloseHeight = closeButton.fetchSemanticsNode().boundsInRoot.height
+      val headerButton = composeRule.onNodeWithTag("sidebar-search-toggle")
+      val idleHeaderHeight = headerButton.fetchSemanticsNode().boundsInRoot.height
       composeRule.runOnIdle {
         backDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 400f, 0f, BackEventCompat.EDGE_LEFT))
         backDispatcher.dispatchOnBackProgressed(BackEventCompat(80f, 400f, 0.4f, BackEventCompat.EDGE_LEFT))
       }
       composeRule.mainClock.advanceTimeBy(32)
       val predictive = windowBounds(sheet)
-      assertTrue("Predictive Back must visibly scale the real drawer content", closeButton.fetchSemanticsNode().boundsInRoot.height < idleCloseHeight)
+      assertTrue("Predictive Back must visibly scale the real drawer content", headerButton.fetchSemanticsNode().boundsInRoot.height < idleHeaderHeight)
       emit(listOf(testFold(Rect(0, 300, view.width, 320))))
       composeRule.mainClock.advanceTimeBy(160)
       val relocatedPredictive = windowBounds(sheet)
       assertEquals("Y-only relocation keeps the native sheet width", predictive.width(), relocatedPredictive.width())
-      val relocatedCloseHeight = closeButton.fetchSemanticsNode().boundsInRoot.height
-      assertTrue("Relocation must not clear active predictive scaling", relocatedCloseHeight < idleCloseHeight)
-      composeRule.onNodeWithTag("sidebar-close").assertIsDisplayed()
+      val relocatedHeaderHeight = headerButton.fetchSemanticsNode().boundsInRoot.height
+      assertTrue("Relocation must not clear active predictive scaling", relocatedHeaderHeight < idleHeaderHeight)
+      composeRule.onNodeWithTag("sidebar-search-toggle").assertIsDisplayed()
       composeRule.onNodeWithContentDescription("Close navigation menu").assertIsDisplayed()
       composeRule.runOnIdle {
         backDispatcher.dispatchOnBackProgressed(BackEventCompat(160f, 400f, 0.7f, BackEventCompat.EDGE_LEFT))
       }
       composeRule.mainClock.advanceTimeBy(32)
-      assertTrue("The same predictive gesture must accept further progress", closeButton.fetchSemanticsNode().boundsInRoot.height < relocatedCloseHeight)
+      assertTrue("The same predictive gesture must accept further progress", headerButton.fetchSemanticsNode().boundsInRoot.height < relocatedHeaderHeight)
       composeRule.runOnIdle { backDispatcher.onBackPressed() }
       composeRule.mainClock.advanceTimeBy(1_000)
-      composeRule.onNodeWithTag("sidebar-close").assertIsNotDisplayed()
+      composeRule.onNodeWithTag("sidebar-search-toggle").assertIsNotDisplayed()
       composeRule.onNodeWithContentDescription("Show Sidebar").performClick()
       composeRule.mainClock.advanceTimeBy(1_000)
-      composeRule.onNodeWithTag("sidebar-close").assertIsDisplayed()
+      composeRule.onNodeWithTag("sidebar-search-toggle").assertIsDisplayed()
       composeRule.runOnIdle { backDispatcher.onBackPressed() }
       composeRule.mainClock.advanceTimeBy(1_000)
-      composeRule.onNodeWithTag("sidebar-close").assertIsNotDisplayed()
+      composeRule.onNodeWithTag("sidebar-search-toggle").assertIsNotDisplayed()
       Settings.Global.putFloat(view.context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
       composeRule.mainClock.advanceTimeBy(32)
       composeRule.mainClock.autoAdvance = true
@@ -709,7 +709,7 @@ class RootScreenFoldTest {
       editor.assertIsFocused()
       composeRule.onRoot().performKeyInput { pressKey(Key.B) }
       editor.assertTextEquals("Keep this draftb")
-      composeRule.onNodeWithTag("sidebar-close").assertDoesNotExist()
+      composeRule.onNodeWithContentDescription("Close navigation menu").assertDoesNotExist()
       emit(emptyList())
       editor.assertTextEquals("Keep this draftb")
       focusedAfterMove += editor.fetchSemanticsNode().config[SemanticsProperties.Focused]
@@ -718,7 +718,7 @@ class RootScreenFoldTest {
       editor.assertTextEquals("Keep this draftbf")
       assertEquals(editorId, editor.fetchSemanticsNode().id)
       composeRule.onNodeWithContentDescription("Show Sidebar").performClick()
-      composeRule.onNodeWithTag("sidebar-close").assertIsDisplayed()
+      composeRule.onNodeWithTag("sidebar-search-toggle").assertIsDisplayed()
       composeRule.runOnIdle { backDispatcher.onBackPressed() }
       editor.assertIsDisplayed().assertTextEquals("Keep this draftbf")
       assertEquals("Keep editor focus through both reparentings", listOf(true, true), focusedAfterMove)
@@ -975,10 +975,10 @@ class RootScreenFoldTest {
         composeRule.onNodeWithContentDescription("Search settings").assertDoesNotExist()
         setPermanentSidebar(expandedWindow, visible = false)
         composeRule.onNodeWithTag("sidebar-open-overview").performClick()
-        composeRule.onNodeWithTag("sidebar-close").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-search-toggle").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Close navigation menu").assertIsDisplayed()
         composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithTag("sidebar-close").performClick()
+        composeRule.onNodeWithContentDescription("Close navigation menu").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.mainClock.advanceTimeBy(32)
         setPermanentSidebar(expandedWindow, visible = true)
         composeRule.mainClock.autoAdvance = true
@@ -999,7 +999,7 @@ class RootScreenFoldTest {
     withRoot(completed = true) {
       for (expandedWindow in listOf(false, true)) {
         composeRule.onNodeWithTag("sidebar-open-settings").performClick()
-        composeRule.onNodeWithTag("sidebar-close").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-search-toggle").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Close navigation menu").assertIsDisplayed()
         composeRule.runOnIdle {
           backDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, BackEventCompat.EDGE_LEFT))
@@ -1016,13 +1016,13 @@ class RootScreenFoldTest {
         composeRule.onNodeWithContentDescription("Search settings").assertIsDisplayed()
         setPermanentSidebar(expandedWindow, visible = false)
         composeRule.onNodeWithTag("sidebar-open-settings").performClick()
-        composeRule.onNodeWithTag("sidebar-close").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-search-toggle").assertIsDisplayed()
         composeRule.runOnIdle {
           backDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, BackEventCompat.EDGE_LEFT))
           backDispatcher.dispatchOnBackProgressed(BackEventCompat(80f, 300f, 0.4f, BackEventCompat.EDGE_LEFT))
           backDispatcher.onBackPressed()
         }
-        composeRule.onNodeWithTag("sidebar-close").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("sidebar-search-toggle").assertIsNotDisplayed()
         composeRule.onNodeWithContentDescription("Search settings").assertIsDisplayed()
       }
     }
@@ -1067,9 +1067,14 @@ class RootScreenFoldTest {
         composeRule.runOnIdle { assertEquals("A stale drag must not reorder the new host", order, model.sidebarPageOrder.value) }
         setPermanentSidebar(expandedWindow, visible = false)
         composeRule.onNodeWithTag("sidebar-open-settings").performClick()
-        composeRule.onNodeWithTag("sidebar-close").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-search-toggle").assertIsDisplayed()
         composeRule.onNodeWithTag("sidebar-drawer").performTouchInput { swipeLeft() }
-        composeRule.onNodeWithTag("sidebar-close").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("sidebar-search-toggle").assertIsNotDisplayed()
+        // Without a close button, a tap on the dimmed screen beside the drawer closes it too.
+        composeRule.onNodeWithTag("sidebar-open-settings").performClick()
+        composeRule.onNodeWithTag("sidebar-search-toggle").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Close navigation menu").performTouchInput { click(centerRight - Offset(4f, 0f)) }
+        composeRule.onNodeWithTag("sidebar-search-toggle").assertIsNotDisplayed()
         composeRule.onNodeWithContentDescription("Search settings").assertIsDisplayed()
       }
     }

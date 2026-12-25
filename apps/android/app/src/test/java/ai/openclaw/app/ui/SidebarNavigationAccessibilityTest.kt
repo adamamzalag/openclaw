@@ -27,6 +27,7 @@ import ai.openclaw.app.i18n.NativeStringResources
 import ai.openclaw.app.i18n.verbatimText
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.design.clawColorsForTheme
+import ai.openclaw.app.ui.sessions.SessionViewOptions
 import ai.openclaw.app.ui.sidebar.SIDEBAR_RECENT_FIRST_LIMIT
 import android.content.Context
 import android.graphics.Bitmap
@@ -66,6 +67,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -107,6 +109,7 @@ class SidebarNavigationAccessibilityTest {
   @get:Rule val composeRule = createComposeRule()
   private val models = ViewModelStore()
   private val mounted = mutableStateOf(true)
+  private val activeDestination = mutableStateOf<SidebarDestination?>(null)
   private val selections = mutableListOf<SidebarDestination>()
   private val selectedSessions = mutableListOf<String>()
   private var newChats = 0
@@ -170,18 +173,13 @@ class SidebarNavigationAccessibilityTest {
     composeRule.onNodeWithText("Recent").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
     pinned.performClick()
 
-    val menuCenter =
-      composeRule
-        .onNodeWithTag("sidebar-pages-menu")
-        .fetchSemanticsNode()
-        .boundsInRoot.center
-    // The pencil's left edge must open its editor, not expand the neighboring More row.
-    composeRule.onRoot().performTouchInput {
-      click(menuCenter - Offset(23.dp.toPx(), 0f))
-    }
-    composeRule.onNode(isPopup()).assertIsDisplayed()
+    // Nothing shares the More row: its far edge expands it, and the editor waits inside.
+    composeRule.onNodeWithTag("sidebar-pages-menu").assertDoesNotExist()
+    composeRule.onNodeWithTag("sidebar-more-pages").performTouchInput { click(centerRight - Offset(2f, 0f)) }
+    composeRule.onNodeWithTag("sidebar-more-pages").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+    composeRule.onNode(isPopup()).assertDoesNotExist()
+    composeRule.onNodeWithText("Customize pages").performScrollTo().performTouchInput { click(centerRight - Offset(2f, 0f)) }
     composeRule.onNode(hasText("EDIT PINNED ITEMS") and hasAnyAncestor(isPopup())).assertIsDisplayed()
-    composeRule.onNodeWithTag("sidebar-more-pages").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
     composeRule.runOnIdle { assertTrue(selections.isEmpty()) }
   }
 
@@ -219,7 +217,8 @@ class SidebarNavigationAccessibilityTest {
     prefs.setSidebarVisiblePages(listOf("home"))
     showSidebar()
     assertActions("Home")
-    composeRule.onNodeWithTag("sidebar-pages-menu").performClick()
+    composeRule.onNodeWithTag("sidebar-more-pages").performClick()
+    composeRule.onNodeWithTag("sidebar-pages-menu").performScrollTo().performClick()
     composeRule.onNodeWithText("Settings").assertDoesNotExist()
     editing = true
     capture("editor", popup = true)
@@ -288,7 +287,8 @@ class SidebarNavigationAccessibilityTest {
     }
     assertPersisted(personalizedOrder, listOf("agents", "work", "home"))
     sidebarRow("Agents").assertIsDisplayed()
-    composeRule.onNodeWithTag("sidebar-pages-menu").performClick()
+    composeRule.onNodeWithTag("sidebar-more-pages").performClick()
+    composeRule.onNodeWithTag("sidebar-pages-menu").performScrollTo().performClick()
     composeRule.onNodeWithText("Reset pinned items").performScrollTo().performClick()
     composeRule.runOnIdle {
       val popup =
@@ -298,6 +298,7 @@ class SidebarNavigationAccessibilityTest {
       assertTrue(popup.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)))
       assertTrue(popup.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE)))
     }
+    composeRule.onNodeWithTag("sidebar-more-pages").performScrollTo().performClick()
     assertDefaultRows()
     assertPersisted(listOf("home", "threads", "skills", "work"), listOf("home", "threads"))
     capture("reset-sidebar")
@@ -504,7 +505,6 @@ class SidebarNavigationAccessibilityTest {
         composeRule.onNodeWithText("Ada"),
         composeRule.onNodeWithTag("sidebar-search-toggle"),
         composeRule.onNodeWithContentDescription("Filter and sort"),
-        composeRule.onNodeWithTag("sidebar-close"),
         composeRule.onNodeWithContentDescription("Settings"),
         composeRule.onNodeWithTag("sidebar-gateway-control"),
         composeRule.onNodeWithTag("sidebar-new-chat"),
@@ -519,6 +519,7 @@ class SidebarNavigationAccessibilityTest {
         box
       }
     bounds.forEachIndexed { index, box -> assertFalse(bounds.drop(index + 1).any(box::overlaps)) }
+    composeRule.onNodeWithContentDescription("Hide Sidebar").assertDoesNotExist()
     capture("compact-agent")
     for (label in listOf("Ada", "New chat")) {
       val layouts = mutableListOf<TextLayoutResult>()
@@ -631,6 +632,72 @@ class SidebarNavigationAccessibilityTest {
   }
 
   @Test
+  fun moreIsSelectedOnlyWhileItHidesTheOpenPageAndFillsTheWholeRow() {
+    prefs.setSidebarVisiblePages(listOf("home", "threads"))
+    activeDestination.value = SidebarDestination.Skills
+    showSidebar(modalDrawer = true)
+    capture("more-selected")
+    val more = composeRule.onNodeWithTag("sidebar-more-pages").assertIsSelected()
+    val home = composeRule.onNodeWithText("Home").assertIsNotSelected()
+    val moreBounds = more.fetchSemanticsNode().boundsInRoot
+    val homeBounds = home.fetchSemanticsNode().boundsInRoot
+    assertEquals(homeBounds.left to homeBounds.right, moreBounds.left to moreBounds.right)
+    val filled = more.captureToImage().toPixelMap()
+    val plain = home.captureToImage().toPixelMap()
+    assertEquals("One fill across the row", filled[filled.width / 2, 4], filled[filled.width - 20, 4])
+    assertTrue(filled[filled.width / 2, 4] != plain[plain.width / 2, 4])
+
+    more.performClick().assertIsNotSelected()
+    capture("more-expanded")
+    composeRule.onNodeWithText("Skills").assertIsSelected()
+    more.performClick().assertIsSelected()
+    composeRule.runOnIdle { activeDestination.value = SidebarDestination.Home }
+    more.assertIsNotSelected()
+    home.assertIsSelected()
+  }
+
+  @Test
+  fun sessionRowsShareOneTimeAndStatusTrackAndOnlyMarkPinsOutsidePinned() {
+    val now = System.currentTimeMillis()
+
+    fun chat(
+      name: String,
+      minutes: Long,
+    ) = ChatSessionEntry(key = "agent:main:dashboard:$name", displayName = name, updatedAtMs = now - minutes * 60_000L - 5_000L)
+    val sessions =
+      listOf(
+        chat("Pinned chat", 2).copy(pinned = true),
+        chat("Unread chat", 61).copy(unread = true),
+        chat("Parent chat", 12),
+        chat("Child chat", 13).copy(parentSessionKey = "agent:main:dashboard:Parent chat"),
+        chat("Filed chat", 60 * 24 * 3).copy(category = "Work", status = "failed"),
+      )
+    showSidebar(sessions = sessions)
+    capture("session-track")
+    val times = composeRule.onAllNodesWithTag("sidebar-session-time", useUnmergedTree = true).fetchSemanticsNodes()
+    assertEquals(setOf("2m", "1h", "12m", "3d"), times.map { it.config[SemanticsProperties.Text].single().text }.toSet())
+    assertEquals("Times end on one line", 1, times.map { it.boundsInRoot.right }.distinct().size)
+    val slots = composeRule.onAllNodesWithTag("sidebar-session-slot", useUnmergedTree = true).fetchSemanticsNodes()
+    assertEquals(4, slots.size)
+    assertEquals("Slots keep one 16dp column", setOf(16 to 16), slots.map { it.size.width to it.size.height }.toSet())
+    assertEquals(1, slots.map { it.boundsInRoot.left }.distinct().size)
+    val layouts = mutableListOf<TextLayoutResult>()
+    composeRule.onNodeWithText("2m", useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+    assertEquals(
+      "tnum",
+      layouts
+        .single()
+        .layoutInput.style.fontFeatureSettings,
+    )
+
+    composeRule.onNodeWithText("Pinned").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Pinned", useUnmergedTree = true).assertDoesNotExist()
+    // A flat list has no Pinned heading, so the row says it.
+    composeRule.runOnIdle { model.setSessionViewOptions(SessionViewOptions(folders = false)) }
+    composeRule.onNodeWithContentDescription("Pinned", useUnmergedTree = true).assertExists()
+  }
+
+  @Test
   fun footerControlsKeepFullTargetsAndMatchTheNeutralSelection() {
     showSidebar(modalDrawer = true)
     val button = composeRule.onNodeWithTag("sidebar-new-chat").assertIsDisplayed().assert(hasText("New chat"))
@@ -701,7 +768,7 @@ class SidebarNavigationAccessibilityTest {
               selectedAgentId = "main",
               sessions = sessions,
               activeSessionKey = activeSessionKey,
-              activeDestination = SidebarDestination.Home.takeIf { activeSessionKey == "main" },
+              activeDestination = activeDestination.value ?: SidebarDestination.Home.takeIf { activeSessionKey == "main" },
               connection = GatewayConnectionDisplay(connected, if (connected) "Connected" else "Offline", null),
               visible = true,
               showCloseButton = modalDrawer,

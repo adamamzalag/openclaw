@@ -22,6 +22,9 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -369,10 +372,11 @@ class SidebarCatalogGroupingTest {
           .boundsInRoot.top
       assertTrue("One drag must move Agents below the next visible page", homeTop < agentsTop)
 
-      composeRule.onNodeWithTag("sidebar-pages-menu").performClick()
+      composeRule.onNodeWithTag("sidebar-more-pages").performClick()
+      composeRule.onNodeWithTag("sidebar-pages-menu").performScrollTo().performClick()
       composeRule.onNodeWithText("EDIT PINNED ITEMS").performScrollTo().assertIsDisplayed()
       composeRule
-        .onNodeWithText("Overview")
+        .onNode(hasText("Overview") and hasAnyAncestor(isPopup()))
         .performScrollTo()
         .assertIsDisplayed()
         .performTouchInput(dragOnePageDown)

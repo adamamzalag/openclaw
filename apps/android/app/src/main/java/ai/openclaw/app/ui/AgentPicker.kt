@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenuItem
@@ -74,7 +75,8 @@ internal fun AgentPicker(
   val label = agentPickerLabel(state) ?: return
   var expanded by remember { mutableStateOf(false) }
 
-  BoxWithConstraints(modifier = modifier) {
+  // A width fixed by the caller, such as a weight, wins over this cap; without one, leave room for what follows.
+  BoxWithConstraints(modifier = modifier.widthIn(max = 160.dp)) {
     val compact = maxWidth < 140.dp
     Surface(
       onClick = { expanded = true },
@@ -92,7 +94,7 @@ internal fun AgentPicker(
         state.selected?.let { selected -> AgentPickerAvatar(agent = selected, size = if (compact) 24 else 30) }
         Text(
           text = label,
-          modifier = Modifier.weight(1f),
+          modifier = Modifier.weight(1f, fill = false),
           style = ClawTheme.type.title,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
