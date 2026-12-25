@@ -39,6 +39,7 @@ import ai.openclaw.app.ui.design.hairlineOn
 import ai.openclaw.app.ui.design.hairlineStrongOn
 import ai.openclaw.app.ui.design.isDark
 import ai.openclaw.app.ui.design.rememberClawSheetController
+import ai.openclaw.app.ui.design.rowBackground
 import ai.openclaw.app.ui.design.tabularNumerals
 import ai.openclaw.app.ui.sessions.SessionFolderMenu
 import ai.openclaw.app.ui.sessions.SessionViewOptions
@@ -364,8 +365,11 @@ internal data class SidebarPalette(
   val selection: Color,
   val text: Color,
   val muted: Color,
+  private val selectedMuted: Color,
   val hairline: Color,
-)
+) {
+  fun caption(selected: Boolean): Color = if (selected) selectedMuted else muted
+}
 
 internal fun sidebarPalette(colors: ClawColors): SidebarPalette {
   val surface = if (colors.isDark) colors.surface else colors.canvas
@@ -375,11 +379,12 @@ internal fun sidebarPalette(colors: ClawColors): SidebarPalette {
     selection = colors.fill,
     text = colors.text,
     muted = colors.captionColorOn(surface),
+    selectedMuted = colors.captionColorOn(colors.rowBackground(surface, selected = true)),
     hairline = colors.hairlineOn(surface),
   )
 }
 
-private fun Modifier.sidebarSelection(
+internal fun Modifier.sidebarSelection(
   current: Boolean,
   palette: SidebarPalette,
 ): Modifier = if (current) clip(RoundedCornerShape(ClawTheme.radii.rowHighlight)).background(palette.selection).semantics { selected = true } else this
@@ -730,7 +735,7 @@ internal fun OpenClawSidebar(
   fun RecentSection() {
     SidebarCollapsibleHeader(
       label = if (active) nativeString("Recent") else nativeString("Ungrouped"),
-      modifier = Modifier.sidebarSelection(!recentExpanded && containsSelection(recentRows), palette),
+      selected = !recentExpanded && containsSelection(recentRows),
       attention = if (recentExpanded) null else attentionFor(recentPresentation.withDescendants(recentRows).map { it.key }),
       expanded = recentExpanded,
       palette = palette,
@@ -765,6 +770,18 @@ internal fun OpenClawSidebar(
     }
   }
 
+  // A root already shown in Recent carries its children's requests and activity there too.
+  val shownInRecent = if (recentFirst && recentExpanded) recentFirstWindow.rows.mapTo(mutableSetOf()) { it.key } else emptySet()
+
+  fun folderAttention(
+    hidden: List<ChatSessionEntry>,
+    catalogKeys: Set<String> = emptySet(),
+  ): SidebarAttention? {
+    val keys = recentPresentation.withDescendants(hidden).mapTo(mutableSetOf()) { sidebarAttentionSessionKey(it.key, it.ownerAgentId ?: attentionAgentId) }
+    keys.addAll(catalogKeys)
+    return attentionFor(keys)
+  }
+
   @Composable
   fun FoldersHeading() {
     val label = if (folders.local) nativeString("Folders on this device") else nativeString("Folders")
@@ -772,11 +789,20 @@ internal fun OpenClawSidebar(
       ClawCircleIconButton(ClawIcons.Plus, nativeString("New folder"), folders.create)
     }
     if (recentFirst) {
+      val hidden =
+        if (foldersExpanded) {
+          emptyList()
+        } else {
+          (recentPresentation.groups.flatMap { it.entries } + recentPresentation.chatGroups).filterNot { it.key in shownInRecent }
+        }
       SidebarCollapsibleHeader(
         label = label,
+        attention = if (foldersExpanded) null else folderAttention(hidden, if (catalogAvailable) catalogSessionKeys else emptySet()),
+        hiddenActivity = if (foldersExpanded) null else recentPresentation.collapsedSectionChildActivity(hidden),
         expanded = foldersExpanded,
         palette = palette,
-        modifier = Modifier.padding(top = ClawTheme.spacing.xxs).sidebarSelection(!foldersExpanded && selectedCatalogEntry != null, palette),
+        selected = !foldersExpanded && selectedCatalogEntry != null,
+        modifier = Modifier.padding(top = ClawTheme.spacing.xxs),
         onClick = { foldersExpanded = !foldersExpanded },
         trailingContent = create,
       )
@@ -798,12 +824,11 @@ internal fun OpenClawSidebar(
   ) {
     val expanded = (token in toggledFolders) == recentFirst
     // Below Recent a folder lists chats a second time, so Recent alone marks the open chat and what it already shows.
-    val shownAbove = if (recentFirst && recentExpanded) recentFirstWindow.rows.mapTo(mutableSetOf()) { it.key } else emptySet()
-    val hidden = if (expanded) emptyList() else entries.filterNot { it.key in shownAbove }
+    val hidden = if (expanded) emptyList() else entries.filterNot { it.key in shownInRecent }
     SidebarCollapsibleHeader(
       label = label,
-      modifier = Modifier.sidebarSelection(!recentFirst && !expanded && containsSelection(entries), palette),
-      attention = attentionFor(recentPresentation.withDescendants(hidden).map { it.key }),
+      selected = !recentFirst && !expanded && containsSelection(entries),
+      attention = if (expanded) null else folderAttention(hidden),
       expanded = expanded,
       palette = palette,
       iconContent = iconContent,
@@ -1038,7 +1063,8 @@ internal fun OpenClawSidebar(
                 palette = palette,
                 hiddenActivity = if (pinnedExpanded) null else recentPresentation.collapsedSectionChildActivity(pinnedSessions),
                 onClick = { pinnedExpanded = !pinnedExpanded },
-                modifier = Modifier.padding(top = ClawTheme.spacing.xxs).sidebarSelection(!pinnedExpanded && containsSelection(pinnedSessions), palette),
+                selected = !pinnedExpanded && containsSelection(pinnedSessions),
+                modifier = Modifier.padding(top = ClawTheme.spacing.xxs),
               )
               if (pinnedExpanded) {
                 pinHint?.let { SidebarCatalogStatus(it, palette) }
@@ -1065,7 +1091,7 @@ internal fun OpenClawSidebar(
                     key("catalog:${catalog.id}") {
                       SidebarCollapsibleHeader(
                         label = catalog.label,
-                        modifier = Modifier.sidebarSelection(!section.expanded && selectedCatalogEntry?.catalogId == catalog.id, palette),
+                        selected = !section.expanded && selectedCatalogEntry?.catalogId == catalog.id,
                         attention = if (section.expanded) null else attentionFor(sidebarVisibleCatalogSessionKeys(listOf(catalog))),
                         expanded = section.expanded,
                         palette = palette,
@@ -1489,12 +1515,13 @@ private fun SidebarSessionCatalog(
       }
       hosts.forEach { host ->
         val hostExpanded = host.stableId !in collapsedHostIds
+        val hostSelected = !hostExpanded && host.workspaces.any { selectedEntry in it.sessions }
         Row(
           modifier =
             Modifier
               .fillMaxWidth()
               .heightIn(min = ClawTheme.spacing.touchTarget)
-              .sidebarSelection(!hostExpanded && host.workspaces.any { selectedEntry in it.sessions }, palette)
+              .sidebarSelection(hostSelected, palette)
               .clickable(role = Role.Button) { onToggleHost(host.stableId) }
               .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 6.dp)
               .semantics {
@@ -1513,7 +1540,7 @@ private fun SidebarSessionCatalog(
           Text(
             text = host.label,
             style = ClawTheme.type.rowCaption.tabularNumerals(),
-            color = palette.muted,
+            color = palette.caption(hostSelected),
             modifier = Modifier.weight(1f),
             maxLines = 1,
           )
@@ -1521,14 +1548,14 @@ private fun SidebarSessionCatalog(
             ClawIcon(
               icon = ClawIcons.AlertCircle,
               contentDescription = nativeString("Host error"),
-              tint = palette.muted,
+              tint = ClawTheme.colors.danger,
               size = 16.dp,
             )
           } else {
             Text(
               text = if (host.connected) host.workspaces.sumOf { it.sessions.size }.toString() else nativeString("Offline"),
               style = ClawTheme.type.rowCaption.tabularNumerals(),
-              color = palette.muted,
+              color = palette.caption(hostSelected),
               maxLines = 1,
             )
           }
@@ -1541,12 +1568,13 @@ private fun SidebarSessionCatalog(
           }
           host.workspaces.forEach { workspace ->
             val expanded = workspace.stableId !in collapsedWorkspaceIds
+            val workspaceSelected = !expanded && selectedEntry in workspace.sessions
             Row(
               modifier =
                 Modifier
                   .fillMaxWidth()
                   .heightIn(min = ClawTheme.spacing.touchTarget)
-                  .sidebarSelection(!expanded && selectedEntry in workspace.sessions, palette)
+                  .sidebarSelection(workspaceSelected, palette)
                   .clickable(role = Role.Button) { onToggleWorkspace(workspace.stableId) }
                   .padding(start = 24.dp, end = 12.dp, top = 7.dp, bottom = 7.dp)
                   .semantics {
@@ -1573,7 +1601,7 @@ private fun SidebarSessionCatalog(
                   Text(
                     text = path,
                     style = ClawTheme.type.rowCaption.tabularNumerals(),
-                    color = palette.muted,
+                    color = palette.caption(workspaceSelected),
                     maxLines = 1,
                   )
                 }
@@ -1581,7 +1609,7 @@ private fun SidebarSessionCatalog(
               Text(
                 text = workspace.sessions.size.toString(),
                 style = ClawTheme.type.rowCaption.tabularNumerals(),
-                color = palette.muted,
+                color = palette.caption(workspaceSelected),
                 maxLines = 1,
               )
               if (!expanded) attentionFor(workspace.sessions.mapNotNull { it.sessionKey })?.let { SidebarAttentionIndicator(it, palette) }

@@ -161,6 +161,7 @@ internal fun SidebarCollapsibleHeader(
   palette: SidebarPalette,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  selected: Boolean = false,
   iconContent: (@Composable () -> Unit)? = null,
   trailingContent: (@Composable () -> Unit)? = null,
   attention: SidebarAttention? = null,
@@ -173,6 +174,7 @@ internal fun SidebarCollapsibleHeader(
   Row(
     modifier =
       modifier
+        .sidebarSelection(selected, palette)
         .fillMaxWidth()
         .heightIn(min = 48.dp)
         .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
@@ -187,14 +189,14 @@ internal fun SidebarCollapsibleHeader(
     Text(
       text = label,
       style = if (countLabel == null) ClawTheme.type.sectionQuiet else ClawTheme.type.row,
-      color = if (countLabel == null) palette.muted else palette.text,
+      color = if (countLabel == null) palette.caption(selected) else palette.text,
       modifier = Modifier.weight(1f).semantics { heading() },
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )
     attention?.let { SidebarAttentionIndicator(it, palette) }
     hiddenActivity?.let { SidebarSessionActivityIndicator(activity = it, palette = palette) }
-    countLabel?.let { Text(text = it, style = ClawTheme.type.rowCaption.tabularNumerals(), color = palette.muted, maxLines = 1) }
+    countLabel?.let { Text(text = it, style = ClawTheme.type.rowCaption.tabularNumerals(), color = palette.caption(selected), maxLines = 1) }
     trailingContent?.invoke()
   }
 }
@@ -356,7 +358,7 @@ internal fun SidebarSessionActivityIndicator(
         icon = if (failed) ClawIcons.AlertCircle else ClawIcons.Clock,
         contentDescription = if (failed) nativeString("Run failed") else nativeString("Queued"),
         size = 16.dp,
-        tint = palette.muted,
+        tint = if (failed) ClawTheme.colors.danger else palette.muted,
       )
     }
 
@@ -427,7 +429,7 @@ internal fun SidebarSessionRow(
     trailingAction = trailingAction,
   ) {
     SidebarSessionContent(row, palette, activity, attention, session.pinned == true)
-    children?.let { SidebarSessionChildrenToggle(it, palette) }
+    children?.let { SidebarSessionChildrenToggle(it, palette, selected) }
   }
 }
 
@@ -510,6 +512,7 @@ internal fun RowScope.SidebarSessionContent(
 private fun SidebarSessionChildrenToggle(
   children: SidebarSessionChildren,
   palette: SidebarPalette,
+  selected: Boolean,
 ) {
   // The toggle merges the count and chevron into one control, read as "3, Expand child sessions".
   Row(
@@ -527,7 +530,7 @@ private fun SidebarSessionChildrenToggle(
     if (!children.expanded) {
       children.collapsedActivity?.let { SidebarSessionActivityIndicator(activity = it, palette = palette) }
     }
-    Text(text = children.count.toString(), style = ClawTheme.type.rowCaption.tabularNumerals(), color = palette.muted)
+    Text(text = children.count.toString(), style = ClawTheme.type.rowCaption.tabularNumerals(), color = palette.caption(selected))
     SidebarDisclosureIcon(
       children.expanded,
       palette,

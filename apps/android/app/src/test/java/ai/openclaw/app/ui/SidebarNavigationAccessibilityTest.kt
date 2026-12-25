@@ -2,20 +2,32 @@ package ai.openclaw.app.ui
 
 import ai.openclaw.app.AndroidScreenshotFixture
 import ai.openclaw.app.AndroidScreenshotScene
+import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.GatewayConnectionDisplay
+import ai.openclaw.app.GatewayExecApprovalInboxState
+import ai.openclaw.app.GatewayExecApprovalSummary
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NodeApp
 import ai.openclaw.app.NodeRuntime
 import ai.openclaw.app.NodeRuntimeMode
 import ai.openclaw.app.SecurePrefs
+import ai.openclaw.app.SessionCatalog
+import ai.openclaw.app.SessionCatalogEntry
+import ai.openclaw.app.SessionCatalogHost
+import ai.openclaw.app.SessionCatalogState
 import ai.openclaw.app.SidebarLayoutMode
 import ai.openclaw.app.bindNodeRuntimeTestFixture
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.closeNodeRuntimeTestFixture
 import ai.openclaw.app.defaultSidebarPageOrder
 import ai.openclaw.app.gateway.GatewaySessionRouting
+import ai.openclaw.app.gateway.Question
+import ai.openclaw.app.gateway.QuestionRecord
 import ai.openclaw.app.i18n.NativeStringResources
+import ai.openclaw.app.i18n.verbatimText
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.design.clawColorsForTheme
+import ai.openclaw.app.ui.sidebar.SIDEBAR_RECENT_FIRST_LIMIT
 import android.content.Context
 import android.graphics.Bitmap
 import android.provider.Settings
@@ -34,6 +46,8 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
@@ -46,6 +60,7 @@ import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
@@ -61,11 +76,13 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -79,6 +96,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 
 /** Exercises actions on the production sidebar, including its ViewModel and persisted preferences. */
@@ -409,6 +427,113 @@ class SidebarNavigationAccessibilityTest {
   }
 
   @Test
+  fun collapsedFoldersOnlyReportRequestsAndChildWorkHiddenFromRecent() {
+    model.enterScreenshotFixtureMode(AndroidScreenshotScene.Home)
+    val visible =
+      (1..SIDEBAR_RECENT_FIRST_LIMIT).map {
+        ChatSessionEntry(key = "agent:main:dashboard:$it", displayName = "Plan $it", updatedAtMs = 100L + it, category = "Work")
+      }
+    val filed = ChatSessionEntry(key = "agent:main:dashboard:filed", updatedAtMs = 1, category = "Work")
+    val child = ChatSessionEntry(key = "agent:main:subagent:child", updatedAtMs = 2, parentSessionKey = filed.key, hasActiveRun = true)
+    val group = ChatSessionEntry(key = "agent:main:group:plans", updatedAtMs = 3, kind = "group")
+    val entry = SessionCatalogEntry("codex", "host", "thread", status = "idle", archived = false, sessionKey = "agent:main:catalog", canContinue = true)
+    val catalog = SessionCatalog("codex", "Codex", listOf(SessionCatalogHost("host", "Host", true, listOf(entry))))
+    ReflectionHelpers.getField<MutableStateFlow<Boolean>>(runtime, "_sessionCatalogAvailable").value = true
+    ReflectionHelpers.getField<MutableStateFlow<SessionCatalogState>>(runtime, "_sessionCatalogState").value = SessionCatalogState(agentId = "main", catalogs = listOf(catalog))
+    val inbox = ReflectionHelpers.getField<MutableStateFlow<GatewayExecApprovalInboxState>>(runtime, "mutableExecApprovalInbox")
+    val approvals =
+      listOf(visible.first().key, child.key, group.key, entry.sessionKey).mapIndexed { index, key ->
+        GatewayExecApprovalSummary(
+          id = "approval-$index",
+          sessionKey = key,
+          commandText = verbatimText("Request $index"),
+          allowedDecisions = listOf("allow-once", "deny"),
+          createdAtMs = index.toLong(),
+          expiresAtMs = null,
+        )
+      }
+    inbox.value = GatewayExecApprovalInboxState(approvals)
+    showSidebar(sessions = visible + filed + child + group, modalDrawer = true)
+    val folders = composeRule.onNodeWithText("Folders")
+    composeRule.onNodeWithText("Work").performScrollTo().assertIsDisplayed()
+    folders.performScrollTo().performClick()
+    composeRule.onNodeWithText("Work").assertDoesNotExist()
+    capture("folders-approvals")
+    folders.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed, Working"))
+    val onFolders = hasAnyAncestor(hasText("Folders"))
+    composeRule.onNode(onFolders and hasContentDescription("3 approvals need review\nRequest 1\n+2 more")).assertIsDisplayed()
+    val question =
+      QuestionRecord(
+        id = "ask",
+        sessionKey = filed.key,
+        agentId = "main",
+        createdAtMs = 10,
+        expiresAtMs = Long.MAX_VALUE,
+        status = "pending",
+        questions = listOf(Question(questionId = "q", header = "Plan", question = "Which day?", options = emptyList())),
+      )
+    composeRule.runOnIdle {
+      inbox.value = GatewayExecApprovalInboxState()
+      runtime.chat.handleGatewayEvent("question.requested", Json.encodeToString(question))
+    }
+    composeRule.onNode(onFolders and hasContentDescription("Waiting for answer\nWhich day?")).assertIsDisplayed()
+    capture("folders-question")
+    folders.performClick()
+    composeRule.onNode(onFolders and hasContentDescription("Waiting for answer\nWhich day?")).assertDoesNotExist()
+  }
+
+  @Test
+  fun failedRunIconUsesTheDangerColor() {
+    showSidebar(sessions = listOf(ChatSessionEntry(key = "agent:main:dashboard:failed", updatedAtMs = 1, status = "failed")))
+    val icon = composeRule.onNodeWithContentDescription("Run failed", useUnmergedTree = true).captureToImage().toPixelMap()
+    val danger = clawColorsForTheme(dark = true, accentArgb = null).danger
+    assertTrue("Failed run icon must use danger", (0 until icon.width).any { x -> (0 until icon.height).any { y -> icon[x, y] == danger } })
+  }
+
+  @Test
+  fun compactDrawerFitsAgentPickerAndFooterAtDoubleFontScale() {
+    showSidebar(modalDrawer = true, agents = listOf(GatewayAgentSummary("main", "Ada", null)), fontScale = 2f)
+    val root =
+      composeRule
+        .onRoot()
+        .assertWidthIsEqualTo(320.dp)
+        .fetchSemanticsNode()
+        .boundsInRoot
+    val controls =
+      listOf(
+        composeRule.onNodeWithText("Ada"),
+        composeRule.onNodeWithTag("sidebar-search-toggle"),
+        composeRule.onNodeWithContentDescription("Filter and sort"),
+        composeRule.onNodeWithTag("sidebar-close"),
+        composeRule.onNodeWithContentDescription("Settings"),
+        composeRule.onNodeWithTag("sidebar-gateway-control"),
+        composeRule.onNodeWithTag("sidebar-new-chat"),
+      )
+    val bounds =
+      controls.map { control ->
+        val node = control.assertIsDisplayed().assertHasClickAction().fetchSemanticsNode()
+        val box = node.boundsInRoot
+        assertEquals(node.size.width.toFloat(), box.width, 0.01f)
+        assertEquals(node.size.height.toFloat(), box.height, 0.01f)
+        assertTrue("$box must fit inside $root", root.intersect(box) == box && box.width >= 48f && box.height >= 48f)
+        box
+      }
+    bounds.forEachIndexed { index, box -> assertFalse(bounds.drop(index + 1).any(box::overlaps)) }
+    capture("compact-agent")
+    for (label in listOf("Ada", "New chat")) {
+      val layouts = mutableListOf<TextLayoutResult>()
+      val text = composeRule.onNodeWithText(label, useUnmergedTree = true)
+      text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+      val layout = layouts.single()
+      val visible = text.fetchSemanticsNode().boundsInRoot
+      assertEquals(1, layout.lineCount)
+      assertFalse("$label must not truncate", layout.isLineEllipsized(0))
+      assertTrue("$label must fit horizontally", layout.multiParagraph.maxIntrinsicWidth <= visible.width)
+      assertTrue("$label must fit vertically", layout.multiParagraph.height <= visible.height)
+    }
+  }
+
+  @Test
   fun phoneDrawerReachesFiledChatsFromRecentAndSwitchesToFoldersWithoutTouchingTheirOrder() {
     val filed =
       (1..16).map { index ->
@@ -562,31 +687,35 @@ class SidebarNavigationAccessibilityTest {
     sessions: List<ChatSessionEntry> = emptyList(),
     activeSessionKey: String = "main",
     modalDrawer: Boolean = false,
+    agents: List<GatewayAgentSummary> = emptyList(),
+    fontScale: Float = 1f,
   ) {
     composeRule.setContent {
       if (mounted.value) {
         inputModeManager = LocalInputModeManager.current
-        ClawDesignTheme {
-          OpenClawSidebar(
-            viewModel = model,
-            agents = emptyList(),
-            selectedAgentId = "main",
-            sessions = sessions,
-            activeSessionKey = activeSessionKey,
-            activeDestination = SidebarDestination.Home.takeIf { activeSessionKey == "main" },
-            connection = GatewayConnectionDisplay(connected, if (connected) "Connected" else "Offline", null),
-            visible = true,
-            showCloseButton = modalDrawer,
-            onClose = {},
-            onDragActiveChange = {},
-            onNewSession = { newChats++ },
-            onSelectAgent = {},
-            onSelectSession = { selectedSessions += it.key },
-            onSelectCatalogSession = {},
-            onCreateCatalogSession = {},
-            onSelectDestination = { selections += it },
-            onOpenChat = {},
-          )
+        DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
+          ClawDesignTheme {
+            OpenClawSidebar(
+              viewModel = model,
+              agents = agents,
+              selectedAgentId = "main",
+              sessions = sessions,
+              activeSessionKey = activeSessionKey,
+              activeDestination = SidebarDestination.Home.takeIf { activeSessionKey == "main" },
+              connection = GatewayConnectionDisplay(connected, if (connected) "Connected" else "Offline", null),
+              visible = true,
+              showCloseButton = modalDrawer,
+              onClose = {},
+              onDragActiveChange = {},
+              onNewSession = { newChats++ },
+              onSelectAgent = {},
+              onSelectSession = { selectedSessions += it.key },
+              onSelectCatalogSession = {},
+              onCreateCatalogSession = {},
+              onSelectDestination = { selections += it },
+              onOpenChat = {},
+            )
+          }
         }
       }
     }
