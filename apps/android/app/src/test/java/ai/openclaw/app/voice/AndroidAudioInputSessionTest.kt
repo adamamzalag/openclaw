@@ -50,12 +50,19 @@ class AndroidAudioInputSessionTest {
   fun communicationCaptureKeepsClientFormatAndUsesSpeakerWithoutAssumingAec() {
     val speaker = audioDevice(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
     shadowAudioManager.setAvailableCommunicationDevices(listOf(speaker))
-    AndroidAudioInputSession.open(context, 24_000, 4_800, communication = true).use { input ->
+    var speakerOn: Boolean? = null
+    AndroidAudioInputSession.open(context, 24_000, 4_800, communication = true, onSpeakerChanged = { speakerOn = it }).use { input ->
       input.startRecording()
       val recorder = ReflectionHelpers.getField<AudioRecord>(input, "audioRecord")
       assertEquals(24_000, recorder.sampleRate)
       assertEquals(MediaRecorder.AudioSource.VOICE_COMMUNICATION, recorder.audioSource)
       assertEquals(speaker, audioManager.communicationDevice)
+      assertEquals(true, speakerOn)
+      val headset = audioDevice(AudioDeviceInfo.TYPE_WIRED_HEADSET)
+      audioManager.setCommunicationDevice(headset)
+      shadowAudioManager.callOnCommunicationDeviceChangedListeners(headset)
+      shadowOf(Looper.getMainLooper()).idle()
+      assertEquals(false, speakerOn)
       assertFalse(input.canCaptureDuringPlayback)
     }
     assertNull(audioManager.communicationDevice)
@@ -113,11 +120,22 @@ class AndroidAudioInputSessionTest {
       val headset = audioDevice(type)
       val mic = audioDevice(type)
       shadowAudioManager.setAvailableCommunicationDevices(listOf(ear, speaker, headset))
-      AndroidAudioInputSession.open(context, 24_000, 4_800, communication = true, speakerEnabled = true).use { input ->
+      shadowAudioManager.setInputDevices(listOf(mic))
+      var speakerOn: Boolean? = null
+      AndroidAudioInputSession.open(context, 24_000, 4_800, communication = true, onSpeakerChanged = { speakerOn = it }).use { input ->
+        input.startRecording()
+        assertEquals(headset, audioManager.communicationDevice)
+        assertEquals(false, speakerOn)
+        val automaticMic = type.takeUnless { it == AudioDeviceInfo.TYPE_WIRED_HEADSET }
+        assertEquals(automaticMic, input.requestedInputType)
+        input.setSpeakerEnabled(true)
         assertEquals(speaker, audioManager.communicationDevice)
+        assertEquals(true, speakerOn)
+        assertNull(input.requestedInputType)
         input.setSpeakerEnabled(false)
         assertEquals(headset, audioManager.communicationDevice)
-        shadowAudioManager.setInputDevices(listOf(mic))
+        assertEquals(false, speakerOn)
+        assertEquals(automaticMic, input.requestedInputType)
         shadowAudioManager.setAvailableCommunicationDevices(listOf(ear, speaker))
         shadowAudioManager.removeInputDevice(mic, true)
         shadowOf(Looper.getMainLooper()).idle()

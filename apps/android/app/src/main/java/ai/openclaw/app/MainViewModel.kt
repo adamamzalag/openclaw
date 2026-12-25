@@ -774,7 +774,8 @@ class MainViewModel internal constructor(
 
   val talkModeEnabled: StateFlow<Boolean> = runtimeState(initial = false) { it.talkModeEnabled }
   val talkStartedAtMs: StateFlow<Long> = runtimeState(initial = 0L) { it.talkStartedAtMs }
-  val talkSpeakerEnabled: StateFlow<Boolean> = runtimeState(initial = true) { it.talkSpeakerEnabled }
+  val talkSpeakerEnabled: StateFlow<Boolean> = runtimeState(initial = false) { it.talkSpeakerEnabled }
+  val talkSpeakerControlAvailable: StateFlow<Boolean> = runtimeState(initial = false) { it.talkSpeakerControlAvailable }
   val talkConnecting: StateFlow<Boolean> = runtimeState(initial = false) { it.talkConnecting }
 
   fun setTalkSpeakerEnabled(enabled: Boolean) = ensureRuntime().setTalkSpeakerEnabled(enabled)

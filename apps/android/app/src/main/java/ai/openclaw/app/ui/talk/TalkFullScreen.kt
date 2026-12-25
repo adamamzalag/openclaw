@@ -153,7 +153,7 @@ internal fun TalkFullScreen(
   started: Long,
   state: TalkState,
   lastWords: String?,
-  speaker: Boolean,
+  speaker: Boolean?,
   onShowChat: () -> Unit,
   onMute: () -> Unit,
   onSpeaker: () -> Unit,
@@ -214,7 +214,9 @@ internal fun TalkFullScreen(
           if (muted) nativeString("Microphone muted") else nativeString("Microphone on"),
           onMute,
         )
-        Control(ClawIcons.Volume, nativeString("Speaker"), speaker, if (speaker) nativeString("Speakerphone on") else nativeString("Speakerphone off"), onSpeaker)
+        if (speaker != null) {
+          Control(ClawIcons.Volume, nativeString("Speaker"), speaker, if (speaker) nativeString("Speakerphone on") else nativeString("Speakerphone off"), onSpeaker)
+        }
         Control(ClawIcons.Camera, nativeString("Camera"), null, null, onCamera)
         Box(
           Modifier

@@ -4,6 +4,7 @@ import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.chat.SelectedTalkTarget
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.nativeText
+import ai.openclaw.app.requiresSetup
 import ai.openclaw.app.ui.chat.LiveCameraDialog
 import ai.openclaw.app.ui.chat.chatHeaderSessionTitle
 import android.widget.Toast
@@ -50,7 +51,7 @@ internal fun rememberTalkLauncher(
   camera?.let { target -> TalkCamera(viewModel, target) { camera = null } }
   return TalkLauncher(starting, camera != null) {
     if (!starting && camera == null) {
-      if (viewModel.talkModeEnabled.value) {
+      if (viewModel.talkModeEnabled.value || viewModel.talkSetupReadiness.value.launch.requiresSetup) {
         relay()
       } else {
         val target = viewModel.selectedTalkTarget()
@@ -104,8 +105,9 @@ internal fun TalkHost(
   val target = rememberSaveable { viewModel.selectedTalkTarget() }
   val entries by viewModel.talkConversation.collectAsState()
   val previous = rememberSaveable { entries.lastOrNull { it.text.isNotBlank() }?.id.orEmpty() }
-  val speaker by viewModel.talkSpeakerEnabled.collectAsState()
   if (!expanded) return
+  val speaker by viewModel.talkSpeakerEnabled.collectAsState()
+  val speakerControlAvailable by viewModel.talkSpeakerControlAvailable.collectAsState()
   val sessions by viewModel.chatSessions.collectAsState()
   val active = sessions.firstOrNull { it.key == target.selectedKey } ?: sessions.firstOrNull { it.key == target.callKey }
   val messages by viewModel.chatMessages.collectAsState()
@@ -137,7 +139,7 @@ internal fun TalkHost(
         ?.takeUnless { it.id == previous }
         ?.text
         ?: transcript,
-    speaker = speaker,
+    speaker = speaker.takeIf { speakerControlAvailable },
     onShowChat = onShowChat,
     onMute = { viewModel.setTalkMicrophoneMuted(!muted) },
     onSpeaker = { viewModel.setTalkSpeakerEnabled(!speaker) },

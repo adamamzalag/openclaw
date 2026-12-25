@@ -75,7 +75,7 @@ class TalkFullScreenTest {
     Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
     try {
       val state = mutableStateOf(TalkState.Listening)
-      val speaker = mutableStateOf(false)
+      val speaker = mutableStateOf<Boolean?>(null)
       val expanded = mutableStateOf(true)
       val started = SystemClock.elapsedRealtime()
       var camera = 0
@@ -91,7 +91,7 @@ class TalkFullScreenTest {
               speaker.value,
               { expanded.value = false },
               { state.value = TalkState.Muted },
-              { speaker.value = !speaker.value },
+              { speaker.value = !checkNotNull(speaker.value) },
               { camera++ },
               { ended++ },
             )
@@ -119,6 +119,8 @@ class TalkFullScreenTest {
       ui.runOnIdle { state.value = TalkState.Listening }
       ui.onNodeWithText("Mute").performClick()
       ui.onNodeWithText("Unmute").assertIsOn()
+      ui.onNodeWithText("Speaker").assertDoesNotExist()
+      ui.runOnIdle { speaker.value = false }
       ui.onNodeWithText("Speaker").performClick().assertIsOn()
       ui.onNodeWithText("Camera").performClick()
       assertEquals(1, camera)

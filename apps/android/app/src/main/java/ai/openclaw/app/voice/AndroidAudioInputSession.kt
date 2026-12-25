@@ -29,6 +29,7 @@ internal class AndroidAudioInputSession private constructor(
   private val audioRecord: AudioRecord,
   private val communicationAudio: RealtimeCommunicationAudio?,
   private var speakerEnabled: Boolean?,
+  private val onSpeakerChanged: (Boolean) -> Unit,
   private val isCurrent: () -> Boolean,
   private val preferredInputKey: String?,
   private val onAppliedPreferredDeviceChanged: (String?) -> Unit,
@@ -47,6 +48,7 @@ internal class AndroidAudioInputSession private constructor(
       setPreferredDevice: ((AudioDeviceInfo?) -> Boolean)? = null,
       communication: Boolean = false,
       speakerEnabled: Boolean? = null,
+      onSpeakerChanged: (Boolean) -> Unit = {},
       isCurrent: () -> Boolean = { true },
       onFocusLost: () -> Unit = {},
     ): AndroidAudioInputSession {
@@ -85,6 +87,7 @@ internal class AndroidAudioInputSession private constructor(
         audioRecord = audioRecord,
         communicationAudio = communicationAudio,
         speakerEnabled = speakerEnabled,
+        onSpeakerChanged = onSpeakerChanged,
         isCurrent = isCurrent,
         preferredInputKey = preferredDeviceKey,
         onAppliedPreferredDeviceChanged = onAppliedPreferredDeviceChanged,
@@ -150,6 +153,12 @@ internal class AndroidAudioInputSession private constructor(
     get() = communicationAudio?.interrupted == true
 
   private val deviceCallback = audioDeviceChanges(::refreshRouteSafely)
+  private val communicationListener =
+    AudioManager.OnCommunicationDeviceChangedListener {
+      synchronized(lock) {
+        if (!closed && isCurrent()) onSpeakerChanged(it?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+      }
+    }
   private val routingChangedListener = AudioRouting.OnRoutingChangedListener { refreshActualRouteSafely() }
   internal val preferredInputType: Int?
     get() = synchronized(lock) { selectedInput?.type }
@@ -196,6 +205,9 @@ internal class AndroidAudioInputSession private constructor(
     }
     audioManager.registerAudioDeviceCallback(deviceCallback, callbackHandler)
     synchronized(lock) { callbackRegistered = true }
+    if (communicationAudio != null) {
+      audioManager.addOnCommunicationDeviceChangedListener({ callbackHandler.post(it) }, communicationListener)
+    }
     refreshRouteSafely()
   }
 
@@ -217,7 +229,7 @@ internal class AndroidAudioInputSession private constructor(
 
   fun setSpeakerEnabled(enabled: Boolean) {
     synchronized(lock) {
-      if (closed || communicationAudio == null || speakerEnabled == enabled) return
+      if (closed || communicationAudio == null) return
       speakerEnabled = enabled
       refreshRouteSafely()
     }
@@ -267,6 +279,7 @@ internal class AndroidAudioInputSession private constructor(
         }
       }
     val communicationSelected = bluetoothCommunicationRoute.update(audioManager, communicationRouteOwner, communicationDevice, isCurrent)
+    if (communicationAudio != null) onSpeakerChanged(audioManager.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
     requestedCommunicationDevice = bluetoothDevice.takeIf { communicationSelected && communicationDevice == bluetoothDevice }
     val input = preferredInput ?: if (speakerEnabled == true) null else selectBluetoothInput(inputs, requestedInput, requestedCommunicationDevice)
     if (sameDevice(requestedInput, input) && sameDevice(selectedInput, input)) return true
@@ -343,6 +356,7 @@ internal class AndroidAudioInputSession private constructor(
       echoCanceler = null
       if (callbackRegistered) {
         runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
+        if (communicationAudio != null) runCatching { audioManager.removeOnCommunicationDeviceChangedListener(communicationListener) }
         callbackRegistered = false
       }
       if (routingListenerRegistered) {

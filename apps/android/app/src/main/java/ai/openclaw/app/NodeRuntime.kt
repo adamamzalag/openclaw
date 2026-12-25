@@ -2639,6 +2639,7 @@ class NodeRuntime internal constructor(
 
   val talkStartedAtMs get() = talkMode.startedAtMs
   val talkSpeakerEnabled get() = talkMode.speakerEnabled
+  val talkSpeakerControlAvailable get() = talkMode.speakerControlAvailable
   val talkConnecting get() = talkMode.connecting
 
   fun setTalkSpeakerEnabled(enabled: Boolean) = talkMode.setSpeakerEnabled(enabled)

@@ -235,8 +235,12 @@ class TalkModeManager internal constructor(
   private val json = Json { ignoreUnknownKeys = true }
   private val _startedAtMs = MutableStateFlow(0L)
   val startedAtMs: StateFlow<Long> = _startedAtMs
-  private val _speakerEnabled = MutableStateFlow(true)
+
+  @Volatile private var speakerPreference: Boolean? = null
+  private val _speakerEnabled = MutableStateFlow(false)
   val speakerEnabled: StateFlow<Boolean> = _speakerEnabled
+  private val _speakerControlAvailable = MutableStateFlow(false)
+  val speakerControlAvailable: StateFlow<Boolean> = _speakerControlAvailable
   private val _isEnabled = MutableStateFlow(false)
   val isEnabled: StateFlow<Boolean> = _isEnabled
 
@@ -440,6 +444,11 @@ class TalkModeManager internal constructor(
   private var realtimeAssistantEntryId: String? = null
 
   @Volatile private var realtimeAudioInput: AndroidAudioInputSession? = null
+    set(value) {
+      field = value
+      _speakerControlAvailable.value = value != null
+      if (value == null) _speakerEnabled.value = false
+    }
 
   @Volatile private var localMediaPlaybackActive = false
 
@@ -503,7 +512,7 @@ class TalkModeManager internal constructor(
       if (enabled) {
         finishChimesLocked()
         _startedAtMs.value = SystemClock.elapsedRealtime()
-        _speakerEnabled.value = true
+        speakerPreference = null
       }
       _isEnabled.value = enabled
     }
@@ -517,8 +526,13 @@ class TalkModeManager internal constructor(
   }
 
   fun setSpeakerEnabled(enabled: Boolean) {
-    _speakerEnabled.value = enabled
-    realtimeAudioInput?.setSpeakerEnabled(enabled)
+    val input =
+      synchronized(realtimeCapturePauseLock) {
+        val current = realtimeAudioInput ?: return
+        speakerPreference = enabled
+        current
+      }
+    input.setSpeakerEnabled(enabled)
   }
 
   /** Mutes input only: the call, submitted work, and assistant playback keep their owners. */
@@ -1772,7 +1786,8 @@ class TalkModeManager internal constructor(
                 if (isCurrent()) onAppliedAudioInputChanged(key)
               },
               communication = true,
-              speakerEnabled = _speakerEnabled.value,
+              speakerEnabled = speakerPreference,
+              onSpeakerChanged = { enabled -> if (isCurrent()) _speakerEnabled.value = enabled },
               isCurrent = isCurrent,
               onFocusLost = { failRealtimeRelay(sessionId, "audio focus lost", inputGeneration = inputGeneration) },
             )
@@ -1781,7 +1796,6 @@ class TalkModeManager internal constructor(
             if (!isCurrent()) return@launch
             realtimeAudioInput = openedAudioInput
           }
-          openedAudioInput.setSpeakerEnabled(_speakerEnabled.value)
           val buffer = ByteArray(frameBytes)
           audioInput.startRecording()
           ready.complete(Unit)
