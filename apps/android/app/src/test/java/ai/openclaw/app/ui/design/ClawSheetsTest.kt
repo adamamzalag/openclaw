@@ -1,14 +1,19 @@
 package ai.openclaw.app.ui.design
 
+import ai.openclaw.app.AppearanceThemeFamily
+import ai.openclaw.app.appearanceAccentPalette
 import ai.openclaw.app.ui.testFold
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Rect
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -122,6 +127,59 @@ class ClawSheetsTest {
     composeRule.waitForIdle()
     assertFalse(controller.isOpen)
     composeRule.onNodeWithText("Filter").assertDoesNotExist()
+  }
+
+  @Test
+  fun doneIsAccentedWhileResetStaysNeutralAndChipsTapLightly() {
+    val recorder = RecordingHaptics()
+    val sort = mutableStateOf("Recent")
+    composeRule.setContent {
+      CompositionLocalProvider(LocalHapticFeedback provides recorder) {
+        ClawDesignTheme {
+          controller = rememberClawSheetController()
+          ClawFilterSheet(
+            controller = controller,
+            title = "Filter",
+            groups = listOf(ClawFilterGroup("Sort by", listOf("Recent", "Name").map { label -> ClawFilterChoice(label, sort.value == label) { sort.value = label } })),
+            reset = ClawSheetReset("Reset") {},
+            doneLabel = "Done",
+          )
+        }
+      }
+    }
+    composeRule.runOnIdle { assertTrue(controller.open()) }
+    composeRule.waitForIdle()
+    val colors = clawColorsForTheme(dark = true, accentArgb = null)
+    assertEquals(colors.accentInkOn(colors.surface), labelColor("Done"))
+    assertEquals(colors.text, labelColor("Reset"))
+    composeRule.onNodeWithText("Name").performClick()
+    composeRule.onNodeWithText("Name").performClick()
+    composeRule.runOnIdle { assertEquals("Only a change taps", listOf(HapticFeedbackType.ContextClick), recorder.performed) }
+  }
+
+  @Test
+  fun selectedChipsAndChecksStayReadableAcrossPalettesAndCustomAccents() {
+    for (family in AppearanceThemeFamily.entries) {
+      for (dark in listOf(false, true)) {
+        for (accent in listOf(null) + appearanceAccentPalette) {
+          val colors = clawColorsForTheme(dark = dark, family = family, accentArgb = accent)
+          val label = "$family dark=$dark accent=${accent?.toString(16)}"
+          for ((name, ink, paper) in listOf(
+            Triple("chip label", colors.text, colors.sheetSelection),
+            Triple("chip check and Done", colors.accentInkOn(colors.sheetSelection), colors.sheetSelection),
+            Triple("row check", colors.accentInkOn(colors.sheetBackground), colors.sheetBackground),
+          )) {
+            val ratio = contrastRatio(ink, paper)
+            assertTrue("$label $name is $ratio:1", ratio >= ClawMinimumTextContrast)
+          }
+        }
+      }
+    }
+    for (dark in listOf(false, true)) {
+      val claw = clawColorsForTheme(dark = dark, accentArgb = null)
+      assertTrue("dark=$dark chip border", contrastRatio(claw.selectionBorder, claw.sheetBackground) >= 3f)
+      assertEquals("Claw keeps its accent ink on a chip", claw.accentInkOn(claw.surface), claw.accentInkOn(claw.sheetSelection))
+    }
   }
 
   @Test

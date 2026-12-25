@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -69,6 +70,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 internal val LocalClawSheetOnCancel = compositionLocalOf<(() -> Unit)?> { null }
+
+internal val ClawColors.sheetBackground: Color
+  get() = if (isDark) surfaceRaised else canvas
+
+/** Selected chips and the sheet's Done action, as painted over the sheet. */
+internal val ClawColors.sheetSelection: Color
+  get() = selectionRaised.compositeOver(sheetBackground)
 
 @Stable
 internal class ClawSheetController(
@@ -255,7 +263,7 @@ internal fun ClawSheetContainer(
       AppModalBottomSheet(
         onDismissRequest = { if (!sheet.closing && onCancel != null) onCancel() else onDismissRequest() },
         sheetState = sheetState,
-        containerColor = if (colors.isDark) colors.surfaceRaised else colors.canvas,
+        containerColor = colors.sheetBackground,
         contentColor = colors.text,
         modifier = modifier.foldAwareSheet(geometry),
         shape = RoundedCornerShape(topStart = ClawTheme.radii.sheetV3, topEnd = ClawTheme.radii.sheetV3),
@@ -346,7 +354,7 @@ private fun SheetHeader(
               SheetHeaderPill(label = reset.label, enabled = reset.enabled, onClick = { sheet.update(reset.onReset) })
             }
             if (doneLabel != null) {
-              SheetHeaderPill(label = doneLabel, enabled = true, onClick = { sheet.finish() })
+              SheetHeaderPill(label = doneLabel, enabled = true, accented = true, onClick = { sheet.finish() })
             }
           }
         },
@@ -397,8 +405,10 @@ private fun SheetHeader(
 private fun SheetHeaderPill(
   label: String,
   enabled: Boolean,
+  accented: Boolean = false,
   onClick: () -> Unit,
 ) {
+  val colors = ClawTheme.colors
   val interactionSource = remember { MutableInteractionSource() }
   ClawPillFrame(
     interactionSource = interactionSource,
@@ -411,7 +421,8 @@ private fun SheetHeaderPill(
         onClick = onClick,
       ),
     enabled = enabled,
-    color = ClawTheme.colors.fill,
+    color = if (accented) colors.sheetSelection else colors.fill,
+    contentColor = if (accented) colors.accentInkOn(colors.sheetSelection) else colors.text,
   ) {
     Text(text = label, style = ClawTheme.type.label)
   }
@@ -508,12 +519,12 @@ private fun FilterChip(
   ClawPillFrame(
     interactionSource = interactionSource,
     modifier = interaction,
-    color = if (choice.selected) colors.fill else Color.Transparent,
+    color = if (choice.selected) colors.sheetSelection else Color.Transparent,
     contentColor = if (choice.selected) colors.text else colors.textMuted,
-    borderColor = colors.hairlineStrongOn(colors.surfaceRaised),
+    borderColor = if (choice.selected) colors.selectionBorder else colors.hairlineStrongOn(colors.surfaceRaised),
   ) {
     if (choice.selected) {
-      ClawIcon(ClawIcons.Check, contentDescription = null, size = 16.dp)
+      ClawIcon(ClawIcons.Check, contentDescription = null, size = 16.dp, tint = colors.accentInkOn(colors.sheetSelection))
     }
     Text(text = choice.label, style = ClawTheme.type.label)
   }
@@ -621,6 +632,6 @@ private fun ActionRow(
         Text(text = action.detail, style = ClawTheme.type.rowCaption, color = colors.captionColor)
       }
     }
-    if (action.selected == true) ClawIcon(ClawIcons.Check, contentDescription = null, tint = colors.text)
+    if (action.selected == true) ClawIcon(ClawIcons.Check, contentDescription = null, tint = colors.accentInkOn(colors.sheetBackground))
   }
 }

@@ -4,6 +4,7 @@ import ai.openclaw.app.ui.SessionFilter
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.clawColorsForTheme
+import ai.openclaw.app.ui.design.selectionMarker
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableStateOf
@@ -81,17 +82,16 @@ class SessionFilterSheetTest {
   }
 
   @Test
-  fun theButtonShowsANeutralDotOnlyWhileAnOptionDiffers() {
+  fun theButtonShowsAnAccentDotOnlyWhileAnOptionDiffers() {
     show()
     val button = composeRule.onNode(hasContentDescription("Filter and sort", substring = true))
-    val ink = clawColorsForTheme(dark = true, accentArgb = null).text
+    val marker = clawColorsForTheme(dark = true, accentArgb = null).selectionMarker
 
     fun dotShown(): Boolean {
       // The dot sits at the top end of the 36dp circle inside the 48dp target.
       val pixels = button.captureToImage().toPixelMap()
-      return (32 until 40).any { x -> (9 until 17).any { y -> pixels[x, y].let { it.red > 0.9f && it.green > 0.9f && it.blue > 0.9f } } }
+      return (32 until 40).any { x -> (9 until 17).any { y -> pixels[x, y] == marker } }
     }
-    assertTrue("The dot is drawn in the text colour", ink.red > 0.9f && ink.green > 0.9f && ink.blue > 0.9f)
     assertEquals(false, dotShown())
     for (changed in listOf(SessionViewOptions(SessionFilter.Current), SessionViewOptions(newest = false), SessionViewOptions(folders = false))) {
       composeRule.runOnIdle { options.value = changed }

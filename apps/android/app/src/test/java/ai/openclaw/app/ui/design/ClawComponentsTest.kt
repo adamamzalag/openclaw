@@ -88,29 +88,62 @@ class ClawComponentsTest {
   val composeRule = createComposeRule()
 
   @Test
-  fun switchesStayNeutralAndDistinctAcrossPalettes() {
+  fun switchesTurnTheBrandAccentOnAndStayDistinctAcrossPalettesAndCustomAccents() {
+    // The offered accents, plus ones that vanish into a white card, a black canvas or the middle of the range.
+    val accents = listOf(null) + appearanceAccentPalette + listOf(0xFFFFFFFF, 0xFF000000, 0xFFFACC15, 0xFF2563EB, 0xFF808080)
+    var checked = 0
     composeRule.setContent {
       for (family in AppearanceThemeFamily.entries) {
         for (dark in listOf(false, true)) {
-          ClawDesignTheme(dark = dark, family = family) {
-            val colors = ClawTheme.colors
-            val switch = clawSwitchColors()
-            val label = "$family dark=$dark"
-            for (color in listOf(switch.uncheckedThumbColor, switch.uncheckedBorderColor, switch.uncheckedTrackColor, switch.checkedThumbColor, switch.checkedTrackColor)) {
-              assertEquals(label, color.red, color.green, 0f)
-              assertEquals(label, color.green, color.blue, 0f)
-            }
-            assertTrue(label, contrastRatio(switch.uncheckedThumbColor, switch.uncheckedTrackColor) >= 3f)
-            assertTrue(label, contrastRatio(switch.uncheckedBorderColor, switch.uncheckedTrackColor) >= 3f)
-            assertTrue(label, contrastRatio(switch.checkedThumbColor, switch.checkedTrackColor) >= 3f)
-            for (surface in listOf(colors.canvas, colors.surface, colors.surfaceRaised)) {
-              assertTrue(label, contrastRatio(switch.uncheckedBorderColor, surface) >= 3f)
-              assertTrue(label, contrastRatio(switch.checkedTrackColor, surface) >= 3f)
+          for (accent in accents) {
+            ClawDesignTheme(dark = dark, family = family, accentArgb = accent) {
+              val colors = ClawTheme.colors
+              val switch = clawSwitchColors()
+              val label = "$family dark=$dark accent=${accent?.toString(16)}"
+              if (accent == null) {
+                assertEquals("$label ON is the brand accent", colors.primary, switch.checkedTrackColor)
+                assertEquals("$label ON thumb", colors.primaryText, switch.checkedThumbColor)
+              }
+              assertEquals("$label OFF outline", colors.textMuted, switch.uncheckedBorderColor)
+              assertContrast("$label OFF thumb", switch.uncheckedThumbColor, switch.uncheckedTrackColor)
+              assertContrast("$label OFF outline on its track", switch.uncheckedBorderColor, switch.uncheckedTrackColor)
+              assertContrast("$label ON thumb", switch.checkedThumbColor, switch.checkedTrackColor)
+              for (surface in listOf(colors.canvas, colors.surface, colors.surfaceRaised)) {
+                assertContrast("$label OFF outline on the page", switch.uncheckedBorderColor, surface)
+                assertContrast("$label ON track on the page", switch.checkedTrackColor, surface)
+              }
+              checked++
             }
           }
         }
       }
     }
+    composeRule.runOnIdle { assertEquals(22 * accents.size, checked) }
+  }
+
+  @Test
+  fun clawSwitchesUseTheApprovedReds() {
+    composeRule.setContent {
+      for ((dark, red) in listOf(false to Color(0xFFC23434), true to Color(0xFFD13C3C))) {
+        ClawDesignTheme(dark = dark) {
+          val switch = clawSwitchColors()
+          assertEquals(red, switch.checkedTrackColor)
+          assertEquals(Color.White, switch.checkedThumbColor)
+          assertEquals(ClawTheme.colors.textSubtle, switch.uncheckedThumbColor)
+          assertEquals(if (dark) 3.70f else 5.48f, contrastRatio(red, ClawTheme.colors.surface), 0.02f)
+          assertEquals(if (dark) 4.75f else 5.48f, contrastRatio(Color.White, red), 0.02f)
+        }
+      }
+    }
+  }
+
+  private fun assertContrast(
+    label: String,
+    foreground: Color,
+    background: Color,
+  ) {
+    val ratio = contrastRatio(foreground, background)
+    assertTrue("$label is $ratio:1", ratio >= 3f)
   }
 
   @Test

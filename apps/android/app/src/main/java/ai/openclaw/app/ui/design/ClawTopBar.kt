@@ -99,6 +99,10 @@ internal enum class ClawTopBarTitleAlignment {
   Center,
 }
 
+/**
+ * Page header at least 56dp tall. Give it the full page width and 4dp below the safe area: its own side padding puts the
+ * painted edge of a floating control at 16dp, level with grouped cards.
+ */
 @Composable
 internal fun ClawTopBar(
   title: String,
@@ -148,7 +152,7 @@ internal fun ClawTopBar(
             val stroke = 1.dp.toPx()
             drawRect(line, Offset(0f, size.height - stroke), Size(size.width, stroke))
           }
-        }.padding(horizontal = 4.dp),
+        }.padding(horizontal = ClawTheme.spacing.xs),
   ) { (navigationSlot, titleSlot, actionSlot), constraints ->
     val loose = Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight)
     val navigationItem = navigationSlot.single().measure(loose)

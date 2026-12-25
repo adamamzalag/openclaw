@@ -4,10 +4,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -83,7 +86,7 @@ class ClawGroupedCardTest {
           .onNodeWithText(label)
           .fetchSemanticsNode()
           .boundsInRoot.height
-      assertTrue("$label is $height tall", height >= 52f)
+      assertEquals("$label is a 48dp row under its 1dp divider", 49f, height, 1f)
     }
     composeRule.onNodeWithText("Sound").performClick()
     assertEquals(1, opened)
@@ -93,6 +96,47 @@ class ClawGroupedCardTest {
       .performClick()
       .assertIsOn()
     composeRule.onNodeWithText("Errors").assertIsNotEnabled()
+  }
+
+  @Test
+  fun aSwitchRowGivesOneLightTapPerChange() {
+    val recorder = RecordingHaptics()
+    val checked = mutableStateOf(false)
+    composeRule.setContent {
+      CompositionLocalProvider(LocalHapticFeedback provides recorder) {
+        ClawDesignTheme {
+          ClawGroupedCard {
+            ClawGroupedSwitchRow("Replies", checked = checked.value, onCheckedChange = { checked.value = it })
+            ClawGroupedSwitchRow("Errors", checked = false, onCheckedChange = {}, enabled = false)
+          }
+        }
+      }
+    }
+    composeRule.onNodeWithText("Errors").performClick()
+    composeRule.runOnIdle { assertEquals("A disabled switch stays silent", emptyList<HapticFeedbackType>(), recorder.performed) }
+    composeRule.onNodeWithText("Replies").performClick().assertIsOn()
+    composeRule.onNodeWithText("Replies").performClick().assertIsOff()
+    composeRule.runOnIdle { assertEquals(List(2) { HapticFeedbackType.ContextClick }, recorder.performed) }
+  }
+
+  @Test
+  fun theSelectedRowPaintsItsCheckInTheAccent() {
+    val dark = mutableStateOf(false)
+    composeRule.setContent {
+      ClawDesignTheme(dark = dark.value) {
+        ClawGroupedCard(Modifier.testTag("card")) {
+          ClawGroupedSelectionRow("All chats", selected = true, subtitle = null, onClick = {})
+        }
+      }
+    }
+    for (theme in listOf(false, true)) {
+      composeRule.runOnIdle { dark.value = theme }
+      val colors = clawColorsForTheme(dark = theme, accentArgb = null)
+      val pixels = composeRule.onNodeWithTag("card").captureToImage().toPixelMap()
+      val slot = (pixels.width - 38 until pixels.width - 14).flatMap { x -> (4 until pixels.height - 4).map { y -> pixels[x, y] } }
+      assertTrue("dark=$theme check uses accent ink", slot.any { it.isCloseTo(colors.accentInkOn(colors.surface)) })
+      assertTrue("dark=$theme check is never plain text ink", slot.none { it.isCloseTo(colors.text) })
+    }
   }
 
   @Test

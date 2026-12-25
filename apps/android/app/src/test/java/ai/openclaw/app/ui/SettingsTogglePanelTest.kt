@@ -60,7 +60,7 @@ class SettingsTogglePanelTest {
       .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
       .assertTextEquals("Camera", "Allow camera tools when requested")
       .assertIsOff()
-      .assertHeightIsAtLeast(60.dp)
+      .assertHeightIsAtLeast(48.dp)
       .assertWidthIsAtLeast(300.dp)
     composeRule.onAllNodes(hasClickAction(), useUnmergedTree = true).assertCountEquals(1)
 

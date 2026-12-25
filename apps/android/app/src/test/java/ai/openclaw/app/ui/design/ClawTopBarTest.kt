@@ -103,6 +103,36 @@ class ClawTopBarTest {
   }
 
   @Test
+  fun floatingControlsAreLevelWithTheCardsInAFiftySixTallBar() {
+    composeRule.setContent {
+      ClawDesignTheme {
+        ClawTopBar(
+          title = "Settings",
+          modifier = Modifier.testTag("bar"),
+          navigation = { ClawFloatingIconButton(ClawIcons.ArrowLeft, "Back", onClick = {}) },
+          actions = { ClawFloatingIconButton(ClawIcons.Search, "Search", onClick = {}) },
+        )
+      }
+    }
+    assertEquals(56f, bounds("bar").height, 0.5f)
+    // The painted circle sits 4dp inside its 48dp touch target.
+    val back = composeRule.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+    val search = composeRule.onNodeWithContentDescription("Search").fetchSemanticsNode().boundsInRoot
+    assertEquals(16f, back.left + 4f, 0.5f)
+    assertEquals(344f, search.right - 4f, 0.5f)
+  }
+
+  @Test
+  fun theFiltersAppliedDotIsTheSelectionMarker() {
+    composeRule.setContent {
+      ClawDesignTheme { ClawCircleIconButton(ClawIcons.FilterLines, "Filter", onClick = {}, dot = ClawDot.Applied) }
+    }
+    val pixels = composeRule.onNodeWithContentDescription("Filter").captureToImage().toPixelMap()
+    val marker = clawColorsForTheme(dark = true, accentArgb = null).selectionMarker
+    assertTrue((0 until pixels.width).any { x -> (0 until pixels.height).any { y -> pixels[x, y] == marker } })
+  }
+
+  @Test
   fun centeredTitleIgnoresUnevenActionsAndLongTitlesStopBeforeThem() {
     val title = mutableStateOf("Main")
     val alignment = mutableStateOf(ClawTopBarTitleAlignment.Center)

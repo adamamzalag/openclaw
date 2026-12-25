@@ -123,8 +123,8 @@ class SettingsDetailInsetsTest {
   @get:Rule
   val composeRule = createComposeRule()
 
-  // Mirrors the bottom inset SettingsDetailFrame reserves below its scroll viewport.
-  private val settingsFrameBottomPadding = 4.dp
+  // Mirrors the gap SettingsDetailFrame keeps between its last item and the gesture bar or keyboard.
+  private val settingsFrameBottomPadding = 16.dp
 
   @Test
   @Config(qualifiers = "w360dp-h800dp-420dpi")
@@ -771,7 +771,11 @@ class SettingsDetailInsetsTest {
         val touchBounds = swatch.fetchSemanticsNode().touchBoundsInRoot
         assertTrue("Accent target must remain at least 48dp wide: $touchBounds", touchBounds.width >= 48 * density - 1)
         assertTrue("Accent target must remain at least 48dp high: $touchBounds", touchBounds.height >= 48 * density - 1)
-        assertTrue("Accent target must fit the window: $touchBounds", viewport.contains(touchBounds.topLeft) && viewport.contains(touchBounds.bottomRight))
+        // The list reaches the window's edge, so a target may end exactly on it.
+        assertTrue(
+          "Accent target must fit the window: $touchBounds",
+          touchBounds.left >= viewport.left && touchBounds.top >= viewport.top && touchBounds.right <= viewport.right && touchBounds.bottom <= viewport.bottom,
+        )
         swatch.performTouchInput { click() }
         swatch.assertIsSelected()
         composeRule.runOnIdle { assertEquals(accent, prefs.appearanceAccentArgb.value) }
@@ -1274,11 +1278,22 @@ class SettingsDetailInsetsTest {
         val pane = composeRule.onNodeWithTag("settings-pane").getUnclippedBoundsInRoot()
         val viewport = composeRule.onNode(hasScrollAction()).getUnclippedBoundsInRoot()
         assertEquals("Keyboard visibility must not move or resize the selected pane", stationaryPane, pane)
+        assertEquals(
+          "The list runs behind the gesture bar and stops at the keyboard (IME=$imeBottom)",
+          minOf(pane.bottom.value, host.bottom.value - imeBottom / density),
+          viewport.bottom.value,
+          1f / density,
+        )
+        composeRule.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
+        composeRule.waitForIdle()
         val safeBottom = minOf(pane.bottom.value, host.bottom.value - maxOf(navigationBottom, imeBottom) / density)
         assertEquals(
-          "Sidebar settings must consume the bottom inset once (IME=$imeBottom)",
+          "The last item must clear the bottom inset exactly once (IME=$imeBottom)",
           safeBottom - settingsFrameBottomPadding.value,
-          viewport.bottom.value,
+          composeRule
+            .onNodeWithText("Save")
+            .getUnclippedBoundsInRoot()
+            .bottom.value,
           1f / density,
         )
         val button = composeRule.onNodeWithText("Save").getUnclippedBoundsInRoot()

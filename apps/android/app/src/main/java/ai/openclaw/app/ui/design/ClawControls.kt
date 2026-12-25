@@ -84,7 +84,7 @@ internal fun ClawCircleIconButton(
             when (dot) {
               ClawDot.Attention -> colors.accent
               ClawDot.Online -> colors.success
-              ClawDot.Applied -> colors.text
+              ClawDot.Applied -> colors.selectionMarker
             },
           modifier =
             Modifier

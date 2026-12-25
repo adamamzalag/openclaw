@@ -380,7 +380,7 @@ class NotificationSettingsScreenTest {
       val pixels = row.captureToImage().toPixelMap()
       val ink =
         (pixels.width - 36 until pixels.width - 16).flatMap { x ->
-          (0 until pixels.height).filter { y -> pixels[x, y].luminance() > 0.4f }.map { y -> x to y }
+          (0 until pixels.height).filter { y -> pixels[x, y].luminance() > 0.2f }.map { y -> x to y }
         }
       if (selected) {
         assertTrue("The long stroke rises to the right", ink.isNotEmpty() && ink.last().second < ink.first().second)

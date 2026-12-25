@@ -55,7 +55,7 @@ import ai.openclaw.app.setAppLanguage
 import ai.openclaw.app.ui.chat.isOnDeviceDictationAvailable
 import ai.openclaw.app.ui.chat.questionCountdown
 import ai.openclaw.app.ui.design.ClawAgentAvatar
-import ai.openclaw.app.ui.design.ClawCircleIconButton
+import ai.openclaw.app.ui.design.ClawFloatingIconButton
 import ai.openclaw.app.ui.design.ClawGroupedCard
 import ai.openclaw.app.ui.design.ClawGroupedRow
 import ai.openclaw.app.ui.design.ClawGroupedSelectionRow
@@ -77,6 +77,7 @@ import ai.openclaw.app.ui.design.ClawTopBar
 import ai.openclaw.app.ui.design.OpenClawMascot
 import ai.openclaw.app.ui.design.TalkWaveform
 import ai.openclaw.app.ui.design.TalkWaveformPhase
+import ai.openclaw.app.ui.design.accentInkOn
 import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.badgeInitials
 import ai.openclaw.app.ui.design.captionColor
@@ -112,12 +113,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -2352,7 +2359,7 @@ internal fun SettingsSelectionCheck() {
     icon = ClawIcons.Check,
     contentDescription = nativeString("Selected"),
     size = 18.dp,
-    tint = ClawTheme.colors.text,
+    tint = ClawTheme.colors.accentInkOn(ClawTheme.colors.surfacePressed),
   )
 }
 
@@ -2678,23 +2685,24 @@ internal fun SettingsDetailFrame(
   trailingAction: (@Composable () -> Unit)? = null,
   content: @Composable () -> Unit,
 ) {
+  val gutter = Modifier.fillMaxWidth().padding(horizontal = ClawTheme.spacing.sm)
   ClawScaffold(
-    contentPadding =
-      PaddingValues(
-        start = ClawTheme.spacing.sm,
-        top = ClawTheme.spacing.xxs,
-        end = ClawTheme.spacing.sm,
-        bottom = ClawTheme.spacing.xxxs,
-      ),
+    contentPadding = PaddingValues(top = ClawTheme.spacing.xxxs),
+    contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
   ) {
-    LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs), contentPadding = PaddingValues(bottom = ClawTheme.spacing.xxxs)) {
+    // The list runs behind the gesture bar but stops at the keyboard, so a focused field stays reachable.
+    LazyColumn(
+      modifier = Modifier.fillMaxSize().imePadding(),
+      verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
+      contentPadding = PaddingValues(bottom = ClawTheme.spacing.sm),
+    ) {
       item {
         ClawTopBar(
           title = title,
-          titleStyle = if (route == SettingsRoute.Notifications) ClawTheme.type.title else ClawTheme.type.display,
+          titleStyle = ClawTheme.type.display,
           wrapTitle = true,
           navigation = {
-            ClawCircleIconButton(icon = ClawIcons.ArrowLeft, contentDescription = nativeString("Back"), onClick = onBack)
+            ClawFloatingIconButton(icon = ClawIcons.ArrowLeft, contentDescription = nativeString("Back"), onClick = onBack)
           },
           actions = { trailingAction?.invoke() },
         )
@@ -2705,13 +2713,17 @@ internal fun SettingsDetailFrame(
             text = subtitle,
             style = ClawTheme.type.body,
             color = ClawTheme.colors.textMuted,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = gutter,
             textAlign = subtitleTextAlign,
           )
         }
       }
       item {
-        Column(verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
+        // On the content rather than the list padding, so a pane above a fold skips an inset it never touches.
+        Column(
+          modifier = gutter.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
+          verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
+        ) {
           content()
         }
       }
@@ -3406,7 +3418,6 @@ internal fun SettingsTogglePanel(rows: List<SettingsToggleRow>) {
 @Composable
 internal fun SettingsToggleListRow(row: SettingsToggleRow) {
   ClawGroupedSwitchRow(
-    modifier = Modifier.heightIn(min = 64.dp),
     title = row.title,
     subtitle = row.subtitle,
     icon = row.icon,

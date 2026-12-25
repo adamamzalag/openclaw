@@ -483,7 +483,7 @@ class ScreenTypographyLayoutTest {
     show { ShellScreen(model) }
     capture("settings-dark")
     assertTextStyle("Settings", type.display)
-    assertTextStyle("Device name and identity", type.caption.copy(fontSize = 13.sp, lineHeight = 18.sp))
+    assertTextStyle("Device name and identity", type.rowCaption)
     composeRule.onNodeWithContentDescription("Open profile").performClick()
     capture("profile-dark")
     assertTextStyle("Profile", type.display)
@@ -565,6 +565,23 @@ class ScreenTypographyLayoutTest {
   }
 
   @Test
+  fun notificationsMatchTheirSiblingDetailPages() {
+    val route = mutableStateOf(SettingsRoute.Profile)
+    show { SettingsDetailScreen(model, route.value, onBack = {}) }
+    val siblingBack = composeRule.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot()
+    composeRule.runOnIdle { route.value = SettingsRoute.Notifications }
+    capture("notifications-detail-dark")
+    assertTextStyle("Chat notifications", type.display)
+    val back = composeRule.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot()
+    assertEquals("Back stays put between detail pages", siblingBack, back)
+    assertEquals("4dp below the safe area, then a 48dp target centred in the 56dp bar", 8f, back.top.value, 1f)
+    val row = composeRule.onNodeWithText("Chat alerts").getUnclippedBoundsInRoot()
+    assertEquals("Cards keep a 16dp leading margin", 16f, row.left.value, 1f)
+    assertEquals("Cards keep a 16dp trailing margin", 344f, row.right.value, 1f)
+    assertEquals("The painted Back circle is level with the cards", row.left.value, back.left.value + 4f, 1f)
+  }
+
+  @Test
   fun detailPageKeepsPageHeadingDistinctFromFormControls() {
     show { SettingsDetailScreen(model, SettingsRoute.Profile, onBack = {}) }
     capture("profile-detail-dark")
@@ -581,7 +598,7 @@ class ScreenTypographyLayoutTest {
       NativeStringResources.setApplicationLocales(LocaleListCompat.forLanguageTags("fr"))
       val heading = nativeString("Health")
       assertEquals("État de santé", heading)
-      show(fontScale = 2f) { SettingsDetailScreen(model, SettingsRoute.Health, onBack = {}) }
+      show(fontScale = 2.25f) { SettingsDetailScreen(model, SettingsRoute.Health, onBack = {}) }
       capture("health-heading-large-dark")
       val title = assertTextStyle(heading, type.display)
       assertTrue("The localized page heading must wrap rather than truncate", title.lineCount > 1)

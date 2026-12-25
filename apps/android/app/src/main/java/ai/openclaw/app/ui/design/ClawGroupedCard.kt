@@ -31,6 +31,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 private val groupedRowDivider = 1.dp
+private const val controlContrast = 3f
 
 @Composable
 internal fun ClawGroupedCard(
@@ -152,6 +154,7 @@ internal fun ClawGroupedSelectionRow(
   enabled: Boolean = true,
   onClick: () -> Unit,
 ) {
+  val colors = ClawTheme.colors
   ClawGroupedRow(
     title = title,
     subtitle = subtitle,
@@ -161,37 +164,39 @@ internal fun ClawGroupedSelectionRow(
     modifier = Modifier.selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
     trailing = {
       Box(Modifier.size(ClawTheme.spacing.iconV3)) {
-        if (selected) ClawIcon(ClawIcons.Check, contentDescription = null, tint = ClawTheme.colors.text)
+        if (selected) ClawIcon(ClawIcons.Check, contentDescription = null, tint = colors.accentInkOn(colors.surface))
       }
     },
   )
 }
 
-private fun Color.neutral(): Color {
-  val gray = (red + green + blue) / 3f
-  return Color(gray, gray, gray)
+/** The brand accent. A custom accent too close to a card or sheet moves toward the text color until it shows. */
+private fun ClawColors.switchOnTrack(): Color {
+  val backgrounds = listOf(canvas, surface, surfaceRaised)
+  val tones = sequenceOf(primary) + (1..9).asSequence().map { step -> lerp(primary, text, step / 10f) }
+  return tones.firstOrNull { tone -> backgrounds.all { contrastRatio(tone, it) >= controlContrast } } ?: text
 }
 
 @Composable
 internal fun clawSwitchColors(): SwitchColors {
   val colors = ClawTheme.colors
-  val ink = colors.text.neutral()
-  val paper = colors.canvas.neutral()
-  val track = colors.fill.compositeOver(colors.surface).neutral()
-  val outline = colors.textMuted.neutral()
+  val onTrack = colors.switchOnTrack()
+  val onThumb = listOf(colors.primaryText, Color.White).firstOrNull { contrastRatio(it, onTrack) >= controlContrast } ?: Color.Black
+  val offTrack = colors.fill.compositeOver(colors.surface)
+  val offThumb = listOf(colors.textSubtle, colors.textMuted).firstOrNull { contrastRatio(it, offTrack) >= controlContrast } ?: colors.text
   return SwitchDefaults.colors(
-    checkedThumbColor = paper,
-    checkedTrackColor = ink,
-    checkedBorderColor = ink,
-    uncheckedThumbColor = ink,
-    uncheckedTrackColor = track,
-    uncheckedBorderColor = outline,
-    disabledCheckedThumbColor = paper,
-    disabledCheckedTrackColor = ink.copy(alpha = ClawDisabledAlpha),
+    checkedThumbColor = onThumb,
+    checkedTrackColor = onTrack,
+    checkedBorderColor = onTrack,
+    uncheckedThumbColor = offThumb,
+    uncheckedTrackColor = offTrack,
+    uncheckedBorderColor = colors.textMuted,
+    disabledCheckedThumbColor = onThumb,
+    disabledCheckedTrackColor = onTrack.copy(alpha = ClawDisabledAlpha),
     disabledCheckedBorderColor = Color.Transparent,
-    disabledUncheckedThumbColor = ink.copy(alpha = ClawDisabledAlpha),
-    disabledUncheckedTrackColor = track,
-    disabledUncheckedBorderColor = outline.copy(alpha = ClawDisabledAlpha),
+    disabledUncheckedThumbColor = offThumb.copy(alpha = ClawDisabledAlpha),
+    disabledUncheckedTrackColor = offTrack,
+    disabledUncheckedBorderColor = colors.textMuted.copy(alpha = ClawDisabledAlpha),
   )
 }
 
@@ -207,6 +212,7 @@ internal fun ClawGroupedSwitchRow(
   singleLine: Boolean = false,
   leading: (@Composable () -> Unit)? = null,
 ) {
+  val haptics = rememberClawHaptics()
   GroupedRowFrame(
     title = title,
     subtitle = subtitle,
@@ -215,7 +221,16 @@ internal fun ClawGroupedSwitchRow(
     icon = icon,
     leading = leading,
     enabled = enabled,
-    interaction = Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
+    interaction =
+      Modifier.toggleable(
+        value = checked,
+        enabled = enabled,
+        role = Role.Switch,
+        onValueChange = {
+          haptics.select()
+          onCheckedChange(it)
+        },
+      ),
     modifier = modifier,
   ) {
     Switch(checked = checked, onCheckedChange = null, colors = clawSwitchColors())
@@ -252,9 +267,9 @@ private fun GroupedRowFrame(
           drawRect(line, Offset(left, 0f), Size(size.width - inset, groupedRowDivider.toPx()))
         }.padding(top = groupedRowDivider)
         .then(interaction)
-        .heightIn(min = 52.dp)
+        .heightIn(min = ClawTheme.spacing.row)
         .alpha(if (enabled) 1f else ClawDisabledAlpha)
-        .padding(horizontal = gutter, vertical = 10.dp),
+        .padding(horizontal = gutter, vertical = ClawTheme.spacing.xxs),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(gutter),
   ) {
