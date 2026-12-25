@@ -1,5 +1,6 @@
 package ai.openclaw.app.ui.design
 
+import ai.openclaw.app.AppearanceThemeFamily
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.mutableStateOf
@@ -22,7 +23,9 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -75,7 +78,7 @@ class ClawSessionRowTest {
         everything.copy(working = null, attention = null, failure = null) to "Unread",
       )
     val current = mutableStateOf(everything)
-    composeRule.setContent { ClawDesignTheme { ClawSessionRow(state = current.value, onClick = {}) } }
+    composeRule.setContent { ClawDesignTheme { ClawSessionRow(state = current.value, surface = ClawTheme.colors.canvas, onClick = {}) } }
     for ((state, slot) in cases) {
       composeRule.runOnIdle { current.value = state }
       for (candidate in listOf("Working", "Attention", "Failure", "Unread")) {
@@ -109,12 +112,52 @@ class ClawSessionRowTest {
   }
 
   @Test
+  fun selectedRowsPaintReadableTextOnTheSurfaceBehindThem() {
+    val cases =
+      listOf(
+        Triple(AppearanceThemeFamily.Tide, false, ClawColors::surface),
+        Triple(AppearanceThemeFamily.Dash, true, ClawColors::surfaceRaised),
+        Triple(AppearanceThemeFamily.Absolutely, true, ClawColors::surfaceRaised),
+      )
+    val current = mutableStateOf(cases.first())
+    composeRule.setContent {
+      val (family, dark, surface) = current.value
+      ClawDesignTheme(dark = dark, family = family) {
+        Column {
+          ClawSessionRow(ClawSessionRowState("Outside", time = "3d", selected = true, channel = "Telegram"), surface(ClawTheme.colors), onClick = {})
+          ClawSessionRow(ClawSessionRowState("Waiting", selected = true, attention = "Needs approval"), surface(ClawTheme.colors), onClick = {})
+          ClawSessionRow(ClawSessionRowState("Broken", selected = true, failure = "Run failed"), surface(ClawTheme.colors), onClick = {})
+        }
+      }
+    }
+    for (case in cases) {
+      composeRule.runOnIdle { current.value = case }
+      val (family, dark, surface) = case
+      val colors = clawColorsForTheme(dark = dark, family = family, accentArgb = null)
+      val background = colors.fill.compositeOver(surface(colors))
+      for (text in listOf("3d", "Telegram", "Needs approval", "Run failed")) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText(text, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+        val ratio =
+          contrastRatio(
+            layouts
+              .single()
+              .layoutInput.style.color,
+            background,
+          )
+        assertTrue("$family dark=$dark $text is $ratio:1", ratio >= 4.5f)
+      }
+    }
+  }
+
+  @Test
   fun tapLongPressAndTalkBackActionsReachTheirOwnCallbacks() {
     val events = mutableListOf<String>()
     composeRule.setContent {
       ClawDesignTheme {
         ClawSessionRow(
           state = ClawSessionRowState(title = "Trip plan"),
+          surface = ClawTheme.colors.canvas,
           onClick = { events += "open" },
           onLongClick = { events += "menu" },
           longClickLabel = "Show actions",
@@ -136,7 +179,7 @@ class ClawSessionRowTest {
     composeRule.setContent {
       ClawDesignTheme {
         Column(Modifier.background(ClawTheme.colors.canvas)) {
-          states.forEach { ClawSessionRow(state = it, onClick = {}) }
+          states.forEach { ClawSessionRow(state = it, surface = ClawTheme.colors.canvas, onClick = {}) }
         }
       }
     }

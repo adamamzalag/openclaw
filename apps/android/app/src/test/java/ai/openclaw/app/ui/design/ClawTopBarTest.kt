@@ -97,5 +97,18 @@ class ClawTopBarTest {
     }
   }
 
+  @Test
+  fun aOneCharacterTitleStillHasAFullTouchTarget() {
+    val alignment = mutableStateOf(ClawTopBarTitleAlignment.Start)
+    composeRule.setContent {
+      ClawDesignTheme { ClawTopBar(title = "I", titleAlignment = alignment.value, onTitleClick = {}) }
+    }
+    for (next in ClawTopBarTitleAlignment.entries) {
+      composeRule.runOnIdle { alignment.value = next }
+      val target = composeRule.onNode(hasText("I") and hasClickAction()).fetchSemanticsNode().size
+      assertTrue("$next title target is $target", target.width >= 48 && target.height >= 48)
+    }
+  }
+
   private fun bounds(tag: String) = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
 }

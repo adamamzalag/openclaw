@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
@@ -123,10 +124,14 @@ private fun TopBarTitle(
         .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
         .clickable(role = Role.Button, onClickLabel = clickLabel, onClick = onClick)
         .semantics { heading() }
-        .heightIn(min = ClawTheme.spacing.touchTarget)
+        .sizeIn(minWidth = ClawTheme.spacing.touchTarget, minHeight = ClawTheme.spacing.touchTarget)
     }
-  Box(modifier = interaction.padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
-    Column(horizontalAlignment = if (alignment == ClawTopBarTitleAlignment.Center) Alignment.CenterHorizontally else Alignment.Start) {
+  val centered = alignment == ClawTopBarTitleAlignment.Center
+  Box(
+    modifier = interaction.padding(horizontal = 8.dp),
+    contentAlignment = if (centered) Alignment.Center else Alignment.CenterStart,
+  ) {
+    Column(horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
       Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
           text = title,

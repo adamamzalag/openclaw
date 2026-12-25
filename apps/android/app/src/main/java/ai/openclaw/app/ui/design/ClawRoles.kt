@@ -31,17 +31,17 @@ internal fun ClawColors.hairlineOn(background: Color): Color = strongerOn(backgr
 
 internal fun ClawColors.hairlineStrongOn(background: Color): Color = strongerOn(background, text.copy(alpha = 0.15f), borderStrong)
 
-internal fun ClawColors.statusTextColor(
+internal fun ClawColors.rowBackground(
+  surface: Color,
+  selected: Boolean,
+): Color = if (selected) fill.compositeOver(surface) else surface
+
+internal fun ClawColors.captionColorOn(background: Color): Color = firstReadableOn(background, listOf(captionColor, textMuted))
+
+internal fun ClawColors.statusColorOn(
   tone: Color,
-  onFill: Boolean = false,
-): Color {
-  val readable =
-    listOf(canvas, surface).all { base ->
-      val background = if (onFill) fill.compositeOver(base) else base
-      contrastRatio(tone, background) >= ClawMinimumTextContrast
-    }
-  return if (readable) tone else text
-}
+  background: Color,
+): Color = firstReadableOn(background, listOf(tone))
 
 internal fun contrastRatio(
   foreground: Color,
@@ -54,6 +54,11 @@ internal fun contrastRatio(
 
 private val ClawColors.scrimInk: Color
   get() = if (isDark) Color(0xFF05070B) else Color(0xFF101014)
+
+private fun ClawColors.firstReadableOn(
+  background: Color,
+  candidates: List<Color>,
+): Color = candidates.firstOrNull { contrastRatio(it, background) >= ClawMinimumTextContrast } ?: text
 
 private fun strongerOn(
   background: Color,

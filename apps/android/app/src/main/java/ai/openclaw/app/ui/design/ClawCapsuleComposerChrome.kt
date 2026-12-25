@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.util.lerp
 
+private const val ComposerDropEnd = 0.5f
+
 @Composable
 internal fun ClawCapsuleComposerChrome(
   expanded: Boolean,
@@ -55,6 +57,8 @@ internal fun ClawCapsuleComposerChrome(
     targetValue = if (expanded) 1f else 0f,
     animationSpec = rememberClawMotionSpec(ClawMotion.ExpandDurationMs),
   )
+  val drop = (progress / ComposerDropEnd).coerceIn(0f, 1f)
+  val reveal = ((progress - ComposerDropEnd) / (1f - ComposerDropEnd)).coerceIn(0f, 1f)
   val shape = RoundedCornerShape(lerp(27.dp, ClawTheme.radii.sheetV3, progress))
   Layout(
     contents =
@@ -63,8 +67,8 @@ internal fun ClawCapsuleComposerChrome(
         { ComposerSlot(propagateMinConstraints = true) { field() } },
         { ComposerSlot { trailing() } },
         {
-          ComposerSlot(Modifier.graphicsLayer { alpha = progress }) {
-            if (progress > 0f) options()
+          ComposerSlot(Modifier.graphicsLayer { alpha = reveal }) {
+            if (reveal > 0f) options()
           }
         },
       ),
@@ -88,8 +92,8 @@ internal fun ClawCapsuleComposerChrome(
     val optionItem = optionSlot.single().measure(Constraints(maxWidth = between))
     val controlHeight = maxOf(48.dp.roundToPx(), leadingItem.height, trailingItem.height, optionItem.height)
 
-    val fieldWidth = lerp(between, (width - 2 * fieldInset).coerceAtLeast(0), progress)
-    val chromeHeight = lerp(2 * inset, fieldTop + fieldGap + controlHeight + inset, progress)
+    val fieldWidth = lerp(between, (width - 2 * fieldInset).coerceAtLeast(0), reveal)
+    val chromeHeight = lerp(2 * inset, fieldTop + fieldGap + controlHeight + inset, drop)
     val fieldMaxHeight =
       if (constraints.hasBoundedHeight) (constraints.maxHeight - chromeHeight).coerceAtLeast(0) else Constraints.Infinity
     val fieldItem =
@@ -97,7 +101,7 @@ internal fun ClawCapsuleComposerChrome(
 
     val restingHeight = maxOf(54.dp.roundToPx(), maxOf(fieldItem.height, controlHeight) + 2 * inset)
     val openHeight = fieldTop + fieldItem.height + fieldGap + controlHeight + inset
-    val height = constraints.constrainHeight(lerp(restingHeight, openHeight, progress))
+    val height = constraints.constrainHeight(lerp(restingHeight, openHeight, drop))
     val controlTop = height - inset - controlHeight
 
     layout(width, height) {
@@ -105,8 +109,8 @@ internal fun ClawCapsuleComposerChrome(
       optionItem.placeRelative(inset + leadingItem.width, controlTop + (controlHeight - optionItem.height) / 2)
       trailingItem.placeRelative(width - inset - trailingItem.width, controlTop + (controlHeight - trailingItem.height) / 2)
       fieldItem.placeRelative(
-        lerp(inset + leadingItem.width, fieldInset, progress),
-        lerp((restingHeight - fieldItem.height) / 2, fieldTop, progress),
+        lerp(inset + leadingItem.width, fieldInset, reveal),
+        lerp((restingHeight - fieldItem.height) / 2, fieldTop, drop),
       )
     }
   }

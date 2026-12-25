@@ -80,6 +80,7 @@ internal data class ClawRowAction(
 @Composable
 internal fun ClawSessionRow(
   state: ClawSessionRowState,
+  surface: Color,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   onLongClick: (() -> Unit)? = null,
@@ -88,7 +89,8 @@ internal fun ClawSessionRow(
   startInset: Dp = 0.dp,
 ) {
   val colors = ClawTheme.colors
-  val caption = if (state.selected) colors.textMuted else colors.captionColor
+  val background = colors.rowBackground(surface, state.selected)
+  val caption = colors.captionColorOn(background)
   val detail = state.detail
   Row(
     modifier =
@@ -136,8 +138,8 @@ internal fun ClawSessionRow(
           fontWeight = if (needsAction) FontWeight.SemiBold else null,
           color =
             when {
-              state.attention != null -> colors.statusTextColor(colors.warning, onFill = state.selected)
-              state.failure != null -> colors.statusTextColor(colors.danger, onFill = state.selected)
+              state.attention != null -> colors.statusColorOn(colors.warning, background)
+              state.failure != null -> colors.statusColorOn(colors.danger, background)
               else -> caption
             },
           maxLines = 1,

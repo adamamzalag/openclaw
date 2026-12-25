@@ -81,8 +81,11 @@ New shared components use them; older screens move over one at a time.
 - `hairlineOn(background)` and `hairlineStrongOn(background)`: the same rules for lines
   drawn on something other than `surface`, such as the canvas or a sheet.
 - `captionColor`: `textSubtle` where it reaches 4.5:1 on `surfaceRaised`, otherwise
-  `textMuted`. Use `textMuted` for captions on top of `fill`.
-- `statusTextColor(tone)`: a warning or danger tone where it is readable, otherwise `text`.
+  `textMuted`. Use it on `canvas`, `surface`, and `surfaceRaised`.
+- `captionColorOn(background)` and `statusColorOn(tone, background)`: the caption, or a
+  warning or danger tone, where it reaches 4.5:1 on that exact background, otherwise
+  `text`. Use them for text on top of `fill`, and pass `fill` composited over the surface
+  behind it. `rowBackground(surface, selected)` does that for rows.
 - `drawerScrim`: 50% in Dark, 32% in Light. `sheetScrim`: 62% in Dark, 42% in Light.
 
 Archive can be undone, so it is neutral. Only permanent actions such as Delete use `danger`.
@@ -163,13 +166,17 @@ Material icons or emoji.
 - `ClawSessionRow`: one line at rest. A second line appears only for live work, something
   that needs you, a failure, or an outside channel. The status slot shows work, then
   attention, then failure, then unread. Pass every long-press action as an accessibility
-  action too.
+  action too. Pass the color painted behind the row as `surface` so its text stays readable
+  when selected.
 - `ClawGroupedCard`: a `surface` card with 52dp rows and dividers that start at the text.
 - `ClawSheetContainer`, `ClawFilterSheet`, `ClawActionSheet`: open them through
   `rememberClawSheetController()`, which keeps the sheet clear of a hinge. Order actions as
-  everyday, organizing, then Archive and Delete.
+  everyday, organizing, then Archive and Delete. Header actions move below the title when
+  long labels or large text would squeeze it.
 - `ClawCapsuleComposerChrome`, `ClawActivityPillStrip`, `ClawJumpToLatestPill`: the frame
-  around the chat composer. The caller owns the field and its state.
+  around the chat composer. The caller owns the field and its state. Opening first drops the
+  controls below the field, then widens the field and reveals the options; closing reverses
+  that, so the field never crosses a control.
 
 Callers pass localized labels; these components contain no copy of their own.
 

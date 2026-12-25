@@ -14,7 +14,6 @@ class ClawRolesTest {
   ) {
     val colors = clawColorsForTheme(dark = dark, family = family, accentArgb = null)
     val surfaces = mapOf("canvas" to colors.canvas, "surface" to colors.surface, "raised" to colors.surfaceRaised)
-    val drawer = if (dark) colors.surface else colors.canvas
 
     override fun toString() = "$family ${if (dark) "dark" else "light"}"
   }
@@ -45,30 +44,22 @@ class ClawRolesTest {
   }
 
   @Test
-  fun selectedRowTextStaysReadableOverTheNeutralFill() {
+  fun rowTextStaysReadableAtRestAndSelectedOnEverySurfaceOfEveryFamily() {
+    assertEquals(22, palettes.size)
     for (palette in palettes) {
       val colors = palette.colors
-      for (base in listOf(colors.canvas, palette.drawer)) {
-        val selected = colors.fill.compositeOver(base)
-        assertReadable("$palette selected title", colors.text, selected)
-        assertReadable("$palette selected caption", colors.textMuted, selected)
-      }
-    }
-  }
-
-  @Test
-  fun statusWordsStayReadableAtRestAndWhenSelected() {
-    for (palette in palettes) {
-      val colors = palette.colors
-      for (tone in listOf(colors.warning, colors.danger)) {
-        for (base in listOf(colors.canvas, colors.surface)) {
-          assertReadable("$palette status", colors.statusTextColor(tone), base)
-          assertReadable("$palette selected status", colors.statusTextColor(tone, onFill = true), colors.fill.compositeOver(base))
+      for ((name, surface) in palette.surfaces) {
+        for ((state, background) in mapOf("resting" to surface, "selected" to colors.fill.compositeOver(surface))) {
+          val label = "$palette $state on $name"
+          assertReadable("$label title", colors.text, background)
+          assertReadable("$label caption", colors.captionColorOn(background), background)
+          assertReadable("$label warning", colors.statusColorOn(colors.warning, background), background)
+          assertReadable("$label danger", colors.statusColorOn(colors.danger, background), background)
         }
       }
     }
     val claw = palette(AppearanceThemeFamily.Claw, dark = true).colors
-    assertEquals("Legible tones keep their status color", claw.warning, claw.statusTextColor(claw.warning))
+    assertEquals("Legible tones keep their status color", claw.warning, claw.statusColorOn(claw.warning, claw.canvas))
   }
 
   @Test

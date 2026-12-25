@@ -35,6 +35,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -92,6 +93,7 @@ class ClawSheetsTest {
     }
     composeRule.onNodeWithText("Recent").assertIsSelected()
     composeRule.onNodeWithText("Reset").assertIsNotEnabled()
+    assertEquals("Short actions share the title's row", windowBounds("Filter").center.y, windowBounds("Done").center.y, 1f)
     val restingWidth = width("Name")
     composeRule
       .onNodeWithText("Name")
@@ -170,6 +172,39 @@ class ClawSheetsTest {
   }
 
   @Test
+  fun largeLocalizedHeaderActionsLeaveTheWholeTitleReadable() {
+    val title = "Filtrer les discussions"
+    val previousFontScale = RuntimeEnvironment.getFontScale()
+    RuntimeEnvironment.setFontScale(2f)
+    try {
+      open {
+        ClawSheetContainer(
+          controller = it,
+          title = title,
+          reset = ClawSheetReset("Réinitialiser") {},
+          doneLabel = "Terminé",
+        ) { Text("Contenu") }
+      }
+      assertEquals(2f, textLayout(title).layoutInput.density.fontScale, 0f)
+      assertWholeText(title)
+      composeRule.onNodeWithText(title).assertIsDisplayed()
+      val heading = windowBounds(title)
+      assertTrue("The title only gets ${heading.width}dp", heading.width >= 200f)
+      for (label in listOf("Réinitialiser", "Terminé")) {
+        composeRule.onNodeWithText(label).assertIsDisplayed()
+        val action = windowBounds(label)
+        assertFalse("$label $action overlaps the title $heading", action.overlaps(heading))
+        assertTrue("$label $action leaves the sheet", action.left >= 0f && action.right <= 360f)
+        assertTrue("$label target is $action", action.width >= 48f && action.height >= 48f)
+        assertWholeText(label)
+      }
+      assertFalse(windowBounds("Réinitialiser").overlaps(windowBounds("Terminé")))
+    } finally {
+      RuntimeEnvironment.setFontScale(previousFontScale)
+    }
+  }
+
+  @Test
   @Config(qualifiers = "w1000dp-h1000dp-mdpi")
   fun sheetsStayClearOfASeparatingHingeAndCloseWhenNothingSafeRemains() {
     val hinge = Rect(490, 0, 510, 1000)
@@ -205,11 +240,21 @@ class ClawSheetsTest {
       .size.width
       .toFloat()
 
-  private fun labelColor(label: String): Color {
+  private fun windowBounds(label: String) = composeRule.onNodeWithText(label).fetchSemanticsNode().boundsInWindow
+
+  private fun assertWholeText(label: String) {
+    val layout = textLayout(label)
+    val lastLine = layout.lineCount - 1
+    assertFalse("$label is ellipsized", layout.isLineEllipsized(lastLine))
+    assertFalse("$label is clipped", layout.didOverflowHeight)
+    assertEquals("$label loses characters", label.length, layout.getLineEnd(lastLine, visibleEnd = true))
+  }
+
+  private fun labelColor(label: String): Color = textLayout(label).layoutInput.style.color
+
+  private fun textLayout(label: String): TextLayoutResult {
     val layouts = mutableListOf<TextLayoutResult>()
     composeRule.onNodeWithText(label, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
-    return layouts
-      .single()
-      .layoutInput.style.color
+    return layouts.single()
   }
 }

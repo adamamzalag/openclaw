@@ -51,11 +51,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -217,40 +219,71 @@ private fun SheetHeader(
   doneLabel: String?,
   sheet: ClawSheetScope,
 ) {
-  Row(
+  Layout(
+    contents =
+      listOf(
+        {
+          Column(modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
+            if (title != null) {
+              Text(
+                text = title,
+                style = ClawTheme.type.title,
+                color = ClawTheme.colors.text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            if (subtitle != null) {
+              Text(
+                text = subtitle,
+                style = ClawTheme.type.rowCaption,
+                color = ClawTheme.colors.captionColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        },
+        {
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs, Alignment.End)) {
+            if (reset != null) {
+              SheetHeaderPill(label = reset.label, enabled = reset.enabled, onClick = { sheet.update(reset.onReset) })
+            }
+            if (doneLabel != null) {
+              SheetHeaderPill(label = doneLabel, enabled = true, onClick = { sheet.finish() })
+            }
+          }
+        },
+      ),
     modifier =
       Modifier
         .fillMaxWidth()
         .heightIn(min = ClawTheme.spacing.touchTarget)
         .padding(start = 20.dp, end = ClawTheme.spacing.xs, bottom = 4.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
-  ) {
-    Column(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
-      if (title != null) {
-        Text(
-          text = title,
-          style = ClawTheme.type.title,
-          color = ClawTheme.colors.text,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      if (subtitle != null) {
-        Text(
-          text = subtitle,
-          style = ClawTheme.type.rowCaption,
-          color = ClawTheme.colors.captionColor,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-    }
-    if (reset != null) {
-      SheetHeaderPill(label = reset.label, enabled = reset.enabled, onClick = { sheet.update(reset.onReset) })
-    }
-    if (doneLabel != null) {
-      SheetHeaderPill(label = doneLabel, enabled = true, onClick = { sheet.finish() })
+  ) { (headingSlot, actionSlot), constraints ->
+    val heading = headingSlot.single()
+    val actions = actionSlot.single()
+    val width = constraints.maxWidth
+    val actionsWidth = actions.maxIntrinsicWidth(Constraints.Infinity)
+    val inlineWidth = width - if (actionsWidth > 0) actionsWidth + ClawTheme.spacing.xxs.roundToPx() else 0
+    val comfortableWidth =
+      minOf(
+        heading.maxIntrinsicWidth(Constraints.Infinity),
+        maxOf(heading.minIntrinsicWidth(Constraints.Infinity), width / 2),
+      )
+    val inline = inlineWidth >= comfortableWidth
+    val loose = constraints.copy(minWidth = 0, minHeight = 0)
+    val actionItem = actions.measure(loose)
+    val headingItem = heading.measure(loose.copy(maxWidth = if (inline) inlineWidth else width))
+    val contentHeight =
+      if (inline) maxOf(headingItem.height, actionItem.height) else headingItem.height + actionItem.height
+    val height = maxOf(constraints.minHeight, contentHeight)
+    layout(width, height) {
+      headingItem.placeRelative(0, if (inline) (height - headingItem.height) / 2 else 0)
+      actionItem.placeRelative(
+        width - actionItem.width,
+        if (inline) (height - actionItem.height) / 2 else height - actionItem.height,
+      )
     }
   }
 }

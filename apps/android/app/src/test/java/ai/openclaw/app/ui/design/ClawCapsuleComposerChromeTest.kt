@@ -1,15 +1,22 @@
 package ai.openclaw.app.ui.design
 
+import android.app.Application
+import android.provider.Settings
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -18,7 +25,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.toSize
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -77,6 +87,59 @@ class ClawCapsuleComposerChromeTest {
   }
 
   @Test
+  fun theFieldClearsEveryControlOnEveryFrameWhileOpeningAndClosing() {
+    val expanded = mutableStateOf(false)
+    val text = mutableStateOf("Draft")
+    showWithOptions(expanded, text)
+    composeRule.mainClock.autoAdvance = false
+    for (draft in listOf("Draft", "A longer draft that wraps onto several lines before the composer opens")) {
+      composeRule.runOnIdle { text.value = draft }
+      composeRule.mainClock.advanceTimeByFrame()
+      for (opening in listOf(true, false)) {
+        composeRule.runOnIdle { expanded.value = opening }
+        val positions = mutableSetOf<Pair<Rect, Rect>>()
+        repeat(ClawMotion.ExpandDurationMs / 16 + 4) { frame ->
+          composeRule.mainClock.advanceTimeByFrame()
+          val label = "${if (opening) "Opening" else "Closing"} '$draft' frame $frame"
+          val field = frames("field").single()
+          for (control in listOf("Add", "Dictate", "Options")) {
+            for (target in frames(control, description = true)) {
+              assertFalse("$label: field $field crosses $control $target", field.overlaps(target))
+              if (control == "Options") assertTrue("$label: field $field is not above the options $target", field.bottom <= target.top)
+            }
+          }
+          positions += frames("composer").single() to field
+        }
+        assertTrue("The composer skipped its intermediate frames: $positions", positions.size > 6)
+        assertEquals("Options settle with the composer", if (opening) 1 else 0, frames("Options", description = true).size)
+      }
+    }
+  }
+
+  @Test
+  fun openingIsInstantWhenSystemAnimationsAreOff() {
+    val resolver = ApplicationProvider.getApplicationContext<Application>().contentResolver
+    val previousScale = Settings.Global.getString(resolver, Settings.Global.ANIMATOR_DURATION_SCALE)
+    Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+    try {
+      val expanded = mutableStateOf(false)
+      showWithOptions(expanded, mutableStateOf("Draft"))
+      composeRule.mainClock.autoAdvance = false
+      composeRule.runOnIdle { expanded.value = true }
+      repeat(4) {
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+      }
+      assertEquals(1, frames("Options", description = true).size)
+      val opened = frames("field").single()
+      composeRule.mainClock.advanceTimeBy(1_000)
+      assertEquals(opened, frames("field").single())
+    } finally {
+      Settings.Global.putString(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, previousScale)
+    }
+  }
+
+  @Test
   fun activityPillsScrollInOneRowAndKeepTouchTargets() {
     val opened = mutableListOf<String>()
     val labels = listOf("Subagents 3", "Tasks 2 of 5", "Terminal", "Files 12", "Automations")
@@ -110,6 +173,33 @@ class ClawCapsuleComposerChromeTest {
     composeRule.waitForIdle()
     composeRule.onNodeWithContentDescription("Jump to latest").assertDoesNotExist()
   }
+
+  private fun showWithOptions(
+    expanded: State<Boolean>,
+    text: State<String>,
+  ) {
+    composeRule.setContent {
+      ClawDesignTheme {
+        ClawCapsuleComposerChrome(
+          expanded = expanded.value,
+          modifier = Modifier.testTag("composer"),
+          leading = { ClawCircleIconButton(ClawIcons.Plus, "Add", onClick = {}) },
+          trailing = { ClawCircleIconButton(ClawIcons.Mic, "Dictate", onClick = {}) },
+          options = { ClawCircleIconButton(ClawIcons.FilterLines, "Options", onClick = {}) },
+        ) {
+          BasicTextField(value = text.value, onValueChange = {}, modifier = Modifier.testTag("field"))
+        }
+      }
+    }
+  }
+
+  private fun frames(
+    name: String,
+    description: Boolean = false,
+  ): List<Rect> =
+    (if (description) composeRule.onAllNodesWithContentDescription(name) else composeRule.onAllNodesWithTag(name))
+      .fetchSemanticsNodes()
+      .map { Rect(it.layoutInfo.coordinates.positionInRoot(), it.size.toSize()) }
 
   private fun bounds(
     name: String,
