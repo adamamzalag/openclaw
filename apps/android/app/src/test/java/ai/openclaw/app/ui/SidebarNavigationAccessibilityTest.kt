@@ -698,6 +698,47 @@ class SidebarNavigationAccessibilityTest {
   }
 
   @Test
+  fun rowsWithAndWithoutASessionIdShareOneTimeAndStatusTrack() {
+    model.enterScreenshotFixtureMode(AndroidScreenshotScene.Home)
+    val now = System.currentTimeMillis()
+
+    fun chat(
+      name: String,
+      sessionId: String?,
+    ) = ChatSessionEntry(key = "agent:main:dashboard:$name", displayName = name, updatedAtMs = now - 125_000L, sessionId = sessionId, status = "failed")
+    val managed = listOf("Managed chat", "Managed child", "Managed catalog")
+    val unmanaged = listOf("Local chat", "Local child", "Local catalog")
+    val sessions =
+      (managed.map { chat(it, "id-$it") } + unmanaged.map { chat(it, null) }).map { session ->
+        if (session.displayName.orEmpty().endsWith("child")) session.copy(parentSessionKey = "agent:main:dashboard:Managed chat") else session
+      }
+    val entries =
+      listOf("Managed catalog", "Local catalog", null).map { live ->
+        SessionCatalogEntry("codex", "host", live ?: "Unadopted catalog", status = "idle", archived = false, sessionKey = live?.let { "agent:main:dashboard:$it" }, canContinue = true)
+      }
+    val catalog = SessionCatalog("codex", "Codex", listOf(SessionCatalogHost("host", "Host", true, entries)))
+    ReflectionHelpers.getField<MutableStateFlow<Boolean>>(runtime, "_sessionCatalogAvailable").value = true
+    ReflectionHelpers.getField<MutableStateFlow<SessionCatalogState>>(runtime, "_sessionCatalogState").value = SessionCatalogState(agentId = "main", catalogs = listOf(catalog))
+    showSidebar(sessions = sessions, activeSessionKey = "agent:main:dashboard:Managed child")
+    composeRule.onNodeWithText("Codex").performScrollTo().performClick()
+    capture("mixed-id-track")
+    for (title in managed) composeRule.onNodeWithContentDescription("Actions for $title").assertExists()
+    for (title in unmanaged + "Unadopted catalog") {
+      composeRule.onNodeWithText(title).assertExists()
+      composeRule.onNodeWithContentDescription("Actions for $title").assertDoesNotExist()
+    }
+
+    // Unclipped, so a row scrolled out of view still counts.
+    fun track(tag: String) = composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().map { it.positionInRoot.x to it.positionInRoot.x + it.size.width }
+    val times = track("sidebar-session-time")
+    assertEquals("Every session row shows its time", 6, times.size)
+    assertEquals("Times share one track", 1, times.distinct().size)
+    val slots = track("sidebar-session-slot")
+    assertEquals("Every row keeps a status slot", 7, slots.size)
+    assertEquals("Status slots share one track", 1, slots.distinct().size)
+  }
+
+  @Test
   fun footerControlsKeepFullTargetsAndMatchTheNeutralSelection() {
     showSidebar(modalDrawer = true)
     val button = composeRule.onNodeWithTag("sidebar-new-chat").assertIsDisplayed().assert(hasText("New chat"))

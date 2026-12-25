@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -396,6 +397,12 @@ internal data class SidebarSessionChildren(
 
 private val sidebarChildIndent = 16.dp
 
+/** Rows without session actions keep the button's space, so times and status slots share one track. */
+internal fun sidebarSessionRowPadding(
+  start: Dp,
+  hasActions: Boolean,
+): PaddingValues = PaddingValues(start = start, end = if (hasActions) 4.dp else 4.dp + 48.dp)
+
 @Composable
 internal fun SidebarSessionRow(
   session: ChatSessionEntry,
@@ -429,7 +436,7 @@ internal fun SidebarSessionRow(
     dragKey = session.key,
     onDragCommit = onDragCommit,
     onDragActiveChange = onDragActiveChange,
-    contentPadding = PaddingValues(start = 12.dp + sidebarChildIndent * depth, end = if (trailingAction == null) 12.dp else 4.dp),
+    contentPadding = sidebarSessionRowPadding(start = 12.dp + sidebarChildIndent * depth, hasActions = trailingAction != null),
     trailingAction = trailingAction,
   ) {
     SidebarSessionContent(row, palette, activity, attention, showPin) {
