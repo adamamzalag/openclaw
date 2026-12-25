@@ -2,6 +2,7 @@ package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.chat.ChatPlanStepStatus
 import ai.openclaw.app.chat.ChatProgressCard
+import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ActivityPill
 import ai.openclaw.app.ui.design.ClawActivityPill
@@ -57,7 +58,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +85,7 @@ internal fun ChatComposerPillStrip(
   pills: List<ClawActivityPill>,
   progressCard: ChatProgressCard?,
   hasActiveRun: Boolean,
+  progressCardPaused: Boolean,
   progressExpanded: Boolean,
   onProgressExpandedChange: (Boolean) -> Unit,
 ) {
@@ -97,7 +98,7 @@ internal fun ChatComposerPillStrip(
       }
       activity?.let { ActivityPills(it) }
       pills.forEach { pill -> key(pill.key) { ActivityPill(pill) } }
-      progressCard?.let { card -> ProgressPill(card, hasActiveRun, progressExpanded) { onProgressExpandedChange(!progressExpanded) } }
+      progressCard?.let { card -> ProgressPill(card, hasActiveRun, progressCardPaused, progressExpanded) { onProgressExpandedChange(!progressExpanded) } }
     }
   }
 }
@@ -263,6 +264,15 @@ internal fun progressCardIsComplete(
     card.steps.all { it.status == ChatPlanStepStatus.Completed }
   }
 
+internal fun progressCardIsPaused(
+  card: ChatProgressCard,
+  activeRunCount: Int,
+  session: ChatSessionEntry?,
+): Boolean =
+  card.steps.any { it.status == ChatPlanStepStatus.InProgress } &&
+    activeRunCount == 0 &&
+    session?.hasActiveSubagentRun != true
+
 private data class ProgressPosition(
   val complete: Boolean,
   val step: ai.openclaw.app.chat.ChatPlanStep?,
@@ -286,6 +296,7 @@ private fun progressPosition(
 private fun ProgressPill(
   card: ChatProgressCard,
   hasActiveRun: Boolean,
+  paused: Boolean,
   expanded: Boolean,
   onToggle: () -> Unit,
 ) {
@@ -300,7 +311,7 @@ private fun ProgressPill(
   ) {
     when {
       progress.complete -> ClawIcon(ClawIcons.Check, contentDescription = nativeString("Completed"), tint = ClawTheme.colors.success, size = 14.dp)
-      progress.step != null -> PlanStepMarker(progress.step.status)
+      progress.step != null -> PlanStepMarker(progress.step.status, paused = paused, announcePause = !expanded)
     }
     Text(
       text = progress.step?.step ?: nativeString("Progress note"),
@@ -329,6 +340,7 @@ private fun ProgressPill(
 internal fun ChatProgressPanel(
   card: ChatProgressCard,
   hasActiveRun: Boolean,
+  paused: Boolean,
   modifier: Modifier = Modifier,
 ) {
   val steps = card.steps
@@ -392,9 +404,9 @@ internal fun ChatProgressPanel(
         }
       }
       steps.forEach { step ->
-        val current = step.status == ChatPlanStepStatus.InProgress
+        val current = step.status == ChatPlanStepStatus.InProgress && !paused
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          PlanStepMarker(status = step.status)
+          PlanStepMarker(status = step.status, paused = paused)
           Text(
             text = step.step,
             style = if (current) ClawTheme.type.rowCaption.copy(fontWeight = FontWeight.SemiBold) else ClawTheme.type.rowCaption,
@@ -407,10 +419,21 @@ internal fun ChatProgressPanel(
 }
 
 @Composable
-private fun PlanStepMarker(status: ChatPlanStepStatus) {
-  Box(modifier = Modifier.width(14.dp).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+private fun PlanStepMarker(
+  status: ChatPlanStepStatus,
+  paused: Boolean,
+  announcePause: Boolean = true,
+) {
+  Box(modifier = Modifier.width(14.dp), contentAlignment = Alignment.Center) {
     if (status == ChatPlanStepStatus.Completed) {
       ClawIcon(ClawIcons.Check, contentDescription = null, tint = ClawTheme.colors.success, size = 14.dp)
+    } else if (status == ChatPlanStepStatus.InProgress && paused) {
+      ClawIcon(
+        ChatIcons.Pause,
+        contentDescription = if (announcePause) nativeString("Paused") else null,
+        tint = ClawTheme.colors.captionColorOn(ClawTheme.colors.surface),
+        size = 14.dp,
+      )
     } else {
       Box(modifier = Modifier.size(8.dp).background(if (status == ChatPlanStepStatus.InProgress) ClawTheme.colors.text else ClawTheme.colors.textSubtle, CircleShape))
     }

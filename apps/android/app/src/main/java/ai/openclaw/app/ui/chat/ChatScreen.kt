@@ -1413,6 +1413,7 @@ internal fun ChatScreen(
         }
       },
       progressCard = progressCard,
+      progressCardPaused = progressCard?.let { progressCardIsPaused(it, selectedActiveRun.count, activeSession) } == true,
       readValue = { inputDrafts[composerOwner] },
       onValueChange = {
         if (!viewModel.isCurrentChatComposerOwner(composerOwner)) return@ChatComposer
@@ -3523,6 +3524,7 @@ private fun ChatComposer(
   conversationHeader: @Composable (() -> Unit) -> Unit,
   composerNotices: @Composable () -> Unit,
   progressCard: ChatProgressCard?,
+  progressCardPaused: Boolean,
   readValue: () -> String,
   onValueChange: (String) -> Unit,
   attachments: List<PendingAttachment>,
@@ -3610,6 +3612,7 @@ private fun ChatComposer(
       pills = activityPills,
       progressCard = progressCard,
       hasActiveRun = activeRunCount > 0,
+      progressCardPaused = progressCardPaused,
       progressExpanded = progressExpanded,
       onProgressExpandedChange = { progressExpanded = it },
     )
@@ -3654,7 +3657,7 @@ private fun ChatComposer(
       )
     }
     if (progressExpanded) {
-      progressCard?.let { card -> ChatProgressPanel(card, activeRunCount > 0, Modifier.heightIn(max = availableHeight)) }
+      progressCard?.let { card -> ChatProgressPanel(card, activeRunCount > 0, progressCardPaused, Modifier.heightIn(max = availableHeight)) }
     }
   }
 

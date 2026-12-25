@@ -2718,6 +2718,7 @@ class ChatComposerLayoutTest {
 
   private fun withChatSendRequests(
     onSendJob: (Job) -> Unit = {},
+    responseGate: CompletableDeferred<Unit>? = null,
     assertions: (ConcurrentLinkedQueue<JsonObject>) -> Unit,
   ) {
     val sent = ConcurrentLinkedQueue<JsonObject>()
@@ -2730,6 +2731,7 @@ class ChatComposerLayoutTest {
         val payload = Json.parseToJsonElement(requireNotNull(params)).jsonObject
         onSendJob(currentCoroutineContext().job)
         sent.add(payload)
+        responseGate?.await()
         buildJsonObject {
           put("runId", payload.getValue("idempotencyKey"))
           put("status", JsonPrimitive("started"))
@@ -2742,6 +2744,7 @@ class ChatComposerLayoutTest {
       requestField.set(controller, request)
       assertions(sent)
     } finally {
+      responseGate?.complete(Unit)
       requestField.set(controller, originalRequest)
     }
   }
@@ -6523,8 +6526,13 @@ class ChatComposerLayoutTest {
 
   @Test
   fun progressPillOpensItsPlanAboveTheStripWithoutMovingTheComposer() {
+    prefs.gatewayRegistry.upsert(
+      GatewayRegistryEntry(stableId = AndroidScreenshotFixture.gatewayId, kind = GatewayRegistryEntryKind.MANUAL, name = "Test gateway"),
+    )
+    prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
     val viewModel = showChat(viewportHeight = { 640.dp })
     showProgressCard(viewModel, listOf("Inspect the Android layout", "Implement the attached panel", "Verify the result"))
+    composeRule.onNodeWithContentDescription(nativeString("Paused")).assertDoesNotExist()
 
     val pill = composeRule.onNodeWithTag("chat-progress-pill")
     val composer = composeRule.onNodeWithTag("chat-composer-surface")
@@ -6543,8 +6551,53 @@ class ChatComposerLayoutTest {
     assertEquals("Expanding progress must not move the composer", composerBefore, composer.getUnclippedBoundsInRoot())
     assertEquals("Expanding progress must not move the editor", editorBefore, editor.getUnclippedBoundsInRoot())
     composeRule.onNodeWithText("Verify the result").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription(nativeString("Paused")).assertDoesNotExist()
+    assertComposerControlsVisible()
+
+    val savedCard = viewModel.chatProgressCard.value
+    composeRule.runOnIdle {
+      controller.handleGatewayEvent(
+        "agent",
+        """{"sessionKey":"${AndroidScreenshotFixture.mainSessionKey}","runId":"android-screenshot-active-run","seq":1,"stream":"lifecycle","data":{"phase":"end"}}""",
+      )
+    }
+    assertComposerControlsVisible(primaryAction = "Start Talk")
+    composeRule.onNodeWithContentDescription(nativeString("Paused")).assertIsDisplayed()
     composeRule.onNodeWithContentDescription(nativeString("Collapse progress card")).performClick()
     composeRule.onNodeWithTag("chat-progress-card").assertDoesNotExist()
+    composeRule.onNodeWithContentDescription(nativeString("Paused")).assertIsDisplayed()
+    assertEquals(savedCard, viewModel.chatProgressCard.value)
+
+    withChatSendRequests(responseGate = CompletableDeferred()) { requests ->
+      composerEditor().performTextReplacement("Start another task")
+      composeRule.onNodeWithContentDescription(nativeString("Send")).performClick()
+      composeRule.waitUntil {
+        composeRule.runOnIdle { requests.isNotEmpty() && viewModel.pendingRunCount.value > 0 }
+      }
+      composeRule.onNodeWithContentDescription(nativeString("Paused")).assertDoesNotExist()
+      assertEquals(savedCard, viewModel.chatProgressCard.value)
+      val runId =
+        requests
+          .single()
+          .getValue("idempotencyKey")
+          .jsonPrimitive
+          .content
+      composeRule.runOnIdle {
+        controller.handleGatewayEvent(
+          "agent",
+          """{"sessionKey":"${controller.sessionKey.value}","runId":"$runId","seq":1,"stream":"lifecycle","data":{"phase":"start"}}""",
+        )
+      }
+      composeRule.onNodeWithContentDescription(nativeString("Paused")).assertDoesNotExist()
+      composeRule.runOnIdle {
+        controller.handleGatewayEvent(
+          "agent",
+          """{"sessionKey":"${controller.sessionKey.value}","runId":"$runId","seq":2,"stream":"lifecycle","data":{"phase":"end"}}""",
+        )
+      }
+      composeRule.onNodeWithContentDescription(nativeString("Paused")).assertIsDisplayed()
+      assertEquals(savedCard, viewModel.chatProgressCard.value)
+    }
   }
 
   @Test
