@@ -694,7 +694,7 @@ class SidebarNavigationAccessibilityTest {
   }
 
   @Test
-  fun sessionRowsShareOneTimeAndStatusTrackAndOnlyMarkPinsOutsidePinned() {
+  fun sessionRowsAlignTimesWithOptionalStatusAndOnlyMarkPinsOutsidePinned() {
     val now = System.currentTimeMillis()
 
     fun chat(
@@ -715,9 +715,15 @@ class SidebarNavigationAccessibilityTest {
     assertEquals(setOf("2m", "1h", "12m", "3d"), times.map { it.config[SemanticsProperties.Text].single().text }.toSet())
     assertEquals("Times end on one line", 1, times.map { it.boundsInRoot.right }.distinct().size)
     val slots = composeRule.onAllNodesWithTag("sidebar-session-slot", useUnmergedTree = true).fetchSemanticsNodes()
-    assertEquals(4, slots.size)
+    assertEquals("Only unread and failed rows need indicators", 2, slots.size)
     assertEquals("Slots keep one 16dp column", setOf(16 to 16), slots.map { it.size.width to it.size.height }.toSet())
-    assertEquals(1, slots.map { it.boundsInRoot.left }.distinct().size)
+    val markedTimes =
+      slots.map { slot ->
+        val time = times.single { it.boundsInRoot.center.y in slot.boundsInRoot.top..slot.boundsInRoot.bottom }
+        assertTrue("Indicators precede the timestamp", slot.boundsInRoot.right <= time.boundsInRoot.left)
+        time.config[SemanticsProperties.Text].single().text
+      }
+    assertEquals(setOf("1h", "3d"), markedTimes.toSet())
     val layouts = mutableListOf<TextLayoutResult>()
     composeRule.onNodeWithText("2m", useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
     assertEquals(
@@ -768,7 +774,7 @@ class SidebarNavigationAccessibilityTest {
     assertEquals("Every session row shows its time", 6, times.size)
     assertEquals("Times share one track", 1, times.distinct().size)
     val slots = track("sidebar-session-slot")
-    assertEquals("Every row keeps a status slot", 7, slots.size)
+    assertEquals("Only the six failed sessions show status, not the idle catalog", 6, slots.size)
     assertEquals("Status slots share one track", 1, slots.distinct().size)
   }
 

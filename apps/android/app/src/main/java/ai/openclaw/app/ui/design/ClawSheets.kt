@@ -255,7 +255,7 @@ internal fun ClawSheetContainer(
       AppModalBottomSheet(
         onDismissRequest = { if (!sheet.closing && onCancel != null) onCancel() else onDismissRequest() },
         sheetState = sheetState,
-        containerColor = colors.surfaceRaised,
+        containerColor = if (colors.isDark) colors.surfaceRaised else colors.canvas,
         contentColor = colors.text,
         modifier = modifier.foldAwareSheet(geometry),
         shape = RoundedCornerShape(topStart = ClawTheme.radii.sheetV3, topEnd = ClawTheme.radii.sheetV3),

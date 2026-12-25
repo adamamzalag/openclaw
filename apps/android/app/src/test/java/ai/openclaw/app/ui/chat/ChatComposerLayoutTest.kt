@@ -939,6 +939,7 @@ class ChatComposerLayoutTest {
       }
       editor.performTextReplacement("")
       val surface = composeRule.onNodeWithTag("chat-composer-surface").getUnclippedBoundsInRoot()
+      assertTrue("The composer shadow has room above the IME", surface.bottom <= 490.dp)
       val empty = editor.getUnclippedBoundsInRoot()
       val hint = composeRule.onNodeWithText(nativeString("Message \$agentName", "Molty"), useUnmergedTree = true)
       val hintBounds = hint.getUnclippedBoundsInRoot()
@@ -4701,8 +4702,8 @@ class ChatComposerLayoutTest {
     val sheetList = composeRule.onNode(hasAnyAncestor(isDialog()) and SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
     sheetList.performScrollToNode(hasText(nativeString("Full access")) and hasClickAction())
     composeRule.onNode(hasText(nativeString("Full access")) and hasClickAction()).assertIsDisplayed()
-    sheetList.performScrollToNode(hasText(nativeString("Back")) and hasClickAction())
-    composeRule.onNodeWithText(nativeString("Back")).performClick()
+    sheetList.performScrollToNode(hasContentDescription(nativeString("Back")) and hasClickAction())
+    composeRule.onNodeWithContentDescription(nativeString("Back")).performClick()
     assertAttachmentsThenDismiss()
     composeRule.onNodeWithContentDescription(nativeString("Model")).performClick()
     val modelSheet = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).getUnclippedBoundsInRoot()
@@ -5259,7 +5260,7 @@ class ChatComposerLayoutTest {
     permissions.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Policy default"))).performClick()
     composeRule.onNodeWithText(nativeString("Default model")).assertDoesNotExist()
     composeRule.onNode(isPopup()).assertDoesNotExist()
-    composeRule.onNodeWithText(nativeString("Back")).assert(hasAnyAncestor(isDialog()))
+    composeRule.onNodeWithContentDescription(nativeString("Back")).assert(hasAnyAncestor(isDialog()))
     composeRule.onNode(hasText(nativeString("Policy default")) and hasClickAction()).assertIsSelected()
     val initialOwner = composeRule.runOnIdle { sheetBackOwner() }
     composeRule.runOnIdle { fontScale.value = 1.2f }
@@ -5865,7 +5866,7 @@ class ChatComposerLayoutTest {
       composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).performSemanticsAction(SemanticsActions.Dismiss) { dismiss -> assertTrue(dismiss()) }
       composeRule.onNodeWithContentDescription(nativeString("Add attachment")).performClick()
       composeRule.onNode(hasContentDescription(nativeString("Permissions")) and hasAnyAncestor(isDialog())).assertIsEnabled().performClick()
-      composeRule.onNodeWithText(nativeString("Back")).performClick()
+      composeRule.onNodeWithContentDescription(nativeString("Back")).performClick()
       assertAttachmentsThenDismiss()
       openContextPicker()
       composeRule.onNodeWithText(nativeString("Latest run tokens").uppercase()).assertIsDisplayed()
@@ -6731,14 +6732,14 @@ class ChatComposerLayoutTest {
 
     updatePermissions("read-only", pending = true)
     permissions.assertIsEnabled().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Applying permissions…"))).performClick()
-    composeRule.onNodeWithText(nativeString("Back")).assert(hasAnyAncestor(isDialog()))
+    composeRule.onNodeWithContentDescription(nativeString("Back")).assert(hasAnyAncestor(isDialog()))
     composeRule.onNode(hasText(nativeString("Read only")) and hasClickAction()).assertIsSelected().assertIsNotEnabled()
     composeRule.onNodeWithText(nativeString("Applying permissions…"), useUnmergedTree = true).assertIsDisplayed()
 
     updatePermissions("read-only", pending = false)
     composeRule.onNode(hasText(nativeString("Read only")) and hasClickAction()).assertIsSelected().assertIsEnabled()
     composeRule.onNodeWithText(nativeString("Applying permissions…"), useUnmergedTree = true).assertDoesNotExist()
-    composeRule.onNodeWithText(nativeString("Back")).performClick()
+    composeRule.onNodeWithContentDescription(nativeString("Back")).performClick()
     assertAttachmentsThenDismiss()
     composeRule.onNode(isDialog()).assertDoesNotExist()
     composeRule.onNodeWithContentDescription(nativeString("Add attachment")).performClick()
@@ -6786,7 +6787,7 @@ class ChatComposerLayoutTest {
     openPermissionPicker()
     composeRule.onNodeWithText(nativeString("Update the Gateway to change session permissions.")).assertIsDisplayed()
     composeRule.onNode(hasText(nativeString("Guarded")) and hasClickAction()).performScrollTo().assertIsNotEnabled()
-    composeRule.onNodeWithText(nativeString("Back")).performScrollTo().performClick()
+    composeRule.onNodeWithContentDescription(nativeString("Back")).performScrollTo().performClick()
     composeRule.onNodeWithContentDescription(nativeString("Model")).assertIsEnabled().performClick()
     composeRule.onNode(hasText(nativeString("Default model")) and hasClickAction()).performScrollTo().assertIsEnabled()
   }
@@ -7897,8 +7898,8 @@ class ChatComposerLayoutTest {
         } else {
           openPermissionPicker()
         }
-        composeRule.onNodeWithText(nativeString("Back")).assertIsDisplayed()
-        if (button) composeRule.onNodeWithText(nativeString("Back")).performClick() else backFromSheet()
+        composeRule.onNodeWithContentDescription(nativeString("Back")).assertIsDisplayed()
+        if (button) composeRule.onNodeWithContentDescription(nativeString("Back")).performClick() else backFromSheet()
         if (direct) composeRule.onNode(isDialog()).assertDoesNotExist() else assertAttachmentsThenDismiss()
       }
     }
@@ -7909,7 +7910,7 @@ class ChatComposerLayoutTest {
     showChat()
     updatePermissions(null, pending = false)
     openPermissionPicker()
-    val button = composeRule.onNodeWithText(nativeString("Back")).fetchSemanticsNode()
+    val button = composeRule.onNodeWithContentDescription(nativeString("Back")).fetchSemanticsNode()
     val back = checkNotNull(button.config[SemanticsActions.OnClick].action)
     composeRule.runOnIdle {
       controllerFlow<Long>("chatSelectionGeneration").value += 2

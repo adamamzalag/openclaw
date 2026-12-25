@@ -79,12 +79,13 @@ internal fun ChatPaneLayout(
             Box(Modifier.clipToBounds().verticalScroll(rememberScrollState())) {
               if (tabletop) Column { status() }
             }
-            Box(Modifier.clipToBounds()) { composer(compact, tabletop) }
+            Box { composer(compact, tabletop) }
           },
         ) { measurables, _ ->
           val upperHeight = (upperBounds.height - inset * 2).coerceAtLeast(0)
-          val lowerAvailable = (lowerBounds.height - inset * 2).coerceAtLeast(0)
-          val headerLimit = if (tabletop) headerFloor else (upperHeight - inputFloor).coerceAtLeast(0)
+          val bottomInset = if (compact && !tabletop) (lowerBounds.height - headerFloor - inputFloor).coerceIn(0, padding) else inset
+          val lowerAvailable = (lowerBounds.height - inset - bottomInset).coerceAtLeast(0)
+          val headerLimit = if (tabletop) headerFloor else (lowerAvailable - inputFloor).coerceAtLeast(0)
           val headerPlaceable =
             measurables[0].measure(Constraints(minWidth = upperBounds.width, maxWidth = upperBounds.width, maxHeight = headerLimit))
           val headerGap = if (headerPlaceable.height > 0) spacing else 0
@@ -100,7 +101,7 @@ internal fun ChatPaneLayout(
           val statusGap = if (statusPlaceable.height > 0) spacing else 0
           val readerHeight =
             (
-              upperHeight - headerPlaceable.height - headerGap - statusPlaceable.height - statusGap -
+              (if (tabletop) upperHeight else lowerAvailable) - headerPlaceable.height - headerGap - statusPlaceable.height - statusGap -
                 if (tabletop) 0 else composerPlaceable.height + spacing
             ).coerceAtLeast(0)
           val readerPlaceable = measurables[1].measure(Constraints.fixed(upperBounds.width, readerHeight))
@@ -108,8 +109,7 @@ internal fun ChatPaneLayout(
             headerPlaceable.place(upperBounds.left, upperBounds.top + inset)
             readerPlaceable.place(upperBounds.left, upperBounds.top + inset + headerPlaceable.height + headerGap)
             statusPlaceable.place(upperBounds.left, upperBounds.bottom - inset - statusPlaceable.height)
-            val bottom = if (compact || tabletop) inset else 8.dp.roundToPx()
-            composerPlaceable.place(lowerBounds.left, lowerBounds.bottom - bottom - composerPlaceable.height)
+            composerPlaceable.place(lowerBounds.left, lowerBounds.bottom - bottomInset - composerPlaceable.height)
           }
         }
       }.single().measure(Constraints.fixed(width, height)).place(0, 0)

@@ -93,6 +93,7 @@ import ai.openclaw.app.ui.design.ClawJumpToLatestPill
 import ai.openclaw.app.ui.design.ClawLoadingState
 import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawPanel
+import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawReveal
 import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawSheetAction
@@ -1862,7 +1863,7 @@ private fun ChatHeader(
       else -> ClawTheme.colors.danger
     }
 
-  Box(modifier = Modifier.fillMaxWidth().heightIn(min = ClawTheme.spacing.touchTarget)) {
+  Box(modifier = Modifier.fillMaxWidth().heightIn(min = ClawTheme.spacing.touchTarget).background(ClawTheme.colors.canvas)) {
     Box(
       modifier = Modifier.align(Alignment.CenterStart).size(ClawTheme.spacing.touchTarget),
       contentAlignment = Alignment.Center,
@@ -4721,10 +4722,10 @@ private fun ChatPermissionPicker(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        TextButton(onClick = onBack) { Text(nativeString("Back")) }
+        ClawPlainIconButton(icon = ClawIcons.ArrowLeft, contentDescription = nativeString("Back"), onClick = onBack)
         Text(
           text = nativeString("Permissions"),
-          style = ClawTheme.type.label.copy(fontWeight = FontWeight.SemiBold),
+          style = ClawTheme.type.title,
           modifier = Modifier.padding(start = 4.dp),
         )
       }

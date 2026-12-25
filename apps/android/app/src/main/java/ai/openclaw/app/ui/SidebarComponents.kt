@@ -427,7 +427,6 @@ internal class SidebarRowActions(
   val sheet: @Composable () -> Unit,
 )
 
-/** Every session row ends on the same edge, so times and status slots share one track. */
 internal fun sidebarSessionRowPadding(start: Dp): PaddingValues = PaddingValues(start = start, end = 12.dp)
 
 @Composable
@@ -532,6 +531,22 @@ internal fun RowScope.SidebarSessionContent(
         modifier = Modifier.weight(1f),
       )
       if (pinned) ClawIcon(ClawIcons.Pin, nativeString("Pinned"), size = 16.dp, tint = caption, modifier = Modifier.padding(start = 6.dp))
+      if (attention != null || activity != null || state.attention != null) {
+        Box(
+          Modifier
+            .padding(start = if (attention == null) 4.dp else 8.dp)
+            .size(16.dp)
+            .testTag("sidebar-session-slot")
+            .wrapContentSize(unbounded = true),
+          contentAlignment = Alignment.Center,
+        ) {
+          when {
+            attention != null -> SidebarAttentionIndicator(attention, palette)
+            activity != null -> SidebarSessionActivityIndicator(activity, palette)
+            state.attention != null -> ClawIcon(ClawIcons.AlertCircle, null, size = 16.dp, tint = colors.warning)
+          }
+        }
+      }
       state.time?.let { time ->
         Text(
           text = time,
@@ -540,21 +555,6 @@ internal fun RowScope.SidebarSessionContent(
           maxLines = 1,
           modifier = Modifier.padding(start = 8.dp).testTag("sidebar-session-time"),
         )
-      }
-      // Holds its place when empty, so times line up. The attention button is larger and overhangs it evenly.
-      Box(
-        Modifier
-          .padding(start = 4.dp)
-          .size(16.dp)
-          .testTag("sidebar-session-slot")
-          .wrapContentSize(unbounded = true),
-        contentAlignment = Alignment.Center,
-      ) {
-        when {
-          attention != null -> SidebarAttentionIndicator(attention, palette)
-          activity != null -> SidebarSessionActivityIndicator(activity, palette)
-          state.attention != null -> ClawIcon(ClawIcons.AlertCircle, null, size = 16.dp, tint = colors.warning)
-        }
       }
     }
     if (detail != null || children != null) {

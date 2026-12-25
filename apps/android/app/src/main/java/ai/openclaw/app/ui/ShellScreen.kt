@@ -578,6 +578,8 @@ private fun OverviewScreen(
     Column {
       ClawTopBar(
         title = nativeString("Overview"),
+        titleStyle = ClawTheme.type.display,
+        wrapTitle = true,
         navigation = {
           if (showSidebarButton) {
             ClawFloatingIconButton(
