@@ -284,7 +284,15 @@ internal fun SessionsScreen(
         ClawCircleIconButton(
           icon = if (searchVisible) ClawIcons.Close else ClawIcons.Search,
           contentDescription = if (searchVisible) nativeString("Close search") else nativeString("Search threads"),
-          onClick = if (searchVisible) ::closeSearch else onOpenCommand ?: { searchVisible = true },
+          onClick =
+            when {
+              searchVisible -> ::closeSearch
+
+              // Global search cannot page through a filtered list, so a filtered view searches in place.
+              onOpenCommand != null && filter == SessionFilter.Recent -> onOpenCommand
+
+              else -> ({ searchVisible = true })
+            },
           modifier = Modifier.testTag("threads-search-toggle"),
         )
         ClawCircleIconButton(icon = ClawIcons.FolderPlus, contentDescription = nativeString("New folder"), onClick = folders.create)

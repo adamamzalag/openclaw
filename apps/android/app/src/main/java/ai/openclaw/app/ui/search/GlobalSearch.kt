@@ -19,6 +19,7 @@ import ai.openclaw.app.ui.design.rowBackground
 import ai.openclaw.app.ui.isActiveMemorySessionKey
 import ai.openclaw.app.ui.sessionListSubtitle
 import ai.openclaw.app.ui.sessionPresentationTitle
+import ai.openclaw.app.ui.sessionSourceLabel
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -177,7 +178,7 @@ internal fun GlobalSearch(
             items(threads) { row ->
               ResultRow(
                 title = title(row),
-                detail = sessionListSubtitle(row, fallback = nativeString("OpenClaw thread"), activeRunLabel = nativeString("Assistant working")),
+                detail = threadDetail(row),
                 term = term,
                 icon = ClawIcons.Chat,
                 archived = row.archived == true,
@@ -225,6 +226,12 @@ internal fun GlobalSearch(
       SearchDock(query, { query = it }, scope, { scope = it }, onDismiss)
     }
   }
+}
+
+/** What sets a thread apart: live status, else its folder and outside channel. Empty when there is nothing to add. */
+private fun threadDetail(row: ChatSessionEntry): String {
+  val place = listOfNotNull(row.category?.trim()?.ifEmpty { null }, sessionSourceLabel(row.key)).joinToString(" · ")
+  return sessionListSubtitle(row, fallback = place, activeRunLabel = nativeString("Assistant working"))
 }
 
 @Composable
@@ -286,7 +293,9 @@ private fun ResultRow(
     ClawIcon(icon, null, tint = colors.captionColorOn(colors.canvas))
     Column(Modifier.weight(1f)) {
       Text(highlighted(title, term, colors), style = ClawTheme.type.row, maxLines = if (page) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
-      Text(highlighted(detail, term, colors), style = ClawTheme.type.rowCaption, color = colors.captionColorOn(colors.canvas), maxLines = if (page) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
+      if (detail.isNotBlank()) {
+        Text(highlighted(detail, term, colors), style = ClawTheme.type.rowCaption, color = colors.captionColorOn(colors.canvas), maxLines = if (page) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
+      }
       if (archived) {
         Text(nativeString("Archived"), Modifier.background(colors.fill, CircleShape).padding(horizontal = 8.dp, vertical = 2.dp), style = ClawTheme.type.sectionQuiet)
       }

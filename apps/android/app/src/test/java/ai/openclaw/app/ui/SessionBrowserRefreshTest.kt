@@ -76,6 +76,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @Config(sdk = [34])
 class SessionBrowserRefreshTest {
   @get:Rule val compose = createComposeRule()
+  private var globalSearches = 0
 
   // Reads settle off the UI thread; wait for the rendered state instead of racing it.
   private fun shows(text: String) {
@@ -310,7 +311,7 @@ class SessionBrowserRefreshTest {
       compose.setContent {
         if (mounted.value) {
           ClawDesignTheme(dark = false) {
-            SessionsScreen(model, showSidebarButton = false, onOpenSidebar = {}, onOpenChat = {})
+            SessionsScreen(model, showSidebarButton = false, onOpenSidebar = {}, onOpenCommand = { globalSearches++ }, onOpenChat = {})
           }
         }
       }
@@ -556,6 +557,13 @@ class SessionBrowserRefreshTest {
       assertNotListed("Load more sessions")
       assertEquals(listOf(null to 200, null to 200), gateway.windows)
       assertEquals(JsonPrimitive("archived-201"), gateway.reads.last()["search"])
+      assertEquals("Archived searches in place", 0, globalSearches)
+
+      compose.onNodeWithContentDescription("Close search").performClick()
+      chooseView("Active")
+      compose.onNodeWithContentDescription("Search threads").performClick()
+      assertEquals("Active opens global search", 1, globalSearches)
+      compose.onNode(hasSetTextAction()).assertDoesNotExist()
     }
   }
 

@@ -500,14 +500,15 @@ class CommandPaletteLogicTest {
 
         fun assertResultActivity() {
           val labels =
-            listOf("Activity active" to if (queued) "Waiting for a concurrency slot" else "Assistant working", "Activity idle" to "OpenClaw thread", "Activity finished" to "OpenClaw thread") +
+            listOf("Activity active" to if (queued) "Waiting for a concurrency slot" else "Assistant working", "Activity idle" to null, "Activity finished" to null) +
               if (queued) listOf("Activity queued" to "Waiting for a concurrency slot") else emptyList()
           for ((title, subtitle) in labels) {
-            composeRule
-              .onNode(hasText(title) and hasClickAction() and hasAnyAncestor(searchResults))
-              .performScrollTo()
-              .assertIsDisplayed()
-              .assertTextContains(nativeString(subtitle))
+            val row =
+              composeRule
+                .onNode(hasText(title) and hasClickAction() and hasAnyAncestor(searchResults))
+                .performScrollTo()
+                .assertIsDisplayed()
+            assertEquals(listOfNotNull(title, subtitle?.let { nativeString(it) }), row.fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text })
           }
           assertEquals("Search does not switch the unrelated selected chat", selectedKey, model.chatSessionKey.value)
         }
