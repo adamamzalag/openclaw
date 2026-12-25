@@ -6,18 +6,27 @@ import ai.openclaw.app.ui.SessionManagementItem
 import ai.openclaw.app.ui.design.ClawGroupedCard
 import ai.openclaw.app.ui.design.ClawGroupedRow
 import ai.openclaw.app.ui.design.ClawGroupedSwitchRow
+import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawSheetActions
 import ai.openclaw.app.ui.design.ClawSheetContainer
 import ai.openclaw.app.ui.design.ClawSheetController
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.captionColor
+import ai.openclaw.app.ui.design.tabularNumerals
 import ai.openclaw.app.ui.sessionManagementSheetGroups
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 
@@ -80,6 +89,34 @@ private val quickManageActions =
     SessionManagementAction.Delete,
   )
 
+/** The share of the row a goal may take, leaving its label room on the same line. */
+private const val GOAL_VALUE_WIDTH_FRACTION = 0.7f
+
+/** A value and chevron like the rows around it, but free text here ends in an ellipsis instead of wrapping under the label. */
+@Composable
+private fun ChatInfoGoalValue(summary: String) {
+  Row(
+    modifier = Modifier.fillMaxWidth(GOAL_VALUE_WIDTH_FRACTION),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+  ) {
+    Text(
+      text = summary,
+      modifier = Modifier.weight(1f, fill = false),
+      style = ClawTheme.type.body.tabularNumerals(),
+      color = ClawTheme.colors.captionColor,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+    ClawIcon(
+      icon = ClawIcons.ChevronRight,
+      contentDescription = null,
+      size = ClawTheme.spacing.iconChevron,
+      tint = ClawTheme.colors.captionColor,
+    )
+  }
+}
+
 @Composable
 internal fun ChatInfoSheet(
   controller: ClawSheetController,
@@ -108,8 +145,17 @@ internal fun ChatInfoSheet(
         ClawGroupedRow(
           title = nativeString("Goal"),
           icon = ChatIcons.Target,
-          value = goal.objective?.let(::chatGoalSummary) ?: if (goal.canSet) nativeString("Set goal") else nativeString("None"),
+          value =
+            when {
+              goal.objective != null -> null
+              goal.canSet -> nativeString("Set goal")
+              else -> nativeString("None")
+            },
           onClick = leavingFor(goal.onOpen),
+          trailing =
+            goal.objective?.let { objective ->
+              { ChatInfoGoalValue(chatGoalSummary(objective)) }
+            },
         )
       }
       ClawGroupedRow(title = nativeString("Context"), icon = ClawIcons.Usage, value = info.context, onClick = leavingFor(info.onOpenContext))

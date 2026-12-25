@@ -84,7 +84,7 @@ internal fun CronAddForm(
     ClawTextField(
       value = form.name,
       onValueChange = { edit(form.copy(name = it)) },
-      placeholder = nativeString("Name"),
+      placeholder = nativeString("e.g. Morning briefing"),
       label = nativeString("Name"),
       maxLines = 1,
       enabled = !busy,

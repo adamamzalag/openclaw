@@ -5,8 +5,11 @@ import ai.openclaw.app.GatewayUsageProviderSummary
 import ai.openclaw.app.GatewayUsageSummary
 import ai.openclaw.app.ui.UsageSettingsScreen
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -54,7 +57,7 @@ class UsageSettingsScreenTest {
       reportFixture()
     }
     ui.onNodeWithText("30d").assertIsSelected()
-    listOf("Usage & Cost", "Total cost", "$1.25", "900", "101", "55", "231", "By Model", "b/large", "By Provider", "311 tokens · $0.75", "Example AI").forEach {
+    listOf("Usage & Cost", "Total cost", "$1.25", "900", "101", "55", "231", "By Model", "large", "By Provider", "311 tokens · $0.75", "Example AI").forEach {
       ui.onNodeWithText(it).assertExists()
     }
     ui.onNodeWithText("7d").performClick().assertIsSelected()
@@ -67,6 +70,28 @@ class UsageSettingsScreenTest {
     assertEquals(2, quotaRefreshes)
     assertEquals(4, calls.size)
     assertEquals(UsagePeriod.Day.params(), calls.last())
+  }
+
+  @Test
+  fun modelsUseTheirPickerNamesWithTheProviderBeneath() {
+    render {
+      Json
+        .parseToJsonElement(
+          """
+          {"totals":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2},
+           "aggregates":{"sessionCount":1,"byModel":[
+             {"provider":"anthropic","model":"claude-opus-5-6","totals":{"totalTokens":4}},
+             {"provider":"openrouter","model":"anthropic/claude-opus-5-6","totals":{"totalTokens":3}},
+             {"model":"gpt-5.5","totals":{"totalTokens":2}}
+           ]}}
+          """.trimIndent(),
+        ).jsonObject
+    }
+    ui.onNode(hasText("Anthropic")).assertExists()
+    ui.onNode(hasText("OpenRouter")).assertExists()
+    ui.onAllNodesWithText("Claude Opus 5.6").assertCountEquals(2)
+    ui.onNodeWithText("GPT 5.5").assertExists()
+    ui.onAllNodesWithText("claude-opus-5-6", substring = true).assertCountEquals(0)
   }
 
   @Test
