@@ -16,7 +16,7 @@ import ai.openclaw.app.gatewayConnectionDisplay
 import ai.openclaw.app.i18n.resolveNativeText
 import ai.openclaw.app.i18n.verbatimText
 import ai.openclaw.app.normalizeOperatorScopes
-import ai.openclaw.app.ui.design.ClawStatus
+import ai.openclaw.app.ui.design.ClawSessionRowState
 import androidx.compose.runtime.saveable.SaverScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -325,32 +325,11 @@ class ShellScreenLogicTest {
   }
 
   @Test
-  fun overviewHeaderStateReflectsGatewayConnectionAndAttention() {
-    assertEquals(OverviewHeaderState("Offline", ClawStatus.Neutral), overviewHeaderState(isConnected = false, hasAttention = true))
-    assertEquals(OverviewHeaderState("Needs attention", ClawStatus.Warning), overviewHeaderState(isConnected = true, hasAttention = true))
-    assertEquals(OverviewHeaderState("Online", ClawStatus.Success), overviewHeaderState(isConnected = true, hasAttention = false))
-  }
-
-  @Test
-  fun overviewHeaderRouteUsesFirstAttentionDestination() {
-    assertEquals(SettingsRoute.Gateway, overviewHeaderRoute(emptyList()))
-    assertEquals(
-      SettingsRoute.Approvals,
-      overviewHeaderRoute(
-        listOf(
-          HomeAttentionRow("Approvals", "2 pending", SettingsRoute.Approvals),
-          HomeAttentionRow("Nodes & Devices", "Review node access", SettingsRoute.NodesDevices),
-        ),
-      ),
-    )
-  }
-
-  @Test
-  fun overviewMetricCardsUseRealGatewayNodeApprovalAndSessionCounts() {
+  fun overviewWorkspacePrioritizesApprovalsAndShowsLiveCounts() {
     val cards =
-      overviewMetricCardSpecs(
+      overviewWorkspaceRows(
         isConnected = true,
-        hasAttention = true,
+        attentionRows = emptyList(),
         nodesDevicesSummary =
           GatewayNodesDevicesSummary(
             nodes =
@@ -372,19 +351,12 @@ class ShellScreenLogicTest {
             pairedDevices = emptyList(),
           ),
         pendingApprovals = 2,
-        sessionCount = 4,
+        cronJobCount = 4,
       )
 
-    assertEquals(listOf("Gateway", "Nodes", "Approvals", "Threads", "Files"), cards.map { it.title })
-    assertEquals("Online", cards.single { it.title == "Gateway" }.value)
-    assertEquals("Review highlighted items", cards.single { it.title == "Gateway" }.subtitle)
-    assertNull(cards.single { it.title == "Nodes" }.value)
-    assertEquals("Review node access", cards.single { it.title == "Nodes" }.subtitle)
-    assertEquals(ClawStatus.Warning, cards.single { it.title == "Nodes" }.status)
-    assertEquals("2", cards.single { it.title == "Approvals" }.value)
-    assertEquals("4", cards.single { it.title == "Threads" }.value)
-    assertEquals("Browse", cards.single { it.title == "Files" }.value)
-    assertEquals(Tab.Files, cards.single { it.title == "Files" }.tab)
+    assertEquals(listOf("Approvals", "Gateway", "Nodes", "Automations", "Files"), cards.map { it.title })
+    assertEquals(listOf("2 waiting", "Online", "Review node access", "4 scheduled", null), cards.map { it.value })
+    assertEquals(listOf(SettingsRoute.Approvals, SettingsRoute.Gateway, SettingsRoute.NodesDevices, SettingsRoute.CronJobs, null), cards.map { it.settingsRoute })
   }
 
   @Test
@@ -507,7 +479,9 @@ class ShellScreenLogicTest {
         channelsSummary = emptyChannels(),
       )
 
-    assertTrue(rows.single().metadata.isNotBlank())
+    val state = rows.single().state
+    assertFalse(state.time.isNullOrBlank())
+    assertNull(state.detail)
   }
 
   @Test
@@ -516,15 +490,15 @@ class ShellScreenLogicTest {
       stableOverviewRecentRows(
         previousRows =
           listOf(
-            RecentSessionListItem(key = "main", title = "Main session", source = "OpenClaw", metadata = "1h"),
+            RecentSessionListItem("main", ClawSessionRowState("Main session", time = "1h")),
           ),
         candidateRows =
           listOf(
-            RecentSessionListItem(key = "main", title = "Main session", source = "OpenClaw", metadata = ""),
+            RecentSessionListItem("main", ClawSessionRowState("Main session")),
           ),
       )
 
-    assertEquals("1h", rows.single().metadata)
+    assertEquals("1h", rows.single().state.time)
   }
 
   @Test
@@ -533,13 +507,13 @@ class ShellScreenLogicTest {
       stableOverviewRecentRows(
         previousRows =
           listOf(
-            RecentSessionListItem(key = "main", title = "Main session", source = "OpenClaw", metadata = "1h"),
-            RecentSessionListItem(key = "discord", title = "Discord", source = "Discord", metadata = "2h"),
+            RecentSessionListItem("main", ClawSessionRowState("Main session", time = "1h")),
+            RecentSessionListItem("discord", ClawSessionRowState("Discord", time = "2h")),
           ),
         candidateRows =
           listOf(
-            RecentSessionListItem(key = "main", title = "Main session", source = "OpenClaw", metadata = "1h"),
-            RecentSessionListItem(key = "cron", title = "Cron", source = "Cron", metadata = "4h"),
+            RecentSessionListItem("main", ClawSessionRowState("Main session", time = "1h")),
+            RecentSessionListItem("cron", ClawSessionRowState("Cron", time = "4h")),
           ),
       )
 
@@ -556,9 +530,9 @@ class ShellScreenLogicTest {
       Triple(1, 1, "1 online"),
     )) {
       val cards =
-        overviewMetricCardSpecs(
+        overviewWorkspaceRows(
           isConnected = true,
-          hasAttention = false,
+          attentionRows = emptyList(),
           nodesDevicesSummary =
             GatewayNodesDevicesSummary(
               nodes =
@@ -580,12 +554,11 @@ class ShellScreenLogicTest {
               pairedDevices = emptyList(),
             ),
           pendingApprovals = 0,
-          sessionCount = 0,
+          cronJobCount = 0,
         )
 
       val nodes = cards.single { it.title == "Nodes" }
-      assertNull(nodes.value)
-      assertEquals(expected, nodes.subtitle)
+      assertEquals(expected, nodes.value)
       assertEquals(SettingsRoute.NodesDevices, nodes.settingsRoute)
     }
   }
@@ -602,18 +575,17 @@ class ShellScreenLogicTest {
         unknownProviderCount = 1,
       )
     val cards =
-      overviewMetricCardSpecs(
+      overviewWorkspaceRows(
         isConnected = true,
-        hasAttention = attentionRows.isNotEmpty(),
+        attentionRows = attentionRows,
         nodesDevicesSummary = emptyNodesDevices(),
         pendingApprovals = 0,
-        sessionCount = 0,
+        cronJobCount = 0,
       )
 
     val gateway = cards.single { it.title == "Gateway" }
     assertEquals("Online", gateway.value)
-    assertEquals("No highlighted items", gateway.subtitle)
-    assertEquals(ClawStatus.Success, gateway.status)
+    assertTrue(cards.none { it.settingsRoute == SettingsRoute.ProvidersModels })
   }
 
   @Test
@@ -660,18 +632,9 @@ class ShellScreenLogicTest {
 
   @Test
   fun overviewAgentActivityTextUsesRealRuntimeCounts() {
-    assertEquals(
-      "Working · 2 active runs",
-      overviewAgentActivityText(isConnected = true, pendingRunCount = 2, sessionCount = 50, cronJobCount = 19, statusText = "Online and ready"),
-    )
-    assertEquals(
-      "Monitoring · 50 threads",
-      overviewAgentActivityText(isConnected = true, pendingRunCount = 0, sessionCount = 50, cronJobCount = 19, statusText = "Online and ready"),
-    )
-    assertEquals(
-      "Gateway offline",
-      overviewAgentActivityText(isConnected = false, pendingRunCount = 0, sessionCount = 50, cronJobCount = 19, statusText = "Gateway offline"),
-    )
+    assertEquals("2 working, 1 needs you", overviewAgentActivityText(isConnected = true, pendingRunCount = 2, needsYou = 1))
+    assertEquals("0 working, 3 need you", overviewAgentActivityText(isConnected = true, pendingRunCount = 0, needsYou = 3))
+    assertEquals("Gateway offline", overviewAgentActivityText(isConnected = false, pendingRunCount = 2, needsYou = 3))
   }
 
   @Test

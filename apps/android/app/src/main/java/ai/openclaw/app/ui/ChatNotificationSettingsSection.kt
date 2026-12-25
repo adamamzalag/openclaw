@@ -8,11 +8,9 @@ import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.selectableAgents
-import ai.openclaw.app.ui.design.ClawListItem
-import ai.openclaw.app.ui.design.ClawListPanel
-import ai.openclaw.app.ui.design.ClawPanel
-import ai.openclaw.app.ui.design.ClawSecondaryButton
-import ai.openclaw.app.ui.design.ClawSeparatedColumn
+import ai.openclaw.app.ui.design.ClawGroupedCard
+import ai.openclaw.app.ui.design.ClawGroupedRow
+import ai.openclaw.app.ui.design.ClawGroupedSwitchRow
 import ai.openclaw.app.ui.design.ClawTextField
 import ai.openclaw.app.ui.design.ClawTheme
 import android.content.Context
@@ -20,23 +18,10 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.NotificationsOff
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.QuestionAnswer
-import androidx.compose.material.icons.filled.SmartToy
-import androidx.compose.material3.Icon
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,7 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -64,8 +50,10 @@ internal fun ChatNotificationSettingsSection(
   val agents by viewModel.gatewayAgents.collectAsState()
   LaunchedEffect(viewModel) { viewModel.refreshChatNotificationSettings() }
 
-  Text(text = nativeString("Chat notifications"), style = ClawTheme.type.title, color = ClawTheme.colors.text)
   val current = settings
+  val edit: ChatNotificationEdit = { transform ->
+    if (current != null) viewModel.updateChatNotificationPreferences(current.scope, transform)
+  }
   if (current == null) {
     Text(
       text = nativeString("Connect to your Gateway to choose chat alerts."),
@@ -74,16 +62,18 @@ internal fun ChatNotificationSettingsSection(
     )
   } else {
     val preferences = current.preferences
-    val edit: ChatNotificationEdit = { transform -> viewModel.updateChatNotificationPreferences(current.scope, transform) }
     ChatNotificationCategoryPanel(preferences, edit)
-    if (preferences.enabled) {
-      ChatNotificationDeliveryPanel(preferences, edit)
-      ChatNotificationScopePanel(preferences.sessionScope, current.canVerifyInvolvement, edit)
-      ChatNotificationAgentPanel(preferences.allowedAgentIds, agents.selectableAgents(), current.scope, edit)
-      ChatNotificationMutePanel(preferences.mutedSessionKeys, sessions, current.scope, edit)
-    }
+    ChatNotificationDeliveryPanel(preferences, edit)
+    ChatNotificationScopePanel(preferences, current.canVerifyInvolvement, edit)
   }
-  AndroidNotificationChannelsRow()
+  ClawGroupedCard(header = nativeString("More")) {
+    if (current != null) {
+      val preferences = current.preferences
+      ChatNotificationAgentPanel(preferences, agents.selectableAgents(), current.scope, edit)
+      ChatNotificationMutePanel(preferences, sessions, current.scope, edit)
+    }
+    AndroidNotificationChannelsRow()
+  }
 }
 
 @Composable
@@ -91,42 +81,35 @@ private fun ChatNotificationCategoryPanel(
   preferences: ChatNotificationPreferences,
   edit: ChatNotificationEdit,
 ) {
-  SettingsTogglePanel(
-    rows =
-      listOf(
-        SettingsToggleRow(
-          title = nativeString("Chat alerts"),
-          subtitle = nativeString("Alerts from this Gateway on this phone."),
-          icon = Icons.Default.Notifications,
-          checked = preferences.enabled,
-          onCheckedChange = { checked -> edit { it.copy(enabled = checked) } },
-        ),
-        SettingsToggleRow(
-          title = nativeString("Agent replies"),
-          subtitle = nativeString("When an agent finishes a reply."),
-          icon = Icons.Default.SmartToy,
-          checked = preferences.repliesEnabled,
-          onCheckedChange = { checked -> edit { it.copy(repliesEnabled = checked) } },
-          enabled = preferences.enabled,
-        ),
-        SettingsToggleRow(
-          title = nativeString("Approvals"),
-          subtitle = nativeString("When an agent needs your permission."),
-          icon = Icons.Default.Check,
-          checked = preferences.approvalsEnabled,
-          onCheckedChange = { checked -> edit { it.copy(approvalsEnabled = checked) } },
-          enabled = preferences.enabled,
-        ),
-        SettingsToggleRow(
-          title = nativeString("Questions"),
-          subtitle = nativeString("When an agent needs an answer."),
-          icon = Icons.Default.QuestionAnswer,
-          checked = preferences.questionsEnabled,
-          onCheckedChange = { checked -> edit { it.copy(questionsEnabled = checked) } },
-          enabled = preferences.enabled,
-        ),
-      ),
-  )
+  ClawGroupedCard(header = nativeString("Alert me about")) {
+    ClawGroupedSwitchRow(
+      title = nativeString("Chat alerts"),
+      subtitle = nativeString("Alerts from this Gateway on this phone."),
+      checked = preferences.enabled,
+      onCheckedChange = { checked -> edit { it.copy(enabled = checked) } },
+    )
+    ClawGroupedSwitchRow(
+      title = nativeString("Agent replies"),
+      subtitle = nativeString("When an agent finishes a reply."),
+      checked = preferences.repliesEnabled,
+      enabled = preferences.enabled,
+      onCheckedChange = { checked -> edit { it.copy(repliesEnabled = checked) } },
+    )
+    ClawGroupedSwitchRow(
+      title = nativeString("Approvals"),
+      subtitle = nativeString("When an agent needs your permission."),
+      checked = preferences.approvalsEnabled,
+      enabled = preferences.enabled,
+      onCheckedChange = { checked -> edit { it.copy(approvalsEnabled = checked) } },
+    )
+    ClawGroupedSwitchRow(
+      title = nativeString("Questions"),
+      subtitle = nativeString("When an agent needs an answer."),
+      checked = preferences.questionsEnabled,
+      enabled = preferences.enabled,
+      onCheckedChange = { checked -> edit { it.copy(questionsEnabled = checked) } },
+    )
+  }
 }
 
 @Composable
@@ -134,187 +117,167 @@ private fun ChatNotificationDeliveryPanel(
   preferences: ChatNotificationPreferences,
   edit: ChatNotificationEdit,
 ) {
-  SettingsTogglePanel(
-    rows =
-      listOf(
-        SettingsToggleRow(
-          title = nativeString("Alert for outside messaging apps"),
-          subtitle =
-            if (preferences.outsideAppAlertsEnabled) {
-              nativeString("Telegram, WhatsApp, and similar replies also alert in OpenClaw.")
-            } else {
-              nativeString("Telegram, WhatsApp, and similar replies alert only in those apps.")
-            },
-          icon = Icons.Default.ChatBubbleOutline,
-          checked = preferences.outsideAppAlertsEnabled,
-          onCheckedChange = { checked -> edit { it.copy(outsideAppAlertsEnabled = checked) } },
-        ),
-        SettingsToggleRow(
-          title = nativeString("Alert for helper and background workers"),
-          subtitle =
-            if (preferences.helperWorkerAlertsEnabled) {
-              nativeString("Also alert when individual helper, subagent, or background worker sessions finish.")
-            } else {
-              nativeString("Subagents, child workers, and background runs stay silent so only main chats alert you.")
-            },
-          icon = Icons.Default.SmartToy,
-          checked = preferences.helperWorkerAlertsEnabled,
-          wrapText = true,
-          onCheckedChange = { checked -> edit { it.copy(helperWorkerAlertsEnabled = checked) } },
-        ),
-        SettingsToggleRow(
-          title = nativeString("Compact notification previews"),
-          subtitle = nativeString("Show a short plain-text brief instead of raw reply text."),
-          icon = Icons.Default.Description,
-          checked = preferences.compactPreviewsEnabled,
-          onCheckedChange = { checked -> edit { it.copy(compactPreviewsEnabled = checked) } },
-        ),
-      ),
-  )
-}
-
-@Composable
-private fun ChatNotificationScopePanel(
-  selected: ChatNotificationSessionScope,
-  canVerifyInvolvement: Boolean,
-  edit: ChatNotificationEdit,
-) {
-  ClawListPanel(items = ChatNotificationSessionScope.entries, modifier = Modifier.selectableGroup()) { scope ->
-    ClawListItem(
-      title =
-        when (scope) {
-          ChatNotificationSessionScope.InvolvingMe -> nativeString("Only chats involving me")
-          ChatNotificationSessionScope.All -> nativeString("All visible chats")
-        },
+  ClawGroupedCard(header = nativeString("Fewer interruptions")) {
+    ClawGroupedSwitchRow(
+      title = nativeString("Alert for outside messaging apps"),
       subtitle =
-        when (scope) {
-          ChatNotificationSessionScope.InvolvingMe -> {
-            if (canVerifyInvolvement) {
-              nativeString("On a shared Gateway, other people's chats stay silent.")
-            } else {
-              nativeString("This phone isn't signed in as a person on this Gateway, so no chat can alert here.")
-            }
-          }
-
-          ChatNotificationSessionScope.All -> {
-            nativeString("On a shared Gateway, includes other people's chats you can see.")
-          }
+        if (preferences.outsideAppAlertsEnabled) {
+          nativeString("Telegram, WhatsApp, and similar replies also alert in OpenClaw.")
+        } else {
+          nativeString("Telegram, WhatsApp, and similar replies alert only in those apps.")
         },
-      modifier = Modifier.selectable(selected = scope == selected, role = Role.RadioButton) { edit { it.copy(sessionScope = scope) } },
-      trailing = if (scope == selected) ({ Box(Modifier.clearAndSetSemantics {}) { SettingsSelectionCheck() } }) else null,
+      checked = preferences.outsideAppAlertsEnabled,
+      enabled = preferences.enabled,
+      onCheckedChange = { checked -> edit { it.copy(outsideAppAlertsEnabled = checked) } },
+    )
+    ClawGroupedSwitchRow(
+      title = nativeString("Alert for helper and background workers"),
+      subtitle =
+        if (preferences.helperWorkerAlertsEnabled) {
+          nativeString("Also alert when individual helper, subagent, or background worker sessions finish.")
+        } else {
+          nativeString("Subagents, child workers, and background runs stay silent so only main chats alert you.")
+        },
+      checked = preferences.helperWorkerAlertsEnabled,
+      enabled = preferences.enabled,
+      onCheckedChange = { checked -> edit { it.copy(helperWorkerAlertsEnabled = checked) } },
+    )
+    ClawGroupedSwitchRow(
+      title = nativeString("Compact notification previews"),
+      subtitle = nativeString("Show a short plain-text brief instead of raw reply text."),
+      checked = preferences.compactPreviewsEnabled,
+      enabled = preferences.enabled,
+      onCheckedChange = { checked -> edit { it.copy(compactPreviewsEnabled = checked) } },
     )
   }
 }
 
 @Composable
+private fun ChatNotificationScopePanel(
+  preferences: ChatNotificationPreferences,
+  canVerifyInvolvement: Boolean,
+  edit: ChatNotificationEdit,
+) {
+  ClawGroupedCard(header = nativeString("Which chats"), modifier = Modifier.selectableGroup()) {
+    ChatNotificationSessionScope.entries.forEach { scope ->
+      val selected = scope == preferences.sessionScope
+      ClawGroupedRow(
+        title =
+          when (scope) {
+            ChatNotificationSessionScope.InvolvingMe -> nativeString("Only chats involving me")
+            ChatNotificationSessionScope.All -> nativeString("All visible chats")
+          },
+        subtitle =
+          when (scope) {
+            ChatNotificationSessionScope.InvolvingMe -> {
+              if (canVerifyInvolvement) {
+                nativeString("On a shared Gateway, other people's chats stay silent.")
+              } else {
+                nativeString("This phone isn't signed in as a person on this Gateway, so no chat can alert here.")
+              }
+            }
+
+            ChatNotificationSessionScope.All -> {
+              nativeString("On a shared Gateway, includes other people's chats you can see.")
+            }
+          },
+        enabled = preferences.enabled,
+        modifier = Modifier.selectable(selected = selected, enabled = preferences.enabled, role = Role.RadioButton) { edit { it.copy(sessionScope = scope) } },
+        trailing = { RadioButton(selected = selected, onClick = null) },
+      )
+    }
+  }
+}
+
+@Composable
 private fun ChatNotificationAgentPanel(
-  allowedAgentIds: Set<String>,
+  preferences: ChatNotificationPreferences,
   agents: List<GatewayAgentSummary>,
   resetKey: Any,
   edit: ChatNotificationEdit,
 ) {
-  var expanded by remember(resetKey) { mutableStateOf(false) }
+  val allowedAgentIds = preferences.allowedAgentIds
+  var expanded by remember(resetKey, preferences.enabled) { mutableStateOf(false) }
   val names = agents.associate { it.id to (it.name ?: it.id) }
-  val agentIds = (names.keys + allowedAgentIds).toList()
-  ClawPanel(verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
-    Text(text = nativeString("Alert Agents"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
-    Text(
-      text = if (allowedAgentIds.isEmpty()) nativeString("Every agent can alert you.") else allowedAgentIds.joinToString { names[it] ?: it },
-      style = ClawTheme.type.body,
-      color = ClawTheme.colors.textMuted,
+  ClawGroupedRow(
+    title = nativeString("Alert Agents"),
+    subtitle = if (allowedAgentIds.isEmpty()) nativeString("Every agent can alert you.") else allowedAgentIds.joinToString { names[it] ?: it },
+    value = if (expanded) nativeString("Close Agent Picker") else nativeString("Choose Agents"),
+    enabled = preferences.enabled,
+    onClick = { expanded = !expanded },
+  )
+  if (expanded && preferences.enabled) {
+    ClawGroupedSwitchRow(
+      title = nativeString("All agents"),
+      subtitle = nativeString("Choose an agent below to limit alerts."),
+      checked = allowedAgentIds.isEmpty(),
+      onCheckedChange = { edit { it.copy(allowedAgentIds = emptySet()) } },
+      enabled = allowedAgentIds.isNotEmpty(),
     )
-    ClawSecondaryButton(
-      text = if (expanded) nativeString("Close Agent Picker") else nativeString("Choose Agents"),
-      onClick = { expanded = !expanded },
-      modifier = Modifier.fillMaxWidth(),
-    )
-    if (expanded) {
-      SettingsToggleListRow(
-        SettingsToggleRow(
-          title = nativeString("All agents"),
-          subtitle = nativeString("Choose an agent below to limit alerts."),
-          icon = Icons.Default.SmartToy,
-          checked = allowedAgentIds.isEmpty(),
-          onCheckedChange = { edit { it.copy(allowedAgentIds = emptySet()) } },
-          enabled = allowedAgentIds.isNotEmpty(),
-        ),
+    (names.keys + allowedAgentIds).forEach { agentId ->
+      ClawGroupedSwitchRow(
+        title = names[agentId] ?: agentId,
+        subtitle = agentId,
+        checked = agentId in allowedAgentIds,
+        onCheckedChange = { checked ->
+          edit { it.copy(allowedAgentIds = if (checked) it.allowedAgentIds + agentId else it.allowedAgentIds - agentId) }
+        },
+        enabled = allowedAgentIds != setOf(agentId),
       )
-      ClawSeparatedColumn(items = agentIds) { agentId ->
-        SettingsToggleListRow(
-          SettingsToggleRow(
-            title = names[agentId] ?: agentId,
-            subtitle = agentId,
-            icon = Icons.Default.Person,
-            checked = agentId in allowedAgentIds,
-            onCheckedChange = { checked ->
-              edit { it.copy(allowedAgentIds = if (checked) it.allowedAgentIds + agentId else it.allowedAgentIds - agentId) }
-            },
-            // An empty set means every agent, so clearing the last choice must go through All agents.
-            enabled = allowedAgentIds != setOf(agentId),
-          ),
-        )
-      }
     }
   }
 }
 
 @Composable
 private fun ChatNotificationMutePanel(
-  mutedSessionKeys: Set<String>,
+  preferences: ChatNotificationPreferences,
   sessions: List<ChatSessionEntry>,
   resetKey: Any,
   edit: ChatNotificationEdit,
 ) {
-  var expanded by remember(resetKey) { mutableStateOf(false) }
-  var search by remember(resetKey) { mutableStateOf("") }
-  ClawPanel(verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
-    Text(text = nativeString("Muted Chats"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
-    Text(
-      text =
-        when (mutedSessionKeys.size) {
-          0 -> nativeString("No chats muted.")
-          1 -> nativeString("1 chat muted.")
-          else -> nativeString("\${mutedSessionKeys.size} chats muted.", mutedSessionKeys.size)
+  val mutedSessionKeys = preferences.mutedSessionKeys
+  var expanded by remember(resetKey, preferences.enabled) { mutableStateOf(false) }
+  var search by remember(resetKey, preferences.enabled) { mutableStateOf("") }
+  ClawGroupedRow(
+    title = nativeString("Muted Chats"),
+    subtitle =
+      when (mutedSessionKeys.size) {
+        0 -> nativeString("No chats muted.")
+        1 -> nativeString("1 chat muted.")
+        else -> nativeString("\${mutedSessionKeys.size} chats muted.", mutedSessionKeys.size)
+      },
+    value = if (expanded) nativeString("Close Chat Picker") else nativeString("Choose Chats to Mute"),
+    enabled = preferences.enabled,
+    onClick = { expanded = !expanded },
+  )
+  if (expanded && preferences.enabled) {
+    val titles = chatNotificationMuteTitles(sessions)
+    val matches =
+      (mutedSessionKeys + titles.keys).filter { key ->
+        search.isBlank() || key.contains(search.trim(), ignoreCase = true) || titles[key]?.contains(search.trim(), ignoreCase = true) == true
+      }
+    val visible = matches.take(NOTIFICATION_PICKER_RESULT_LIMIT)
+    ClawTextField(value = search, onValueChange = { search = it }, placeholder = nativeString("Search chats"), modifier = Modifier.padding(12.dp))
+    if (visible.isEmpty()) {
+      ClawGroupedRow(title = nativeString("No matching chats."))
+    }
+    visible.forEach { key ->
+      ClawGroupedSwitchRow(
+        title = titles[key] ?: key,
+        subtitle = key,
+        checked = key in mutedSessionKeys,
+        onCheckedChange = { checked ->
+          edit { it.copy(mutedSessionKeys = if (checked) it.mutedSessionKeys + key else it.mutedSessionKeys - key) }
         },
-      style = ClawTheme.type.body,
-      color = ClawTheme.colors.textMuted,
-    )
-    ClawSecondaryButton(
-      text = if (expanded) nativeString("Close Chat Picker") else nativeString("Choose Chats to Mute"),
-      onClick = { expanded = !expanded },
-      modifier = Modifier.fillMaxWidth(),
-    )
-    if (expanded) {
-      val titles = chatNotificationMuteTitles(sessions)
-      val matches =
-        (mutedSessionKeys + titles.keys).filter { key ->
-          search.isBlank() || key.contains(search.trim(), ignoreCase = true) || titles[key]?.contains(search.trim(), ignoreCase = true) == true
-        }
-      val visible = matches.take(NOTIFICATION_PICKER_RESULT_LIMIT)
-      ClawTextField(value = search, onValueChange = { search = it }, placeholder = nativeString("Search chats"))
-      if (visible.isEmpty()) {
-        Text(text = nativeString("No matching chats."), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
-      }
-      ClawSeparatedColumn(items = visible) { key ->
-        SettingsToggleListRow(
-          SettingsToggleRow(
-            title = titles[key] ?: key,
-            subtitle = key,
-            icon = Icons.Default.NotificationsOff,
-            checked = key in mutedSessionKeys,
-            onCheckedChange = { checked ->
-              edit { it.copy(mutedSessionKeys = if (checked) it.mutedSessionKeys + key else it.mutedSessionKeys - key) }
-            },
-          ),
-        )
-      }
-      if (matches.size > visible.size) {
-        Text(
-          text = nativeString("Showing \${visible.size} of \${matches.size}. Refine search for more.", visible.size, matches.size),
-          style = ClawTheme.type.caption,
-          color = ClawTheme.colors.textMuted,
-        )
-      }
+      )
+    }
+    if (matches.size > visible.size) {
+      Text(
+        text = nativeString("Showing \${visible.size} of \${matches.size}. Refine search for more.", visible.size, matches.size),
+        style = ClawTheme.type.rowCaption,
+        color = ClawTheme.colors.textMuted,
+        modifier = Modifier.padding(16.dp),
+      )
     }
   }
 }
@@ -332,21 +295,16 @@ private fun AndroidNotificationChannelsRow() {
   RefreshOnResume(LocalLifecycleOwner.current, context) {
     allowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
   }
-  ClawPanel {
-    ClawListItem(
-      title = nativeString("Android notification channels"),
-      subtitle =
-        if (allowed) {
-          nativeString("Set sound, vibration, and Do Not Disturb for each alert type.")
-        } else {
-          nativeString("Android is blocking OpenClaw notifications. Tap to allow them.")
-        },
-      trailing = {
-        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp), tint = ClawTheme.colors.textMuted)
+  ClawGroupedRow(
+    title = nativeString("Android notification channels"),
+    subtitle =
+      if (allowed) {
+        nativeString("Set sound, vibration, and Do Not Disturb for each alert type.")
+      } else {
+        nativeString("Android is blocking OpenClaw notifications. Tap to allow them.")
       },
-      onClick = { openAppNotificationSettings(context) },
-    )
-  }
+    onClick = { openAppNotificationSettings(context) },
+  )
 }
 
 private fun openAppNotificationSettings(context: Context) {

@@ -1218,6 +1218,8 @@ class SettingsDetailInsetsTest {
     }
     composeRule.waitForIdle()
     val density = view.resources.displayMetrics.density
+    val back = composeRule.onNodeWithContentDescription("Back").assertIsDisplayed().getUnclippedBoundsInRoot()
+    assertTrue("Settings back must have a 48dp touch target: $back", back.width >= 48.dp && back.height >= 48.dp)
     val navigationBottom = (24 * density).toInt()
     val keyboardBottom = (320 * density).toInt()
     val hostBounds = composeRule.onNodeWithTag("settings-host").getUnclippedBoundsInRoot()

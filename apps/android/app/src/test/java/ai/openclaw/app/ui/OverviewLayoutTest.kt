@@ -14,27 +14,30 @@ import ai.openclaw.app.NodeRuntimeMode
 import ai.openclaw.app.SecurePrefs
 import ai.openclaw.app.bindNodeRuntimeTestFixture
 import ai.openclaw.app.closeNodeRuntimeTestFixture
+import ai.openclaw.app.ui.design.assertCompleteText
 import ai.openclaw.app.ui.design.clawColorsForTheme
+import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.renderedLabelContrast
 import android.content.Context
 import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -118,43 +121,61 @@ class OverviewLayoutTest {
   }
 
   @Test
-  fun statusDestinationsUseFullWidthRowsInsteadOfCompetingTiles() {
+  fun workspaceRowsAreOrderedAndRecentThreadsOpenTheRightChat() {
     composeRule.setContent { ShellScreen(model) }
     composeRule.waitUntil { model.chatSessions.value.isNotEmpty() }
-    composeRule.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Overview"))).performScrollToNode(hasContentDescription("Open Gateway"))
-    capture("status-list")
-    val labels = listOf("Gateway", "Nodes", "Approvals", "Threads", "Files")
+    composeRule.onNodeWithContentDescription("Show Sidebar").assertHasClickAction()
+    composeRule.onNodeWithContentDescription("Search").assertHasClickAction()
+    val inOverview = hasAnyAncestor(hasScrollToIndexAction())
+    composeRule.onNode(inOverview and hasText("Molty") and hasText("1 working, 0 need you")).assertIsDisplayed().assertHasClickAction()
     val rows =
-      labels.map { label ->
-        val node = composeRule.onNodeWithContentDescription("Open $label").assertHasClickAction().fetchSemanticsNode()
-        node.positionInRoot to node.size
+      listOf("Approvals", "Gateway", "Nodes", "Automations", "Files").map { label ->
+        val row = composeRule.onNode(inOverview and hasText(label) and hasClickAction()).assertIsDisplayed().fetchSemanticsNode()
+        assertTrue("$label must span the phone content width", row.size.width >= 320)
+        assertEquals("$label must use a 52dp row", 52, row.size.height)
+        row.boundsInRoot
       }
-    composeRule
-      .onNodeWithContentDescription("Talk settings")
-      .performScrollTo()
-      .assertIsDisplayed()
-      .assertHasClickAction()
-    composeRule.onNodeWithText("Open Talk").assertHasClickAction()
-    composeRule
-      .onNodeWithText("View all")
-      .performScrollTo()
-      .assertIsDisplayed()
-      .assertHasClickAction()
-    composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(AndroidScreenshotFixture.primarySessionTitle))
-    composeRule
-      .onNode(hasText(AndroidScreenshotFixture.primarySessionTitle) and hasContentDescription("Open thread"))
-      .performScrollTo()
-      .assertIsDisplayed()
-      .assertHasClickAction()
+    rows.zipWithNext().forEach { (before, after) ->
+      assertEquals(before.left, after.left, 1f)
+      assertTrue("Workspace rows must stack", after.top >= before.bottom)
+    }
+    capture("status-list")
+    composeRule.onNodeWithText("All threads").assertHasClickAction()
+    val title = AndroidScreenshotFixture.primarySessionTitle
+    composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(title))
+    val thread = composeRule.onNode(inOverview and hasText(title) and hasClickAction()).performScrollTo().assertIsDisplayed()
     capture("recent-threads")
-    val first = rows.first()
-    for ((index, row) in rows.withIndex()) {
-      assertTrue("${labels[index]} must use the phone content width", row.second.width >= 280)
-      assertEquals("Status rows must share a leading edge", first.first.x, row.first.x, 1f)
-      if (index > 0) {
-        val previous = rows[index - 1]
-        assertTrue("Status destinations must stack, not form a card grid", row.first.y >= previous.first.y + previous.second.height)
+    thread.performClick()
+    composeRule.onNodeWithTag("chat-composer-surface").assertIsDisplayed()
+    assertTrue(model.chatSessionKey.value.endsWith("discord:release-planning"))
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w320dp-h800dp-mdpi")
+  fun narrowOverviewKeepsBothActionsAndWorkspaceReadableAtDoubleTextSize() {
+    composeRule.setContent {
+      DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) { ShellScreen(model) }
+    }
+    composeRule.waitUntil { model.chatSessions.value.isNotEmpty() }
+    val actions = listOf("Resume chat", "Talk")
+    val bounds =
+      actions.map { label ->
+        val button =
+          composeRule
+            .onNodeWithText(label)
+            .assertHasClickAction()
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+        val rect = button.boundsInRoot
+        assertTrue("$label must remain fully tappable", rect.height >= 48 && rect.width >= 48 && rect.left >= 0 && rect.right <= 320)
+        rect
       }
+    assertTrue(bounds.first().right <= bounds.last().left)
+    assertEquals(bounds.first().top, bounds.last().top, 1f)
+    capture("narrow-double-text")
+    for (label in actions + listOf("1 working, 0 need you", "Approvals", "Gateway", "Online", "Nodes", "1 online", "Automations", "Files", "All threads")) {
+      composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+      composeRule.onNodeWithText(label, useUnmergedTree = true).assertCompleteText(label)
     }
   }
 
@@ -201,7 +222,7 @@ class OverviewLayoutTest {
       }
       val row =
         composeRule
-          .onNodeWithContentDescription("Open Nodes")
+          .onNodeWithText("Nodes")
           .performScrollTo()
           .assertIsDisplayed()
           .assertHasClickAction()
@@ -215,57 +236,40 @@ class OverviewLayoutTest {
   }
 
   @Test
-  fun chatUsesTheThemePrimaryActionInDarkAndLightModes() {
+  fun resumeUsesPrimaryAndTalkUsesNeutralFillAcrossThemes() {
     composeRule.setContent { ShellScreen(model) }
-    val paints = mutableListOf<Pair<Int, Int>>()
     for (dark in listOf(true, false)) {
       composeRule.runOnIdle { prefs.setAppearanceThemeMode(if (dark) AppearanceThemeMode.Dark else AppearanceThemeMode.Light) }
-      val chat =
-        composeRule
-          .onNodeWithText("Chat")
-          .performScrollTo()
-          .assertIsDisplayed()
-          .assertHasClickAction()
+      val colors = clawColorsForTheme(dark = dark, accentArgb = null)
       capture(if (dark) "primary-dark" else "primary-light")
-      val pixels = chat.captureToImage().toPixelMap()
-      paints += clawColorsForTheme(dark = dark, accentArgb = null).primary.toArgb() to pixels[pixels.width / 2, 4].toArgb()
+      for ((label, expected) in listOf("Resume chat" to colors.primary, "Talk" to colors.fill.compositeOver(colors.canvas))) {
+        val button = composeRule.onNodeWithText(label).assertIsDisplayed().assertHasClickAction()
+        val pixels = button.captureToImage().toPixelMap()
+        assertTrue("$label must retain its 48dp target", pixels.height >= 48 && pixels.width >= 48)
+        val actual = pixels[pixels.width / 2, 4]
+        assertTrue("$label fill: expected $expected, found $actual", listOf(expected.red - actual.red, expected.green - actual.green, expected.blue - actual.blue).all { kotlin.math.abs(it) < 0.01f })
+      }
     }
-    paints.forEach { (expected, actual) ->
-      assertEquals("Chat must paint the shared primary color, not another gray panel", expected, actual)
-    }
+    val session = model.chatSessionKey.value
+    composeRule.onNodeWithText("Resume chat").performClick()
+    composeRule.onNodeWithTag("chat-composer-surface").assertIsDisplayed()
+    assertEquals(session, model.chatSessionKey.value)
   }
 
   @Test
-  fun newChatIsAvailableBesideChatAndOpensTheConversationScreen() {
+  fun talkOpensTheConversationWithVoiceControls() {
     composeRule.setContent { ShellScreen(model) }
-    composeRule.waitUntil { model.chatSessions.value.isNotEmpty() }
-    capture("new-chat-entry")
-    composeRule
-      .onNode(hasText("New chat") and hasAnySibling(hasText("Chat")))
-      .assertIsDisplayed()
-      .assertHasClickAction()
-      .performClick()
-    composeRule.onNodeWithContentDescription("Chat actions").assertIsDisplayed()
+    composeRule.onNodeWithText("Talk").assertIsDisplayed().performClick()
+    composeRule.onNodeWithTag("chat-composer-surface").assertIsDisplayed()
   }
 
   @Test
-  fun talkSettingsStillOpensVoiceSettingsRatherThanTheTalkRow() {
+  fun statusValuesKeepReadableContrastAndGatewayRecoveryAcrossThemes() {
     composeRule.setContent { ShellScreen(model) }
-    composeRule.onNodeWithContentDescription("Talk settings").performScrollTo().performClick()
-    composeRule.onNodeWithText("Configure wake words, talk, and playback.").assertIsDisplayed()
-    composeRule.onNodeWithContentDescription("Back").performClick()
-    composeRule.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Overview"))).assertIsDisplayed()
-  }
-
-  @Test
-  fun overviewStatusKeepsReadableSemanticFillAcrossConnectionStatesAndThemes() {
-    composeRule.setContent { ShellScreen(model) }
-    val failures = mutableListOf<String>()
-    for (label in listOf("Online", "Needs attention", "Offline")) {
+    for ((row, label) in listOf("Gateway" to "Online", "Nodes" to "Review node access", "Gateway" to "Offline")) {
       composeRule.runOnIdle {
         when (label) {
-          "Needs attention" -> {
-            // Publish a synthetic pending-node snapshot through the existing runtime state contract.
+          "Review node access" -> {
             val nodes = ReflectionHelpers.getField<MutableStateFlow<GatewayNodesDevicesSummary>>(runtime, "_nodesDevicesSummary")
             nodes.value = nodes.value.copy(nodes = nodes.value.nodes.map { it.copy(approvalState = GatewayNodeCapabilityApproval.Unapproved) })
           }
@@ -277,29 +281,22 @@ class OverviewLayoutTest {
       }
       for (dark in listOf(true, false)) {
         composeRule.runOnIdle { prefs.setAppearanceThemeMode(if (dark) AppearanceThemeMode.Dark else AppearanceThemeMode.Light) }
-        val status = hasText(label) and hasClickAction() and !hasContentDescription("Open Gateway") and !hasContentDescription("Open Files")
-        val control = composeRule.onNode(status).assertIsDisplayed().assertHasClickAction()
-        val text = composeRule.onAllNodesWithText(label, useUnmergedTree = true)[0]
-        val labelBounds = text.fetchSemanticsNode().boundsInRoot
-        val controlBounds = control.fetchSemanticsNode().boundsInRoot
-        assertTrue("Contrast must measure the dropdown label", labelBounds.top >= controlBounds.top && labelBounds.bottom <= controlBounds.bottom)
+        val control = composeRule.onNode(hasText(row) and hasText(label)).assertIsDisplayed().assertHasClickAction()
+        val text = composeRule.onNodeWithText(label, useUnmergedTree = true)
         val contrast = renderedLabelContrast(label = text, container = control)
-        assertTrue("Status dropdown must retain its 48dp hit area", control.fetchSemanticsNode().size.height >= 48)
+        assertTrue("$label dark=$dark must retain at least 4.5:1 rendered contrast: ${contrast.ratio}", contrast.ratio >= 4.5f)
         capture("status-" + label.replace(' ', '-') + if (dark) "-dark" else "-light")
-        println("OVERVIEW_STATUS_CONTRAST label=$label dark=$dark ratio=" + contrast.ratio + " background=" + contrast.background.toArgb())
-        if (contrast.ratio < 4.5f) failures += "$label dark=$dark: " + contrast.ratio
       }
     }
-    composeRule.onNode(hasText("Offline") and hasClickAction() and !hasContentDescription("Open Gateway") and !hasContentDescription("Open Files")).performClick()
+    composeRule.onNode(hasText("Gateway") and hasText("Offline")).performClick()
     composeRule.onAllNodesWithText("Gateway")[0].assertIsDisplayed()
     composeRule.onNodeWithContentDescription("Back").performClick()
-    composeRule.onNodeWithText("Reconnect gateway").assertIsDisplayed().assertHasClickAction()
-    assertTrue("Overview status text must retain at least 4.5:1 rendered contrast: " + failures.joinToString(), failures.isEmpty())
+    composeRule.onNodeWithText("Resume chat").assertIsDisplayed()
   }
 
   private fun capture(name: String) {
     val image = composeRule.onRoot().captureToImage().asAndroidBitmap()
-    assertTrue("Capture must include the full phone root", image.width >= 360 && image.height >= 700)
+    assertTrue("Capture must include the full phone root", image.width == app.resources.configuration.screenWidthDp && image.height >= 700)
     File(evidence, "$name.png").outputStream().use { stream ->
       assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, stream))
     }

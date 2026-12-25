@@ -12,10 +12,24 @@ import ai.openclaw.app.appearanceAccentPalette
 import ai.openclaw.app.gateway.GatewayEndpoint
 import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.i18n.verbatimText
+import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.design.assertCompleteText
+import android.content.ClipboardManager
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
@@ -450,4 +464,36 @@ class SettingsScreensTest {
       pauseReconnect = false,
       retryable = false,
     )
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w320dp-h800dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SettingsMetricLayoutTest {
+  @get:Rule
+  val composeRule = createComposeRule()
+
+  @Test
+  fun narrowPhoneShowsAndCopiesTheCompleteDiagnosticValue() {
+    val id = "09542d17-6369-41ad-804b-d467c2194032"
+    composeRule.setContent {
+      DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) {
+        ClawDesignTheme {
+          SettingsDetailFrame(route = SettingsRoute.Gateway, subtitle = "", onBack = {}) {
+            SettingsMetricPanel(listOf(SettingsMetric("Instance ID", id, copyable = true)))
+          }
+        }
+      }
+    }
+    composeRule.onNodeWithText(id, useUnmergedTree = true).assertCompleteText(id)
+    composeRule.onNodeWithText("Instance ID").performClick()
+    val clipboard = requireNotNull(RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java))
+    assertEquals(
+      id,
+      clipboard.primaryClip
+        ?.getItemAt(0)
+        ?.text
+        ?.toString(),
+    )
+  }
 }

@@ -18,6 +18,7 @@ import ai.openclaw.app.gateway.GatewayRegistryEntry
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.node.DeviceNotificationListenerService
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.design.assertCompleteText
 import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
@@ -27,26 +28,40 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.filter
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,10 +78,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowNotificationManager
 import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
+import java.io.File
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
@@ -249,8 +266,11 @@ class NotificationSettingsScreenTest {
   }
 
   @Test
+  @Config(qualifiers = "w360dp-h800dp-mdpi")
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
   fun chatAlertSwitchesSaveWithoutListenerAccessOrForwarding() {
     showNotificationSettings()
+    capture("enabled")
 
     listOf("Agent replies", "Approvals", "Questions").forEach { title ->
       composeRule
@@ -270,9 +290,29 @@ class NotificationSettingsScreenTest {
       .performScrollTo()
       .assertIsOn()
       .performClick()
-    composeRule.onNodeWithText("Agent replies").assertIsNotEnabled()
-    composeRule.onNodeWithText("Only chats involving me").assertDoesNotExist()
+    capture("disabled")
+    val dependent =
+      listOf(
+        "Agent replies",
+        "Approvals",
+        "Questions",
+        "Alert for outside messaging apps",
+        "Alert for helper and background workers",
+        "Compact notification previews",
+        "Only chats involving me",
+        "All visible chats",
+        "Choose Agents",
+        "Choose Chats to Mute",
+      )
+    dependent.forEach { composeRule.onNodeWithText(it).assertIsNotEnabled() }
+    composeRule.onNodeWithText("Only chats involving me").assertIsSelected()
+    composeRule.onNodeWithText("Android notification channels").assertIsEnabled()
+    composeRule.onNodeWithText("Forward Notifications").assertIsEnabled()
     assertFalse(savedChatPreferences().enabled)
+    composeRule.onNodeWithText("Chat alerts").assertIsOff().performClick()
+    dependent.forEach { composeRule.onNodeWithText(it).assertIsEnabled().assertHeightIsAtLeast(48.dp) }
+    composeRule.onNodeWithText("Agent replies").assertIsOff()
+    composeRule.onNodeWithText("Compact notification previews").assertIsOn()
     assertFalse(prefs.notificationForwardingEnabled.value)
     assertNull(shadowOf(activity).nextStartedActivity)
   }
@@ -309,6 +349,15 @@ class NotificationSettingsScreenTest {
   fun chatAlertScopeDefaultsToInvolvingMe() {
     showNotificationSettings()
 
+    val groups = listOf("Alert me about", "Fewer interruptions", "Which chats", "More")
+    val positions =
+      groups.map {
+        composeRule
+          .onNodeWithText(it)
+          .fetchSemanticsNode()
+          .positionInRoot.y
+      }
+    assertTrue(positions.zipWithNext().all { (first, second) -> first < second })
     composeRule.onNodeWithText("Only chats involving me").performScrollTo().assertIsSelected()
     composeRule.onNodeWithText("All visible chats").performScrollTo().performClick()
     composeRule.onNodeWithText("All visible chats").assertIsSelected()
@@ -412,22 +461,43 @@ class NotificationSettingsScreenTest {
       .invoke(runtime.chat, sessions, true)
   }
 
-  private fun showNotificationSettings() {
+  @Test
+  @Config(qualifiers = "w320dp-h800dp-mdpi")
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun longAlertLabelsAndScopeChoicesRemainReadableAtDoubleTextSize() {
+    showNotificationSettings(fontScale = 2f)
+    for (label in listOf("Alert for helper and background workers", "Only chats involving me", "Choose Chats to Mute")) {
+      composeRule.onNodeWithText(label, useUnmergedTree = true).assertCompleteText(label)
+    }
+    capture("large-text")
+  }
+
+  private fun capture(name: String) {
+    val directory = File("build/outputs/notification-settings").apply { mkdirs() }
+    val image = composeRule.onRoot().captureToImage().asAndroidBitmap()
+    File(directory, "$name.png").outputStream().use { stream ->
+      assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, stream))
+    }
+  }
+
+  private fun showNotificationSettings(fontScale: Float = 1f) {
     val viewModel = MainViewModel(app, prefs, SavedStateHandle()).also { viewModels.put("notifications", it) }
     composeRule.setContent {
       activity = requireNotNull(LocalActivity.current)
-      ClawDesignTheme {
-        SettingsDetailScreen(
-          viewModel = viewModel,
-          route = SettingsRoute.Notifications,
-          onBack = {},
-        )
+      CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+        ClawDesignTheme {
+          SettingsDetailScreen(
+            viewModel = viewModel,
+            route = SettingsRoute.Notifications,
+            onBack = {},
+          )
+        }
       }
     }
   }
 
   private fun clickForwarding() {
-    composeRule.onNodeWithText("Forward Notifications").performClick()
+    composeRule.onNodeWithText("Forward Notifications").performScrollTo().performClick()
     composeRule.waitForIdle()
   }
 
