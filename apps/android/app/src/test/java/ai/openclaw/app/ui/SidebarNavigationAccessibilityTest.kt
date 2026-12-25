@@ -17,6 +17,7 @@ import ai.openclaw.app.SessionCatalogHost
 import ai.openclaw.app.SessionCatalogState
 import ai.openclaw.app.SidebarLayoutMode
 import ai.openclaw.app.bindNodeRuntimeTestFixture
+import ai.openclaw.app.chat.ChatSessionAgentStatus
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.closeNodeRuntimeTestFixture
 import ai.openclaw.app.defaultSidebarPageOrder
@@ -37,6 +38,7 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
@@ -391,7 +393,7 @@ class SidebarNavigationAccessibilityTest {
     composeRule.onNodeWithText("Home").assertIsNotSelected()
     composeRule.onNodeWithText("Product notes").assertIsSelected().assertHeightIsEqualTo(48.dp)
     composeRule.onNode(hasText("Product notes") and hasText("OpenClaw")).assertDoesNotExist()
-    childRow.assert(hasText("Working"))
+    childRow.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working")).assert(!hasText("Working"))
     childRow.performClick()
     composeRule.runOnIdle { assertEquals(listOf(child.key), selectedSessions) }
 
@@ -629,7 +631,16 @@ class SidebarNavigationAccessibilityTest {
   fun aBusyRowKeepsItsTitleLineForTheTitle() {
     val now = System.currentTimeMillis()
     val title = "Improving the Android drawer"
-    val parent = ChatSessionEntry(key = "agent:main:dashboard:busy", displayName = title, updatedAtMs = now - 425_000L, unread = true, status = "running", hasActiveRun = true)
+    val parent =
+      ChatSessionEntry(
+        key = "agent:main:dashboard:busy",
+        displayName = title,
+        updatedAtMs = now - 425_000L,
+        unread = true,
+        status = "running",
+        hasActiveRun = true,
+        agentStatus = ChatSessionAgentStatus("Running tests", expiresAt = now + 600_000L),
+      )
     val children = (1..3).map { ChatSessionEntry(key = "agent:main:subagent:$it", displayName = "Worker $it", updatedAtMs = now, parentSessionKey = parent.key) }
     showSidebar(sessions = children + parent, activeSessionKey = "agent:main:dashboard:other", modalDrawer = true)
     capture("busy-row")
@@ -652,6 +663,27 @@ class SidebarNavigationAccessibilityTest {
     composeRule.onNodeWithText("Worker 1").assertIsDisplayed()
     composeRule.runOnIdle { assertTrue(selectedSessions.isEmpty()) }
     capture("busy-row-expanded")
+  }
+
+  @Test
+  fun aRowWithNothingToExplainKeepsItsChildCountOnTheTitleLine() {
+    val now = System.currentTimeMillis()
+    val parent = ChatSessionEntry(key = "agent:main:dashboard:plain", displayName = "Release", updatedAtMs = now - 425_000L, status = "running", hasActiveRun = true)
+    val child = ChatSessionEntry(key = "agent:main:subagent:1", displayName = "Worker 1", updatedAtMs = now, parentSessionKey = parent.key)
+    showSidebar(sessions = listOf(child, parent), activeSessionKey = "agent:main:dashboard:other", modalDrawer = true)
+    capture("plain-parent-row")
+    composeRule
+      .onNodeWithText("Release")
+      .assertHeightIsEqualTo(48.dp)
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working"))
+    val title = composeRule.onNodeWithText("Release", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    val chip = composeRule.onNodeWithTag("sidebar-session-children-toggle").fetchSemanticsNode()
+    assertTrue("The count follows the title", chip.boundsInRoot.left >= title.right && chip.boundsInRoot.center.y in title.top..title.bottom)
+    val target = chip.touchBoundsInRoot
+    assertTrue("The chip keeps a full target: $target", target.width >= 48f && target.height >= 48f)
+    composeRule.onNodeWithTag("sidebar-session-children-toggle").performClick()
+    composeRule.onNodeWithText("Worker 1").assertIsDisplayed()
+    composeRule.runOnIdle { assertTrue(selectedSessions.isEmpty()) }
   }
 
   @Test
@@ -779,7 +811,7 @@ class SidebarNavigationAccessibilityTest {
   }
 
   @Test
-  fun footerControlsKeepFullTargetsAndMatchTheNeutralSelection() {
+  fun footerControlsKeepFullTargetsAndNewChatIsNotDrawnAsASelection() {
     showSidebar(modalDrawer = true)
     val button = composeRule.onNodeWithTag("sidebar-new-chat").assertIsDisplayed().assert(hasText("New chat"))
     val bounds = button.fetchSemanticsNode().boundsInRoot
@@ -799,7 +831,8 @@ class SidebarNavigationAccessibilityTest {
     val pill = button.captureToImage().toPixelMap()
     val plain = composeRule.onNodeWithText("Threads").captureToImage().toPixelMap()
     assertTrue(home[home.width / 2, 4] != plain[plain.width / 2, 4])
-    assertEquals(home[home.width / 2, 4], pill[pill.width / 2, 5])
+    val raised = clawColorsForTheme(dark = true, accentArgb = null).surfaceRaised
+    assertEquals("New chat is a raised capsule", raised.toArgb(), pill[pill.width / 2, 6].toArgb())
     assertEquals(plain[plain.width / 2, 4], pill[pill.width / 2, 0])
     button.performClick()
     composeRule.runOnIdle { assertEquals(1, newChats) }

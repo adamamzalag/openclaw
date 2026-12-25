@@ -8,10 +8,15 @@ import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawSheetHandle
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.accentInkOn
 import ai.openclaw.app.ui.design.captionColor
-import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.hairlineOn
 import ai.openclaw.app.ui.design.rememberClawSheetController
+import ai.openclaw.app.ui.design.rowBackground
+import ai.openclaw.app.ui.design.selection
+import ai.openclaw.app.ui.design.selectionMarkerOn
+import ai.openclaw.app.ui.design.sessionColorStripe
 import ai.openclaw.app.ui.design.sheetScrim
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -230,13 +235,17 @@ private fun GatewayPickerSheet(
               }
               items(visible, key = GatewayRegistryEntry::stableId) { entry ->
                 val selected = entry.stableId == focusedStableId
+                val background = colors.rowBackground(colors.surfaceRaised, selected)
+                val marker = colors.selectionMarkerOn(background)
+                val caption = colors.captionColorOn(background)
                 Row(
                   modifier =
                     Modifier
                       .padding(horizontal = 12.dp, vertical = 2.dp)
                       .fillMaxWidth()
                       .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
-                      .background(if (selected) colors.fill else Color.Transparent)
+                      .background(if (selected) colors.selection else Color.Transparent)
+                      .sessionColorStripe(marker.takeIf { selected })
                       .selectable(selected = selected, enabled = selectionEnabled, role = Role.RadioButton) { onSelect(entry.stableId) }
                       .semantics { if (selected) stateDescription = gatewayStatusLabel(connection) }
                       .heightIn(min = 64.dp)
@@ -244,15 +253,15 @@ private fun GatewayPickerSheet(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                  ClawIcon(ClawIcons.Gateway, contentDescription = null, tint = colors.textMuted)
+                  ClawIcon(ClawIcons.Gateway, contentDescription = null, tint = if (selected) colors.accentInkOn(background) else colors.textMuted)
                   Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(entry.displayName, style = ClawTheme.type.row, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(entry.address, style = ClawTheme.type.rowCaption, color = colors.captionColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(entry.address, style = ClawTheme.type.rowCaption, color = caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (selected) {
-                      GatewayStatus(connection)
+                      GatewayStatus(connection, caption)
                     }
                   }
-                  if (selected) ClawIcon(ClawIcons.Check, contentDescription = null)
+                  if (selected) ClawIcon(ClawIcons.Check, contentDescription = null, tint = marker)
                 }
               }
               if (scrollControls) item(key = "manage") { manage() }
@@ -268,20 +277,21 @@ private fun GatewayPickerSheet(
 @Composable
 private fun GatewayStatus(
   connection: GatewayConnectionDisplay,
+  caption: Color,
 ) {
   Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
     Box(
       Modifier
         .size(6.dp)
         .clip(CircleShape)
-        .background(if (connection.isConnected) ClawTheme.colors.success else ClawTheme.colors.captionColor)
+        .background(if (connection.isConnected) ClawTheme.colors.success else caption)
         .clearAndSetSemantics {},
     )
     Text(
       gatewayStatusLabel(connection),
       modifier = Modifier.weight(1f, fill = false),
       style = ClawTheme.type.rowCaption,
-      color = ClawTheme.colors.captionColor,
+      color = caption,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )

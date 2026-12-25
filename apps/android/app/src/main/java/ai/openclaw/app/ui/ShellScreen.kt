@@ -37,6 +37,7 @@ import ai.openclaw.app.ui.design.ClawPrimaryButton
 import ai.openclaw.app.ui.design.ClawScaffold
 import ai.openclaw.app.ui.design.ClawSessionRow
 import ai.openclaw.app.ui.design.ClawSessionRowState
+import ai.openclaw.app.ui.design.ClawStatusDot
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ClawTopBar
 import ai.openclaw.app.ui.design.agentAvatarSource
@@ -44,6 +45,7 @@ import ai.openclaw.app.ui.design.captionColor
 import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.hairline
 import ai.openclaw.app.ui.design.rememberClawMotionSpec
+import ai.openclaw.app.ui.design.sessionRowNeedsDivider
 import ai.openclaw.app.ui.design.surfaceElevation
 import ai.openclaw.app.ui.design.tabularNumerals
 import ai.openclaw.app.ui.sessions.SessionTreeEntry
@@ -62,18 +64,23 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Surface
@@ -92,6 +99,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -124,6 +132,17 @@ internal enum class Tab {
 
 private const val overviewRecentSessionLimit = 50
 private const val overviewRecentSessionVisibleLimit = 5
+
+/** Overview, Threads and Settings all put their 56dp bar this far below the safe area. */
+internal val topLevelBarInset = 4.dp
+
+/** Leaves the bottom to the list itself, so its rows run under the gesture bar instead of being cut above it. */
+@Composable
+internal fun topLevelScreenInsets(): WindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+
+/** Lets the last row of such a list scroll clear of the gesture bar. */
+@Composable
+private fun topLevelListPadding(): PaddingValues = PaddingValues(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp)
 
 @Composable
 fun ShellScreen(
@@ -574,7 +593,7 @@ private fun OverviewScreen(
     viewModel.refreshExecApprovals()
   }
 
-  ClawScaffold(contentPadding = PaddingValues(0.dp)) {
+  ClawScaffold(contentPadding = PaddingValues(top = topLevelBarInset), contentWindowInsets = topLevelScreenInsets()) {
     Column {
       ClawTopBar(
         title = nativeString("Overview"),
@@ -594,7 +613,7 @@ private fun OverviewScreen(
           ClawFloatingIconButton(icon = ClawIcons.Search, contentDescription = nativeString("Search"), onClick = onOpenCommand)
         },
       )
-      LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
+      LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = topLevelListPadding()) {
         item {
           Row(
             modifier =
@@ -635,27 +654,29 @@ private fun OverviewScreen(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 28.dp),
           ) {
             workspaceRows.forEach { row ->
+              val online = row.settingsRoute == SettingsRoute.Gateway && isConnected
               ClawGroupedRow(
                 title = row.title,
                 icon = row.icon,
-                value = row.value,
+                value = row.value.takeUnless { online },
                 needsAttention = row.settingsRoute == SettingsRoute.Approvals && isConnected && pendingApprovalsCount > 0,
                 onClick = {
                   val route = row.settingsRoute
                   if (route != null) onOpenSettingsRoute(route) else onSelectTab(Tab.Files)
                 },
+                trailing = if (online) ({ OnlineStatus(row.value.orEmpty()) }) else null,
               )
             }
           }
         }
         item {
           Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp),
+            verticalAlignment = Alignment.Bottom,
           ) {
             Text(
               nativeString("Recent"),
-              modifier = Modifier.weight(1f).semantics { heading() },
+              modifier = Modifier.weight(1f).padding(bottom = 8.dp).semantics { heading() },
               style = ClawTheme.type.sectionQuiet,
               color = ClawTheme.colors.captionColor,
             )
@@ -665,34 +686,50 @@ private fun OverviewScreen(
                 Modifier
                   .clickable(role = Role.Button) { onSelectTab(Tab.Sessions) }
                   .heightIn(min = ClawTheme.spacing.touchTarget)
-                  .padding(horizontal = 8.dp, vertical = 14.dp),
+                  .padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 8.dp),
               style = ClawTheme.type.sectionQuiet,
               color = ClawTheme.colors.text,
             )
           }
-        }
-        if (visibleRecentRows.isEmpty()) {
-          item {
-            Text(
-              nativeString("No recent threads"),
-              modifier = Modifier.padding(horizontal = 20.dp),
-              style = ClawTheme.type.body,
-              color = ClawTheme.colors.captionColor,
-            )
+          ClawGroupedCard(modifier = Modifier.padding(horizontal = 16.dp).testTag("overview-recent")) {
+            // The card trims this much from its first child, where its own rows keep their divider.
+            Spacer(Modifier.height(1.dp))
+            if (visibleRecentRows.isEmpty()) {
+              Text(
+                nativeString("No recent threads"),
+                modifier = Modifier.padding(horizontal = ClawTheme.spacing.sm, vertical = 14.dp),
+                style = ClawTheme.type.body,
+                color = ClawTheme.colors.captionColor,
+              )
+            }
+            visibleRecentRows.forEachIndexed { index, row ->
+              key(row.key) {
+                ClawSessionRow(
+                  state = row.state,
+                  surface = ClawTheme.colors.surface,
+                  onClick = {
+                    viewModel.switchChatSession(row.key, row.ownerAgentId)
+                    onSelectTab(Tab.Chat)
+                  },
+                  showDivider = sessionRowNeedsDivider(row.state.selected, visibleRecentRows.getOrNull(index + 1)?.state?.selected),
+                  // With the row's own padding, titles line up with the icons in the card above.
+                  edgeInset = ClawTheme.spacing.xxxs,
+                )
+              }
+            }
           }
-        }
-        items(visibleRecentRows, key = { it.key }) { row ->
-          ClawSessionRow(
-            state = row.state,
-            surface = ClawTheme.colors.canvas,
-            onClick = {
-              viewModel.switchChatSession(row.key, row.ownerAgentId)
-              onSelectTab(Tab.Chat)
-            },
-          )
         }
       }
     }
+  }
+}
+
+@Composable
+private fun OnlineStatus(label: String) {
+  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    ClawStatusDot(ClawTheme.colors.success, modifier = Modifier.testTag("overview-gateway-online"))
+    Text(text = label, modifier = Modifier.weight(1f, fill = false), style = ClawTheme.type.body, color = ClawTheme.colors.captionColor)
+    ClawIcon(ClawIcons.ChevronRight, contentDescription = null, size = ClawTheme.spacing.iconChevron, tint = ClawTheme.colors.captionColor)
   }
 }
 
@@ -881,6 +918,7 @@ internal fun overviewWorkingCount(
   return workingKeys.size + if (activeSessionKey in workingKeys) 0 else pendingRunCount
 }
 
+/** Names only what is happening; an idle agent is simply online. */
 internal fun overviewAgentActivityText(
   isConnected: Boolean,
   pendingRunCount: Int,
@@ -888,6 +926,9 @@ internal fun overviewAgentActivityText(
 ): String =
   when {
     !isConnected -> nativeString("Gateway offline")
+    pendingRunCount == 0 && needsYou == 0 -> nativeString("Online")
+    pendingRunCount == 0 -> needsYouLabel(needsYou)
+    needsYou == 0 -> listOfNotNull(sidebarSessionActivityLabel(SidebarSessionActivity.Running), pendingRunCount.takeIf { it > 1 }).joinToString(" · ")
     needsYou == 1 -> nativeString("\$pendingRunCount working, 1 needs you", pendingRunCount)
     else -> nativeString("\$pendingRunCount working, \$needsYou need you", pendingRunCount, needsYou)
   }
@@ -1153,10 +1194,10 @@ private fun SettingsShellScreen(
       SettingsRow(SettingsRoute.About, subtitle = nativeText("Version and update")),
     )
 
-  ClawScaffold(contentPadding = PaddingValues(0.dp)) {
+  ClawScaffold(contentPadding = PaddingValues(top = topLevelBarInset), contentWindowInsets = topLevelScreenInsets()) {
     LazyColumn(
       modifier = Modifier.fillMaxSize(),
-      contentPadding = PaddingValues(bottom = ClawTheme.spacing.lg),
+      contentPadding = topLevelListPadding(),
       verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
       item {
@@ -1193,6 +1234,7 @@ private fun SettingsShellScreen(
             title = SettingsRoute.SystemAgent.title,
             subtitle = nativeText("Setup, status, and repair"),
             icon = SettingsRoute.SystemAgent.icon,
+            iconTint = ClawTheme.colors.accent,
             onClick = { onRouteChange(SettingsRoute.SystemAgent) },
           )
         }
@@ -1311,21 +1353,29 @@ private fun SettingsListRow(
   subtitle: NativeText? = null,
   needsAttention: Boolean = false,
   opensRoute: Boolean = true,
+  /** Colours the one icon that is a brand mark; every other settings icon stays neutral. */
+  iconTint: Color? = null,
   onClick: () -> Unit,
 ) {
   val localizedTitle = title.resolveNativeTextResource()
   val description = settingsRowDisclosureDescription(localizedTitle, opensRoute)
   val status = value?.resolveNativeTextResource()
-  ClawGroupedRow(
-    title = localizedTitle,
-    icon = icon,
-    modifier = Modifier.semantics { contentDescription = description },
-    value = status.takeUnless { needsAttention },
-    subtitle = subtitle?.resolveNativeTextResource() ?: status.takeIf { needsAttention },
-    needsAttention = needsAttention,
-    onClick = onClick,
-  )
+  Box(contentAlignment = Alignment.CenterStart) {
+    ClawGroupedRow(
+      title = localizedTitle,
+      // Grouped rows tint every icon alike, so a coloured one is drawn over the space theirs would take.
+      icon = if (iconTint == null) icon else blankIcon,
+      modifier = Modifier.semantics { contentDescription = description },
+      value = status.takeUnless { needsAttention },
+      subtitle = subtitle?.resolveNativeTextResource() ?: status.takeIf { needsAttention },
+      needsAttention = needsAttention,
+      onClick = onClick,
+    )
+    if (iconTint != null) ClawIcon(icon, contentDescription = null, modifier = Modifier.padding(start = ClawTheme.spacing.sm), tint = iconTint)
+  }
 }
+
+private val blankIcon: ImageVector by lazy { ImageVector.Builder("Blank", 24.dp, 24.dp, 24f, 24f).build() }
 
 internal fun settingsRowDisclosureDescription(
   localizedTitle: String,

@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -466,6 +467,30 @@ class SessionsLayoutAccessibilityTest : ThreadsScreenTestBase() {
     }
 
   @Test
+  @Config(sdk = [34], qualifiers = "w412dp-h915dp-mdpi")
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun aFolderMenuKeepsItsFullTargetOverATightHeading() {
+    var opened = 0
+    withThreads(onOpenChat = { opened++ }) { _, model, runtime ->
+      rosterPublisher(model, runtime)(
+        """{"key":"agent:main:node-screenshot","agentId":"main","label":"Filed chat","updatedAt":3,"category":"Work"},
+          {"key":"agent:main:second","agentId":"main","label":"Second chat","updatedAt":2,"category":"Work"},
+          {"key":"agent:main:third","agentId":"main","label":"Third chat","updatedAt":1,"status":"running","hasActiveRun":true}""",
+      )
+      composeRule.waitForIdle()
+      val menu = composeRule.onNodeWithContentDescription("Folder actions: Work").assertIsDisplayed()
+      val target = menu.fetchSemanticsNode().touchBoundsInRoot
+      assertTrue("The menu target is $target", target.width >= 48f && target.height >= 48f)
+      val row = composeRule.onNode(hasText("Filed chat") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+      assertTrue("The heading stays tighter than its menu", row.top < target.bottom)
+      // The strip where the two meet belongs to the menu, not to the chat under it.
+      composeRule.onRoot().performTouchInput { click(Offset(target.center.x, (row.top + target.bottom) / 2)) }
+      composeRule.onNodeWithText("New chat in folder").assertIsDisplayed()
+      composeRule.runOnIdle { assertEquals(0, opened) }
+    }
+  }
+
+  @Test
   fun aThreadKeyedSearchCoexistsWithTheSearchField() =
     withThreads { _, model, runtime ->
       rosterPublisher(model, runtime)(
@@ -514,7 +539,12 @@ class SessionsLayoutAccessibilityTest : ThreadsScreenTestBase() {
 
       composeRule.onNode(hasText("Touched chat") and hasClickAction()).performTouchInput { cancel() }
       composeRule.onNodeWithText("Needs you").assertIsDisplayed()
-      for ((label, update) in listOf("Starting chat" to "Working", "Failing chat" to "Failed", "Asking chat" to "Waiting for answer")) {
+      // Plain work only adds a spinner; a failure and a question each say why on a second line.
+      composeRule
+        .onNode(hasText("Starting chat") and hasClickAction())
+        .assertIsDisplayed()
+        .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working"))
+      for ((label, update) in listOf("Failing chat" to "Failed", "Asking chat" to "Waiting for answer")) {
         composeRule.onNode(hasText(label) and hasText(update) and hasClickAction()).assertIsDisplayed()
         assertTrue("$label gains its second line on release", bounds(label).height > shown.first().height)
       }

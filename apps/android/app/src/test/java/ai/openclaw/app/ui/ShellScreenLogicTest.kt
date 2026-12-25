@@ -666,7 +666,11 @@ class ShellScreenLogicTest {
   @Test
   fun overviewAgentActivityTextUsesRealRuntimeCounts() {
     assertEquals("2 working, 1 needs you", overviewAgentActivityText(isConnected = true, pendingRunCount = 2, needsYou = 1))
-    assertEquals("0 working, 3 need you", overviewAgentActivityText(isConnected = true, pendingRunCount = 0, needsYou = 3))
+    // A side with nothing to report is left out instead of being counted as zero.
+    assertEquals("Needs you: 3", overviewAgentActivityText(isConnected = true, pendingRunCount = 0, needsYou = 3))
+    assertEquals("Working", overviewAgentActivityText(isConnected = true, pendingRunCount = 1, needsYou = 0))
+    assertEquals("Working · 2", overviewAgentActivityText(isConnected = true, pendingRunCount = 2, needsYou = 0))
+    assertEquals("Online", overviewAgentActivityText(isConnected = true, pendingRunCount = 0, needsYou = 0))
     assertEquals("Gateway offline", overviewAgentActivityText(isConnected = false, pendingRunCount = 2, needsYou = 3))
   }
 

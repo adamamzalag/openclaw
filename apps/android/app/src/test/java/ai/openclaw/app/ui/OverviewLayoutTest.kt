@@ -146,7 +146,7 @@ class OverviewLayoutTest {
     composeRule.onNodeWithContentDescription("Show Sidebar").assertHasClickAction()
     composeRule.onNodeWithContentDescription("Search").assertHasClickAction()
     val inOverview = hasAnyAncestor(hasScrollToIndexAction())
-    composeRule.onNode(inOverview and hasText("Molty") and hasText("1 working, 0 need you")).assertIsDisplayed().assertHasClickAction()
+    composeRule.onNode(inOverview and hasText("Molty") and hasText("Working")).assertIsDisplayed().assertHasClickAction()
     val rows =
       listOf("Approvals", "Gateway", "Nodes", "Automations", "Files").map { label ->
         val row = composeRule.onNode(inOverview and hasText(label) and hasClickAction()).assertIsDisplayed().fetchSemanticsNode()
@@ -158,11 +158,18 @@ class OverviewLayoutTest {
       assertEquals(before.left, after.left, 1f)
       assertTrue("Workspace rows must stack", after.top >= before.bottom)
     }
+    val online =
+      composeRule
+        .onNodeWithTag("overview-gateway-online", useUnmergedTree = true)
+        .assertIsDisplayed()
+        .fetchSemanticsNode()
+        .boundsInRoot
+    assertTrue("A connected Gateway shows its dot on its own row", online.center.y in rows[1].top..rows[1].bottom)
     capture("status-list")
     composeRule.onNodeWithText("All threads").assertHasClickAction()
     val title = AndroidScreenshotFixture.primarySessionTitle
     composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(title))
-    val thread = composeRule.onNode(inOverview and hasText(title) and hasClickAction()).performScrollTo().assertIsDisplayed()
+    val thread = composeRule.onNode(inOverview and hasText(title) and hasClickAction() and hasAnyAncestor(hasTestTag("overview-recent"))).performScrollTo().assertIsDisplayed()
     capture("recent-threads")
     thread.performClick()
     composeRule.onNodeWithTag("chat-composer-surface").assertIsDisplayed()
@@ -192,7 +199,7 @@ class OverviewLayoutTest {
     assertTrue(bounds.first().right <= bounds.last().left)
     assertEquals(bounds.first().top, bounds.last().top, 1f)
     capture("narrow-double-text")
-    for (label in actions + listOf("1 working, 0 need you", "Approvals", "Gateway", "Online", "Nodes", "1 online", "Automations", "Files", "All threads")) {
+    for (label in actions + listOf("Working", "Approvals", "Gateway", "Online", "Nodes", "1 online", "Automations", "Files", "All threads")) {
       composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
       composeRule.onNodeWithText(label, useUnmergedTree = true).assertCompleteText(label)
     }
@@ -335,6 +342,7 @@ class OverviewLayoutTest {
           }
 
           "Offline" -> {
+            composeRule.onNodeWithTag("overview-gateway-online", useUnmergedTree = true).assertExists()
             runtime.disconnect()
           }
         }
@@ -348,6 +356,7 @@ class OverviewLayoutTest {
         capture("status-" + label.replace(' ', '-') + if (dark) "-dark" else "-light")
       }
     }
+    composeRule.onNodeWithTag("overview-gateway-online", useUnmergedTree = true).assertDoesNotExist()
     composeRule.onNode(hasText("Gateway") and hasText("Offline")).performClick()
     composeRule.onAllNodesWithText("Gateway")[0].assertIsDisplayed()
     composeRule.onNodeWithContentDescription("Back").performClick()

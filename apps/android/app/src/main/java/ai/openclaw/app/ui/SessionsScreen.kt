@@ -12,7 +12,6 @@ import ai.openclaw.app.chat.mergeSessionRosterPages
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawActionSheet
 import ai.openclaw.app.ui.design.ClawCircleIconButton
-import ai.openclaw.app.ui.design.ClawDisabledAlpha
 import ai.openclaw.app.ui.design.ClawEmptyState
 import ai.openclaw.app.ui.design.ClawFloatingIconButton
 import ai.openclaw.app.ui.design.ClawFloatingPill
@@ -33,17 +32,16 @@ import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ClawTopBar
 import ai.openclaw.app.ui.design.ClawTopBarTitleAlignment
 import ai.openclaw.app.ui.design.captionColorOn
-import ai.openclaw.app.ui.design.clawFloatingSurface
 import ai.openclaw.app.ui.design.fill
-import ai.openclaw.app.ui.design.hairlineStrong
 import ai.openclaw.app.ui.design.isDark
 import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawSheetRequests
 import ai.openclaw.app.ui.design.rowBackground
 import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.design.sessionColorNames
-import ai.openclaw.app.ui.design.sessionColorStripe
+import ai.openclaw.app.ui.design.sessionRowNeedsDivider
 import ai.openclaw.app.ui.sessions.SessionFilterButton
+import ai.openclaw.app.ui.sessions.SessionFolderActions
 import ai.openclaw.app.ui.sessions.SessionFolderMenu
 import ai.openclaw.app.ui.sessions.SessionTreeEntry
 import ai.openclaw.app.ui.sessions.SessionTreeSection
@@ -56,10 +54,9 @@ import ai.openclaw.app.ui.sessions.sessionStatusLabel
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,15 +65,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -105,7 +107,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -114,6 +115,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -129,6 +131,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -306,7 +309,7 @@ internal fun SessionsScreen(
   }
 
   var dockHeight by remember { mutableIntStateOf(0) }
-  ClawScaffold(contentPadding = PaddingValues(0.dp)) {
+  ClawScaffold(contentPadding = PaddingValues(top = topLevelBarInset), contentWindowInsets = topLevelScreenInsets()) {
     Column(Modifier.fillMaxSize()) {
       ClawTopBar(
         title = nativeString("Threads"),
@@ -390,8 +393,8 @@ internal fun SessionsScreen(
                   while (true) touchingList = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
                 }
               },
-            // The dock floats over the list, so the last row can always scroll clear of it.
-            contentPadding = PaddingValues(bottom = dockSpace + 20.dp),
+            // The dock floats over the list and already covers the navigation inset, so the last row can always scroll clear of both.
+            contentPadding = PaddingValues(bottom = dockSpace + ClawTheme.spacing.sm),
           ) {
             // Keeps a list at rest pinned to its top; otherwise the first row holds its place and "Needs you" arrives above the screen.
             item(key = "top") { Spacer(Modifier.height(ClawTheme.spacing.xxxs)) }
@@ -466,26 +469,32 @@ internal fun SessionsScreen(
                   item(key = "section:${section.isCategory}:$title") {
                     val headerMotion = Modifier.animateItem(fadeInSpec = rowFade, placementSpec = rowPlacement, fadeOutSpec = rowFade)
                     if (section.isCategory) {
-                      Column(headerMotion.padding(start = threadTextInset, end = ClawTheme.spacing.xxxs)) {
+                      // Above the next row, so the part of the menu button that reaches into it still opens the menu.
+                      Column(headerMotion.zIndex(1f).padding(start = threadTextInset, end = ClawTheme.spacing.xxxs)) {
                         if (shown.localFolders && section === firstFolder) {
                           ThreadListNote(nativeString("Folders on this device"), Modifier.padding(top = ClawTheme.spacing.xs), inset = 0.dp)
                         }
-                        SessionFolderMenu(title, folders, showTitle = true)
+                        ThreadFolderHeading(title, folders)
                       }
                     } else {
                       Text(
                         text = title,
                         style = ClawTheme.type.sectionQuiet,
                         color = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas),
-                        modifier = headerMotion.padding(start = threadTextInset, end = threadTextInset, top = 14.dp, bottom = ClawTheme.spacing.xxxs).semantics { heading() },
+                        modifier = headerMotion.padding(start = threadTextInset, end = threadTextInset, top = ClawTheme.spacing.sm, bottom = ClawTheme.spacing.xxxs).semantics { heading() },
                       )
                     }
                   }
                 }
-                items(section.entries, key = { "session:${it.session.key}" }) { treeEntry ->
+                itemsIndexed(section.entries, key = { _, entry -> "session:${entry.session.key}" }) { index, treeEntry ->
                   val session = treeEntry.session
                   SessionRow(
                     entry = treeEntry,
+                    showDivider =
+                      sessionRowNeedsDivider(
+                        selected = session.key == shown.currentSessionKey,
+                        nextSelected = section.entries.getOrNull(index + 1)?.let { it.session.key == shown.currentSessionKey },
+                      ),
                     modifier = Modifier.animateItem(fadeInSpec = rowFade, placementSpec = rowPlacement, fadeOutSpec = rowFade),
                     onCommitHaptic = haptics::commit,
                     currentSessionKey = shown.currentSessionKey,
@@ -601,6 +610,7 @@ private fun SessionRow(
   modifier: Modifier,
   onCommitHaptic: () -> Unit,
   entry: SessionTreeEntry,
+  showDivider: Boolean,
   currentSessionKey: String,
   filter: SessionFilter,
   nowMs: Long,
@@ -709,8 +719,9 @@ private fun SessionRow(
       longClickLabel = nativeString("Chat actions"),
       accessibilityActions = actions.flatten().filter { it.enabled }.map { ClawRowAction(it.label, it.onAction) },
       startInset = if (entry.hasChildren) indent + threadIndent else indent,
+      stripeColor = colors.sessionColor(session.color),
+      showDivider = showDivider,
     )
-    Box(Modifier.matchParentSize().padding(start = ClawTheme.spacing.xs + indent).sessionColorStripe(colors.sessionColor(session.color)))
     if (entry.hasChildren) {
       Box(
         modifier =
@@ -845,12 +856,44 @@ internal fun sessionRowState(
     time = if (wake != null) null else (session.lastActivityAt ?: session.updatedAtMs)?.let { relativeSessionTime(it, nowMs) } ?: nativeString("now"),
     selected = session.key == currentSessionKey,
     working = working?.let(::line),
+    plainWorking = working == nativeString("Working") && wake == null,
     attention = attention?.let(::line),
     failure = failure?.let(::line),
     channel = wake ?: quiet,
     unread = nativeString("Unread").takeIf { session.unread == true || hidden.hasUnread },
     containsCurrent = containsCurrent,
   )
+}
+
+/** A folder's name in the plain heading's rhythm. The menu keeps its full target by reaching past the heading, not by growing it. */
+@Composable
+private fun ThreadFolderHeading(
+  name: String,
+  folders: SessionFolderActions,
+) {
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(
+      text = name,
+      style = ClawTheme.type.sectionQuiet,
+      color = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas),
+      modifier =
+        Modifier
+          .weight(1f)
+          .combinedClickable(
+            onClick = { folders.openMenu(name, false) },
+            onLongClick = { folders.openMenu(name, true) },
+          ).semantics { heading() }
+          .padding(top = ClawTheme.spacing.sm, bottom = ClawTheme.spacing.xxxs),
+    )
+    Box(
+      Modifier.layout { measurable, constraints ->
+        val button = measurable.measure(constraints.copy(minHeight = 0))
+        // Centred on the name, which sits below the heading's middle by half its uneven padding.
+        val shift = ((ClawTheme.spacing.sm - ClawTheme.spacing.xxxs) / 2).roundToPx()
+        layout(button.width, 0) { button.place(0, shift - button.height / 2) }
+      },
+    ) { SessionFolderMenu(name, folders) }
+  }
 }
 
 @Composable
@@ -935,41 +978,24 @@ private fun NewChatDock(
   modifier: Modifier = Modifier,
 ) {
   val colors = ClawTheme.colors
-  val interactionSource = remember { MutableInteractionSource() }
-  val shape = RoundedCornerShape(percent = 50)
+  val fade = with(LocalDensity.current) { 56.dp.toPx() }
   Box(
     modifier =
       modifier
         .fillMaxWidth()
-        .background(Brush.verticalGradient(0f to colors.canvas.copy(alpha = 0f), 0.66f to colors.canvas))
+        .background(Brush.verticalGradient(0f to colors.canvas.copy(alpha = 0f), 1f to colors.canvas, endY = fade))
+        // The keyboard too: a search in this list keeps New chat above it.
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
         .padding(start = ClawTheme.spacing.sm, top = ClawTheme.spacing.lg, end = ClawTheme.spacing.sm, bottom = ClawTheme.spacing.xs),
     contentAlignment = Alignment.CenterEnd,
   ) {
-    Box(
-      modifier =
-        Modifier
-          .testTag("threads-new-chat")
-          .heightIn(min = ClawTheme.spacing.touchTarget)
-          .clickable(interactionSource = interactionSource, indication = null, enabled = !creating, role = Role.Button, onClick = onNewChat)
-          .semantics { if (creating) stateDescription = nativeString("Loading") },
-      contentAlignment = Alignment.Center,
-    ) {
-      Row(
-        modifier =
-          Modifier
-            .heightIn(min = ClawTheme.spacing.dock)
-            .clawFloatingSurface(shape, elevation = if (colors.isDark) 2.dp else 4.dp, line = colors.hairlineStrong)
-            .clip(shape)
-            .indication(interactionSource, LocalIndication.current)
-            .alpha(if (creating) ClawDisabledAlpha else 1f)
-            .padding(start = 14.dp, end = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
-      ) {
-        ClawIcon(ClawIcons.Plus, contentDescription = null, tint = colors.text)
-        Text(nativeString("New chat"), style = ClawTheme.type.label, color = colors.text)
-      }
-    }
+    NewChatButton(
+      label = nativeString("New chat"),
+      creating = creating,
+      onClick = onNewChat,
+      modifier = Modifier.testTag("threads-new-chat").semantics { if (creating) stateDescription = nativeString("Loading") },
+      elevation = if (colors.isDark) 2.dp else 4.dp,
+    )
   }
 }
 

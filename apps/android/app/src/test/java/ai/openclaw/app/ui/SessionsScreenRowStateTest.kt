@@ -29,10 +29,12 @@ class SessionsScreenRowStateTest {
   @Test
   fun secondLineSaysWhyAThreadStandsOut() {
     val live = session().copy(status = "running", hasActiveRun = true)
-    assertEquals("Working", state(live).detail)
+    // The spinner already shows plain work, so it is announced rather than written out.
+    assertEquals(null to "Working", state(live).detail to state(live).unseenStatus)
+    assertEquals(ClawSessionSlot.Working, state(live).slot)
     assertEquals("Waiting for a concurrency slot", state(live.copy(status = "queued")).detail)
     assertEquals("Running tests", state(live.copy(agentStatus = ChatSessionAgentStatus("Running tests", expiresAt = now + 1))).detail)
-    assertEquals("Working", state(live.copy(agentStatus = ChatSessionAgentStatus("Running tests", expiresAt = now))).detail)
+    assertNull(state(live.copy(agentStatus = ChatSessionAgentStatus("Running tests", expiresAt = now))).detail)
 
     val approval = state(live, attentionStatus = "Needs approval")
     assertEquals("Needs approval", approval.detail)

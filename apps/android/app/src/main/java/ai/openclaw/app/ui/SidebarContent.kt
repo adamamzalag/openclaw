@@ -31,6 +31,7 @@ import ai.openclaw.app.ui.design.ClawSheetContainer
 import ai.openclaw.app.ui.design.ClawStatusDot
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ProviderBrandIcon
+import ai.openclaw.app.ui.design.accentInkOn
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.hairlineOn
@@ -39,6 +40,10 @@ import ai.openclaw.app.ui.design.isDark
 import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawSheetController
 import ai.openclaw.app.ui.design.rowBackground
+import ai.openclaw.app.ui.design.selection
+import ai.openclaw.app.ui.design.selectionMarkerOn
+import ai.openclaw.app.ui.design.sessionColorStripe
+import ai.openclaw.app.ui.design.sessionRowNeedsDivider
 import ai.openclaw.app.ui.design.tabularNumerals
 import ai.openclaw.app.ui.sessions.SessionFilterButton
 import ai.openclaw.app.ui.sessions.SessionFolderMenu
@@ -105,7 +110,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -115,8 +122,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -364,20 +371,30 @@ internal data class SidebarPalette(
   val text: Color,
   val muted: Color,
   private val selectedMuted: Color,
+  /** The bar on a selected row's leading edge, and the spinner. */
+  val selectionMarker: Color,
+  private val selectedInk: Color,
   val hairline: Color,
 ) {
   fun caption(selected: Boolean): Color = if (selected) selectedMuted else muted
+
+  fun icon(selected: Boolean): Color = if (selected) selectedInk else muted
 }
 
 internal fun sidebarPalette(colors: ClawColors): SidebarPalette {
   val surface = if (colors.isDark) colors.surface else colors.canvas
+  val selected = colors.rowBackground(surface, selected = true)
+  val chip = colors.fill.compositeOver(surface)
+  val selectedChip = colors.fill.compositeOver(selected)
   return SidebarPalette(
     background = surface,
     elevated = colors.surfaceRaised,
-    selection = colors.fill,
+    selection = colors.selection,
     text = colors.text,
     muted = colors.captionColorOn(surface),
-    selectedMuted = colors.captionColorOn(colors.rowBackground(surface, selected = true)),
+    selectedMuted = colors.captionColorOn(selected),
+    selectionMarker = colors.selectionMarkerOn(listOf(surface, selected, chip, selectedChip)),
+    selectedInk = colors.accentInkOn(selected),
     hairline = colors.hairlineOn(surface),
   )
 }
@@ -385,7 +402,15 @@ internal fun sidebarPalette(colors: ClawColors): SidebarPalette {
 internal fun Modifier.sidebarSelection(
   current: Boolean,
   palette: SidebarPalette,
-): Modifier = if (current) clip(RoundedCornerShape(ClawTheme.radii.rowHighlight)).background(palette.selection).semantics { selected = true } else this
+): Modifier =
+  if (current) {
+    clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
+      .background(palette.selection)
+      .sessionColorStripe(palette.selectionMarker)
+      .semantics { selected = true }
+  } else {
+    this
+  }
 
 @Composable
 internal fun OpenClawSidebar(
@@ -644,6 +669,30 @@ internal fun OpenClawSidebar(
     )
   }
 
+  fun childrenOf(
+    session: ChatSessionEntry,
+    nested: Boolean,
+  ): List<ChatSessionEntry> = if (nested) recentPresentation.childrenByParent[session.key].orEmpty() else emptyList()
+
+  fun childrenShown(
+    session: ChatSessionEntry,
+    nested: Boolean,
+  ): Boolean =
+    childrenOf(session, nested).isNotEmpty() &&
+      recentPresentation.childrenExpanded(session.key, activeSessionKey, expandedParentKeys, collapsedParentKeys)
+
+  /** A folded parent stands in for the open chat it hides. */
+  fun rowSelected(
+    session: ChatSessionEntry,
+    nested: Boolean,
+    selectedKey: String?,
+  ): Boolean =
+    session.key == selectedKey ||
+      (
+        selectedKey != null && childrenOf(session, nested).isNotEmpty() && !childrenShown(session, nested) &&
+          recentPresentation.descendantsOf(session.key).any { it.key == selectedKey }
+      )
+
   @Composable
   fun SessionNode(
     session: ChatSessionEntry,
@@ -654,21 +703,21 @@ internal fun OpenClawSidebar(
     /** The section, then each parent, this occurrence is drawn under. */
     anchorScope: String,
     underPinned: Boolean,
+    /** Whether the row after this one and its children is selected; null when they end the section. */
+    nextSelected: Boolean?,
   ) {
     // One session can be listed in several sections; only the tapped occurrence may open its menu.
     val anchor = "$anchorScope:${session.key}"
-    val children = if (nested) recentPresentation.childrenByParent[session.key].orEmpty() else emptyList()
-    val expanded =
-      children.isNotEmpty() &&
-        recentPresentation.childrenExpanded(session.key, activeSessionKey, expandedParentKeys, collapsedParentKeys)
+    val children = childrenOf(session, nested)
+    val expanded = childrenShown(session, nested)
+    val selected = rowSelected(session, nested, selectedKey)
     // Flat search rows stand alone; only a disclosure may carry hidden children's requests.
     val attentionRows = if (nested) recentPresentation.attentionRows(session, expanded) else listOf(session)
     SidebarSessionRow(
       session = session,
       attention = attentionFor(attentionRows.map { sidebarAttentionSessionKey(it.key, it.ownerAgentId ?: selectedAgentId ?: defaultAgentId) }),
-      selected =
-        session.key == selectedKey ||
-          (!expanded && children.isNotEmpty() && selectedKey != null && recentPresentation.descendantsOf(session.key).any { it.key == selectedKey }),
+      selected = selected,
+      showDivider = sessionRowNeedsDivider(selected, if (expanded) rowSelected(children.first(), nested = true, selectedKey) else nextSelected),
       palette = palette,
       nowMs = rowTimeNowMs,
       showPin = session.pinned == true && !underPinned,
@@ -706,9 +755,20 @@ internal fun OpenClawSidebar(
     )
     // Child rows are reached through their parent; pinning by drag stays a top-level gesture.
     ClawExpandable(expanded, animationsEnabled) {
-      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        children.forEach { child ->
-          key(child.key) { SessionNode(child, depth + 1, dragSource = null, nested = true, selectedKey = selectedKey, anchorScope = anchor, underPinned = underPinned) }
+      Column {
+        children.forEachIndexed { index, child ->
+          key(child.key) {
+            SessionNode(
+              child,
+              depth + 1,
+              dragSource = null,
+              nested = true,
+              selectedKey = selectedKey,
+              anchorScope = anchor,
+              underPinned = underPinned,
+              nextSelected = children.getOrNull(index + 1)?.let { rowSelected(it, nested = true, selectedKey) } ?: nextSelected,
+            )
+          }
         }
       }
     }
@@ -722,9 +782,20 @@ internal fun OpenClawSidebar(
     nested: Boolean = true,
     selectedKey: String? = selectedSessionKey,
   ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      entries.forEach { session ->
-        key(session.key) { SessionNode(session, depth = 0, dragSource = dragSource, nested = nested, selectedKey = selectedKey, anchorScope = section, underPinned = dragSource == SidebarSessionDragSource.Pinned) }
+    Column {
+      entries.forEachIndexed { index, session ->
+        key(session.key) {
+          SessionNode(
+            session,
+            depth = 0,
+            dragSource = dragSource,
+            nested = nested,
+            selectedKey = selectedKey,
+            anchorScope = section,
+            underPinned = dragSource == SidebarSessionDragSource.Pinned,
+            nextSelected = entries.getOrNull(index + 1)?.let { rowSelected(it, nested, selectedKey) },
+          )
+        }
       }
     }
   }
@@ -769,7 +840,7 @@ internal fun OpenClawSidebar(
             nativeString("No recent sessions"),
             style = ClawTheme.type.rowCaption.tabularNumerals(),
             color = palette.muted,
-            modifier = Modifier.padding(horizontal = 40.dp, vertical = 10.dp),
+            modifier = Modifier.padding(start = sidebarLabelInset, end = ClawTheme.spacing.xs, top = 10.dp, bottom = 10.dp),
           )
         }
 
@@ -821,12 +892,11 @@ internal fun OpenClawSidebar(
         expanded = foldersExpanded,
         palette = palette,
         selected = !foldersExpanded && selectedCatalogEntry != null,
-        modifier = Modifier.padding(top = ClawTheme.spacing.xxs),
         onClick = { foldersExpanded = !foldersExpanded },
         trailingContent = create,
       )
     } else {
-      Row(modifier = Modifier.fillMaxWidth().padding(top = ClawTheme.spacing.xxs), verticalAlignment = Alignment.CenterVertically) {
+      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         SidebarSectionTitle(label, palette, Modifier.weight(1f))
         create()
       }
@@ -914,7 +984,7 @@ internal fun OpenClawSidebar(
         .fillMaxSize()
         .background(palette.background)
         .windowInsetsPadding(WindowInsets.safeDrawing)
-        .padding(horizontal = ClawTheme.spacing.xxs),
+        .padding(start = sidebarSidePadding, end = sidebarSidePadding, top = ClawTheme.spacing.xxs),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -1058,6 +1128,10 @@ internal fun OpenClawSidebar(
               onDragActiveChange = onDragActiveChange,
             )
           }
+          HorizontalDivider(
+            modifier = Modifier.padding(vertical = ClawTheme.spacing.xxxs).bleed(sidebarSidePadding).testTag("sidebar-pages-divider"),
+            color = palette.hairline,
+          )
           if (!recentFirst) FoldersHeading()
           if (searchResults.isEmpty() && !layoutApplies) {
             // An unfinished archive may still hold matches; its own row below continues the search.
@@ -1086,7 +1160,6 @@ internal fun OpenClawSidebar(
                 hiddenActivity = if (pinnedExpanded) null else recentPresentation.collapsedSectionChildActivity(pinnedSessions),
                 onClick = { pinnedExpanded = !pinnedExpanded },
                 selected = !pinnedExpanded && containsSelection(pinnedSessions),
-                modifier = Modifier.padding(top = ClawTheme.spacing.xxs),
               )
               ClawExpandable(pinnedExpanded, animationsEnabled) {
                 pinHint?.let { SidebarCatalogStatus(it, palette) }
@@ -1231,6 +1304,19 @@ internal fun OpenClawSidebar(
   }
 }
 
+private val sidebarSidePadding = 12.dp
+
+/** Where page and section labels start: the row's padding, its icon and the gap after it. */
+private val sidebarLabelInset = 44.dp
+
+/** Widens a child past its parent's side padding, so a rule can span the whole panel. */
+private fun Modifier.bleed(side: Dp): Modifier =
+  layout { measurable, constraints ->
+    val extra = side.roundToPx()
+    val placeable = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + extra * 2, maxWidth = constraints.maxWidth + extra * 2))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-extra, 0) }
+  }
+
 /** Discloses the pages without their own row. Selected only while it hides the page that is open. */
 @Composable
 private fun SidebarMorePagesRow(
@@ -1251,6 +1337,7 @@ private fun SidebarMorePagesRow(
         .heightIn(min = ClawTheme.spacing.row)
         .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
         .background(if (selected) palette.selection else Color.Transparent)
+        .sessionColorStripe(palette.selectionMarker.takeIf { selected })
         .clickable(role = Role.Button, onClick = onToggleExpanded)
         .semantics {
           this.selected = selected
@@ -1261,7 +1348,7 @@ private fun SidebarMorePagesRow(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
   ) {
-    ClawIcon(ClawIcons.MoreHorizontal, contentDescription = null, tint = palette.muted)
+    ClawIcon(ClawIcons.MoreHorizontal, contentDescription = null, tint = palette.icon(selected))
     Text(
       text = nativeString("More…"),
       style = ClawTheme.type.row,
@@ -1418,45 +1505,17 @@ private fun SidebarFooter(
   onNewChat: () -> Unit,
   gatewayControl: @Composable () -> Unit,
 ) {
-  val interactions = remember { MutableInteractionSource() }
-  val colors = ClawTheme.colors
   val label = nativeString("New chat")
-  val labelStyle = ClawTheme.type.label.copy(fontSize = 15.sp)
-  val width = rememberTextMeasurer().measure(label, labelStyle, softWrap = false).size.width
-
-  @Composable
-  fun NewChatButton(modifier: Modifier) {
-    Box(
-      modifier =
-        modifier
-          .heightIn(min = ClawTheme.spacing.touchTarget)
-          .testTag("sidebar-new-chat")
-          .clickable(interactionSource = interactions, indication = null, enabled = !creating, role = Role.Button, onClick = onNewChat)
-          .semantics { if (creating) stateDescription = nativeString("Loading") },
-      contentAlignment = Alignment.Center,
-    ) {
-      Row(
-        modifier =
-          Modifier
-            .heightIn(min = ClawTheme.spacing.dock)
-            .clip(CircleShape)
-            .background(colors.fill)
-            .border(1.dp, colors.hairlineStrongOn(palette.background), CircleShape)
-            .indication(interactions, LocalIndication.current)
-            .padding(start = 14.dp, end = 18.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        if (creating) {
-          CircularProgressIndicator(modifier = Modifier.size(20.dp), color = palette.text, strokeWidth = 1.67.dp, trackColor = Color.Transparent)
-        } else {
-          ClawIcon(ClawIcons.Plus, null, tint = palette.text)
-        }
-        Text(label, style = labelStyle, color = palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-      }
-    }
+  val width = rememberTextMeasurer().measure(label, ClawTheme.type.label, softWrap = false).size.width
+  val newChat: @Composable (Modifier) -> Unit = { modifier ->
+    NewChatButton(
+      label = label,
+      creating = creating,
+      onClick = onNewChat,
+      modifier = modifier.testTag("sidebar-new-chat").semantics { if (creating) stateDescription = nativeString("Loading") },
+    )
   }
-  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp)) {
+  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = ClawTheme.spacing.xxxs, vertical = ClawTheme.spacing.xs)) {
     val inline = width + with(LocalDensity.current) { (ClawTheme.spacing.touchTarget * 2 + 68.dp).roundToPx() } <= constraints.maxWidth
     Column {
       Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1464,10 +1523,10 @@ private fun SidebarFooter(
         gatewayControl()
         if (inline) {
           Spacer(Modifier.weight(1f))
-          NewChatButton(Modifier)
+          newChat(Modifier)
         }
       }
-      if (!inline) NewChatButton(Modifier.align(Alignment.End))
+      if (!inline) newChat(Modifier.align(Alignment.End))
     }
   }
 }
@@ -1607,13 +1666,14 @@ private fun SidebarSessionCatalog(
               if (!expanded) attentionFor(workspace.sessions.mapNotNull { it.sessionKey })?.let { SidebarAttentionIndicator(it, palette) }
             }
             ClawExpandable(expanded, animationsEnabled) {
-              workspace.sessions.forEach { session ->
+              workspace.sessions.forEachIndexed { index, session ->
                 val liveSession = session.sessionKey?.let(liveSessionsByKey::get)
                 SidebarCatalogSessionRow(
                   session = session,
                   attention = session.sessionKey?.let { attentionFor(listOf(sidebarAttentionSessionKey(it, session.agentId ?: state.agentId))) },
                   liveSession = liveSession,
                   selected = session == selectedEntry,
+                  showDivider = sessionRowNeedsDivider(session == selectedEntry, workspace.sessions.getOrNull(index + 1)?.let { it == selectedEntry }),
                   continuing = state.continuingEntryId == session.locatorId,
                   selectionEnabled = state.continuingEntryId == null,
                   palette = palette,
@@ -1657,6 +1717,7 @@ private fun SidebarCatalogSessionRow(
   attention: SidebarAttention?,
   liveSession: ChatSessionEntry?,
   selected: Boolean,
+  showDivider: Boolean,
   continuing: Boolean,
   selectionEnabled: Boolean,
   palette: SidebarPalette,
@@ -1710,6 +1771,7 @@ private fun SidebarCatalogSessionRow(
     onDragActiveChange = onDragActiveChange,
     contentPadding = sidebarSessionRowPadding(start = 24.dp),
     actions = actions,
+    showDivider = showDivider,
   ) {
     SidebarSessionContent(row, palette, activity, attention, pinned, enabled)
   }
@@ -1722,7 +1784,7 @@ private fun SidebarCatalogStatus(
   progress: Boolean = false,
 ) {
   Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 10.dp),
+    modifier = Modifier.fillMaxWidth().padding(start = sidebarLabelInset, end = ClawTheme.spacing.xs, top = 10.dp, bottom = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
