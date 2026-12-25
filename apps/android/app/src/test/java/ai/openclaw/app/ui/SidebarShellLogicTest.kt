@@ -6,6 +6,7 @@ import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.ui.design.accentInkOn
 import ai.openclaw.app.ui.design.clawColorsForTheme
 import ai.openclaw.app.ui.design.contrastRatio
+import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.rowBackground
 import ai.openclaw.app.ui.design.selection
 import ai.openclaw.app.ui.design.selectionMarker
@@ -19,6 +20,7 @@ import ai.openclaw.app.ui.sidebar.sidebarRecentSessions
 import ai.openclaw.app.ui.sidebar.sidebarSectionWindow
 import ai.openclaw.app.ui.sidebar.sidebarSessionPresentation
 import ai.openclaw.app.ui.sidebar.withDescendants
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -43,10 +45,23 @@ class SidebarShellLogicTest {
         assertEquals(if (dark) colors.surface else colors.canvas, palette.background)
         assertEquals(colors.surfaceRaised, palette.elevated)
         assertEquals(colors.selection, palette.selection)
-        assertEquals(colors.selectionMarker, palette.selectionMarker)
+        val selected = colors.rowBackground(palette.background, selected = true)
+        val markerBackgrounds =
+          listOf(
+            palette.background,
+            selected,
+            colors.fill.compositeOver(palette.background),
+            colors.fill.compositeOver(selected),
+          )
+        for (bg in markerBackgrounds) {
+          val markerRatio = contrastRatio(palette.selectionMarker, bg)
+          assertTrue("$family dark=$dark marker contrast: $markerRatio", markerRatio >= 3f)
+        }
+        if (markerBackgrounds.all { contrastRatio(colors.selectionMarker, it) >= 3f }) {
+          assertEquals(colors.selectionMarker, palette.selectionMarker)
+        }
         assertEquals(colors.text, palette.text)
         assertTrue(contrastRatio(palette.muted, palette.background) >= 4.5f)
-        val selected = colors.rowBackground(palette.background, selected = true)
         val ratio = contrastRatio(palette.caption(selected = true), selected)
         assertTrue("$family dark=$dark selected caption contrast: $ratio", ratio >= 4.5f)
         assertEquals(colors.accentInkOn(selected), palette.icon(selected = true))
