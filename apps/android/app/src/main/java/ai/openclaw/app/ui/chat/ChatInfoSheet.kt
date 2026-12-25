@@ -142,19 +142,20 @@ internal fun ChatInfoSheet(
         onClick = leavingFor(info.onMoveToFolder),
       )
       info.goal?.let { goal ->
+        val objective = goal.objective?.takeIf(String::isNotBlank)
         ClawGroupedRow(
           title = nativeString("Goal"),
           icon = ChatIcons.Target,
           value =
             when {
-              goal.objective != null -> null
+              objective != null -> null
               goal.canSet -> nativeString("Set goal")
               else -> nativeString("None")
             },
           onClick = leavingFor(goal.onOpen),
           trailing =
-            goal.objective?.let { objective ->
-              { ChatInfoGoalValue(chatGoalSummary(objective)) }
+            objective?.let {
+              { ChatInfoGoalValue(chatGoalSummary(it)) }
             },
         )
       }

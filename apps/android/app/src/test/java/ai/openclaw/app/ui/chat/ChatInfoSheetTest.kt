@@ -42,24 +42,7 @@ class ChatInfoSheetTest {
         sheet = rememberClawSheetController()
         ChatInfoSheet(
           controller = sheet,
-          info =
-            ChatInfo(
-              title = "Release planning",
-              model = "Claude Opus 5.6",
-              onChooseModel = {},
-              stored = true,
-              folder = "Work",
-              onMoveToFolder = {},
-              context = "25%",
-              onOpenContext = {},
-              compact = null,
-              alertsMuted = false,
-              onMuteAlerts = {},
-              manage = emptyList(),
-              onOpenManage = {},
-              onManage = {},
-              goal = ChatInfoGoal(objective = objective, canSet = true, onOpen = {}),
-            ),
+          info = chatInfo(ChatInfoGoal(objective = objective, canSet = true, onOpen = {})),
         )
       }
     }
@@ -85,4 +68,39 @@ class ChatInfoSheetTest {
       assertEquals(1, layouts.single().lineCount)
     }
   }
+
+  @Test
+  fun aBlankGoalReadsAsUnset() {
+    val canSet = mutableStateOf(true)
+    lateinit var sheet: ClawSheetController
+    composeRule.setContent {
+      ClawDesignTheme {
+        sheet = rememberClawSheetController()
+        ChatInfoSheet(controller = sheet, info = chatInfo(ChatInfoGoal(objective = " \n ", canSet = canSet.value, onOpen = {})))
+      }
+    }
+    composeRule.runOnIdle { assertTrue(sheet.open()) }
+    composeRule.onNodeWithText("Set goal", useUnmergedTree = true).assertExists()
+    composeRule.runOnIdle { canSet.value = false }
+    composeRule.onNodeWithText("None", useUnmergedTree = true).assertExists()
+  }
+
+  private fun chatInfo(goal: ChatInfoGoal) =
+    ChatInfo(
+      title = "Release planning",
+      model = "Claude Opus 5.6",
+      onChooseModel = {},
+      stored = true,
+      folder = "Work",
+      onMoveToFolder = {},
+      context = "25%",
+      onOpenContext = {},
+      compact = null,
+      alertsMuted = false,
+      onMuteAlerts = {},
+      manage = emptyList(),
+      onOpenManage = {},
+      onManage = {},
+      goal = goal,
+    )
 }

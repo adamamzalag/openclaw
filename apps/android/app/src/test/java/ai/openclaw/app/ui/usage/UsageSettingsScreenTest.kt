@@ -17,6 +17,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -92,6 +93,38 @@ class UsageSettingsScreenTest {
     ui.onAllNodesWithText("Claude Opus 5.6").assertCountEquals(2)
     ui.onNodeWithText("GPT 5.5").assertExists()
     ui.onAllNodesWithText("claude-opus-5-6", substring = true).assertCountEquals(0)
+  }
+
+  @Test
+  fun modelNamesAreNeverBlankAndNeverShared() {
+    fun titles(vararg refs: String) = usageModelNames(refs.toList()).values.map { it.title to it.provider }
+
+    assertEquals(listOf("foo/" to "OpenRouter"), titles("openrouter/foo/"))
+    assertEquals(listOf("foo/large" to "OpenRouter", "bar/large" to "OpenRouter"), titles("openrouter/foo/large", "openrouter/bar/large"))
+    assertEquals("Another provider already tells them apart", listOf("large" to "OpenRouter", "large" to "Mistral"), titles("openrouter/foo/large", "mistral/large"))
+    assertEquals("Two providers can share a name", listOf("ollama/x" to "Ollama Local", "ollama-local/x" to "Ollama Local"), titles("ollama/x", "ollama-local/x"))
+    val awkward = titles("ollama/x", "ollama-local/x", "ollama/ollama/x", "ollama/", "ollama/a-b", "ollama/a_b")
+    assertEquals(awkward.toString(), 6, awkward.toSet().size)
+    assertTrue(awkward.toString(), awkward.none { it.first.isBlank() })
+  }
+
+  @Test
+  fun modelsThatWouldReadTheSameShowTheirPath() {
+    render {
+      Json
+        .parseToJsonElement(
+          """
+          {"totals":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2},
+           "aggregates":{"sessionCount":1,"byModel":[
+             {"provider":"openrouter","model":"foo/large","totals":{"totalTokens":4}},
+             {"provider":"openrouter","model":"bar/large","totals":{"totalTokens":3}},
+             {"provider":"openrouter","model":"foo/","totals":{"totalTokens":2}}
+           ]}}
+          """.trimIndent(),
+        ).jsonObject
+    }
+    listOf("foo/large", "bar/large", "foo/").forEach { ui.onNodeWithText(it).assertExists() }
+    ui.onAllNodesWithText("OpenRouter").assertCountEquals(3)
   }
 
   @Test

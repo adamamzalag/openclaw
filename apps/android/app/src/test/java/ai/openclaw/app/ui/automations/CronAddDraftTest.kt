@@ -67,13 +67,31 @@ class CronAddDraftTest {
           "0 8 * * MON-FRI" to "Weekdays at 8:00 AM",
           "0 8 * * 6,0" to "Weekends at 8:00 AM",
           "5 0 * * 0,1,5" to "Mon, Fri, Sun at 12:05 AM",
+          // Checked against Croner, which reads SUN as 7 at the end of a range and as 0 elsewhere.
+          "0 9 * * 0" to "Sun at 9:00 AM",
+          "0 9 * * 7" to "Sun at 9:00 AM",
+          "0 9 * * SUN" to "Sun at 9:00 AM",
+          "0 9 * * 0-0" to "Sun at 9:00 AM",
+          "0 9 * * 7-7" to "Sun at 9:00 AM",
+          "0 9 * * SUN-SUN" to "Daily at 9:00 AM",
+          "0 9 * * sun-sun" to "Daily at 9:00 AM",
+          "0 9 * * 0-SUN" to "Daily at 9:00 AM",
+          "0 9 * * MON-SUN" to "Daily at 9:00 AM",
+          "0 9 * * SUN-SUN,MON" to "Daily at 9:00 AM",
+          "0 9 * * SUN-MON" to "Mon, Sun at 9:00 AM",
+          "0 9 * * FRI-SUN" to "Fri, Sat, Sun at 9:00 AM",
+          "0 9 * * SAT-SUN" to "Weekends at 9:00 AM",
+          "0 9 * * SAT,SUN" to "Weekends at 9:00 AM",
+          "0 9 * * MON-FRI" to "Weekdays at 9:00 AM",
           "*/30 * * * *" to "Every 30 min",
           "* * * * *" to "Every minute",
           "0 * * * *" to "Every hour",
           "0 */4 * * *" to "Every 4 hours",
         )
       val raw =
-        listOf("*/25 * * * *", "0 */5 * * *", "15 * * * *", "*/15 9-17 * * MON-FRI", "0 9 1 * *", "0 9 * 1 *", "30 0 9 * * *", "60 9 * * *", "0 9 * * 5-1", "0 9 * * MON#1", "@daily")
+        listOf("*/25 * * * *", "0 */5 * * *", "15 * * * *", "*/15 9-17 * * MON-FRI", "0 9 1 * *", "0 9 * 1 *", "30 0 9 * * *", "60 9 * * *", "0 9 * * 5-1", "0 9 * * MON#1", "@daily") +
+          // Croner rejects these.
+          listOf("0 9 * * 6-0", "0 9 * * MON-0", "0 9 * * 7-0", "0 9 * * 7-1")
       for ((expression, expected) in expressions + raw.associateWith { it }) {
         val label = cronScheduleLabel("cron", Json.parseToJsonElement("""{"expr":"$expression"}""").jsonObject)
         // Newer locale data puts a narrow no-break space before AM and PM.
@@ -81,7 +99,8 @@ class CronAddDraftTest {
       }
       val intervals =
         mapOf(60_000L to "Every minute", 1_800_000L to "Every 30 min", 5_400_000L to "Every 90 min", 3_600_000L to "Every hour", 14_400_000L to "Every 4 hours") +
-          mapOf(86_400_000L to "Every day", 172_800_000L to "Every 2 days", 5_000L to "Repeating")
+          mapOf(86_400_000L to "Every day", 172_800_000L to "Every 2 days") +
+          mapOf(5_000L to "Every 5s", 90_000L to "Every 90s", 3_601_000L to "Every 3601s", 60_001L to "Every 60001ms", 0L to "Repeating")
       for ((everyMs, expected) in intervals) {
         assertEquals(expected, cronScheduleSummary(cronScheduleLabel("every", Json.parseToJsonElement("""{"everyMs":$everyMs}""").jsonObject)))
       }

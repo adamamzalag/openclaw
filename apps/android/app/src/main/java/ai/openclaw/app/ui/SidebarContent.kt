@@ -1314,6 +1314,11 @@ private val sidebarSidePadding = 12.dp
 /** Where page and section labels start: the row's padding, its icon and the gap after it. */
 private val sidebarLabelInset = 44.dp
 
+/** Returns a primitive, unlike `() -> Float`, so reading it while drawing never boxes. */
+internal fun interface FloatProvider {
+  fun value(): Float
+}
+
 /**
  * Dissolves scrolled content into [color] at one edge of its viewport. It only draws, so touches pass through, and it
  * eases out as [hiddenPx], the distance left to scroll past that edge, reaches zero: resting content is never dimmed.
@@ -1322,7 +1327,7 @@ internal fun Modifier.scrollEdgeFade(
   color: Color,
   top: Boolean,
   bleed: Dp = 0.dp,
-  hiddenPx: () -> Float,
+  hiddenPx: FloatProvider,
 ): Modifier =
   drawWithCache {
     val fade = 20.dp.toPx()
@@ -1332,7 +1337,7 @@ internal fun Modifier.scrollEdgeFade(
     val brush = Brush.verticalGradient(if (top) listOf(color, clear) else listOf(clear, color), startY = start, endY = start + fade)
     onDrawWithContent {
       drawContent()
-      val strength = (hiddenPx() / fade).coerceIn(0f, 1f)
+      val strength = (hiddenPx.value() / fade).coerceIn(0f, 1f)
       if (strength > 0f) drawRect(brush, Offset(-side, start), Size(size.width + side * 2, fade), alpha = strength)
     }
   }

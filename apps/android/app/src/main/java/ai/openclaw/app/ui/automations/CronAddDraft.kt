@@ -248,7 +248,7 @@ private fun cronWeekdays(field: String): Set<DayOfWeek>? {
   return field
     .split(',')
     .flatMap { part ->
-      val ends = part.split('-').map { cronWeekday(it) ?: return null }
+      val ends = part.split('-').mapIndexed { index, day -> cronWeekday(day, endsRange = index == 1) ?: return null }
       when {
         ends.size == 1 -> ends
         ends.size == 2 && ends[0] <= ends[1] -> (ends[0]..ends[1]).toList()
@@ -257,9 +257,15 @@ private fun cronWeekdays(field: String): Set<DayOfWeek>? {
     }.mapTo(mutableSetOf()) { DayOfWeek.of(if (it == 0) 7 else it) }
 }
 
-private fun cronWeekday(value: String): Int? =
-  value.toIntOrNull()?.takeIf { it in 0..7 }
-    ?: listOf("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT").indexOf(value.uppercase(Locale.ROOT)).takeIf { it >= 0 }
+/** The Gateway reads the name SUN as 7 at the end of a range and as 0 elsewhere, so SUN-SUN is the whole week. */
+private fun cronWeekday(
+  value: String,
+  endsRange: Boolean,
+): Int? {
+  value.toIntOrNull()?.let { return it.takeIf { day -> day in 0..7 } }
+  val day = listOf("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT").indexOf(value.uppercase(Locale.ROOT))
+  return if (day == 0 && endsRange) 7 else day.takeIf { it >= 0 }
+}
 
 /** Follows the phone's 12- or 24-hour setting. */
 private fun shortTime(minuteOfDay: Int): String =

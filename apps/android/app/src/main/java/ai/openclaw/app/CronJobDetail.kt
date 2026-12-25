@@ -25,6 +25,7 @@ data class GatewayCronJobSummary(
   val promptPreview: NativeText,
   val nextRunAtMs: Long?,
   val lastRunStatus: String?,
+  val scheduleTimezone: String? = null,
 )
 
 data class GatewayCronJobDetail(
@@ -171,6 +172,7 @@ internal fun parseCronJobs(jobs: JsonArray?): List<GatewayCronJobSummary> =
         promptPreview = cronPayloadPreview(payload),
         nextRunAtMs = state.long("nextRunAtMs"),
         lastRunStatus = cronJobLastRunStatus(state),
+        scheduleTimezone = schedule.nonBlankString("tz"),
       )
     }
 
@@ -242,15 +244,19 @@ internal fun parseGatewayCronJobDetail(job: JsonObject?): GatewayCronJobDetail? 
   )
 }
 
+/** Uses the largest unit that divides the interval exactly, so nothing is rounded away. */
 internal fun formatCronInterval(everyMs: Long): NativeText {
-  val minutes = everyMs / 60_000L
+  val seconds = everyMs / 1_000L
+  val minutes = seconds / 60L
   val hours = minutes / 60L
   val days = hours / 24L
   return when {
-    days >= 1 && minutes % (24L * 60L) == 0L -> nativeText("Every \${days}d", days)
-    hours >= 1 && minutes % 60L == 0L -> nativeText("Every \${hours}h", hours)
-    minutes >= 1 -> nativeText("Every \${minutes}m", minutes)
-    else -> nativeText("Repeating")
+    everyMs <= 0L -> nativeText("Repeating")
+    everyMs % 86_400_000L == 0L -> nativeText("Every \${days}d", days)
+    everyMs % 3_600_000L == 0L -> nativeText("Every \${hours}h", hours)
+    everyMs % 60_000L == 0L -> nativeText("Every \${minutes}m", minutes)
+    everyMs % 1_000L == 0L -> nativeText("Every \${seconds}s", seconds)
+    else -> nativeText("Every \${everyMs}ms", everyMs)
   }
 }
 

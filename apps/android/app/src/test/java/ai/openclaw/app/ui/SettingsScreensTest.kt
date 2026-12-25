@@ -282,6 +282,56 @@ class SettingsScreensTest {
   }
 
   @Test
+  fun automationRowsNameTheTimezoneOfTheirSchedule() {
+    withUsLocale {
+      val utc = weekdayMorningJob("UTC")
+      val pacific = weekdayMorningJob("America/Los_Angeles")
+
+      fun subtitle(job: GatewayCronJobSummary) = cronJobSubtitle(job).replace('\u202F', ' ')
+      assertTrue(subtitle(utc), subtitle(utc).startsWith("Weekdays at 9:00 AM · UTC · "))
+      assertTrue(subtitle(pacific), subtitle(pacific).startsWith("Weekdays at 9:00 AM · America/Los_Angeles · "))
+      for (timezone in listOf(null, " ")) {
+        val local = subtitle(weekdayMorningJob(timezone))
+        assertEquals(local, 2, local.split(" · ").size - 1)
+      }
+      assertEquals(listOf(pacific), filterCronJobs(listOf(utc, pacific), "los_angeles", CronJobsListFilter.All))
+    }
+  }
+
+  @Test
+  fun automationSearchMatchesTimesTypedWithAnyKindOfSpace() {
+    withUsLocale {
+      val job = weekdayMorningJob("UTC").copy(promptPreview = verbatimText("Check\u00A0the\u2007inbox"))
+      for (query in listOf("9:00 AM", "9:00\u202FAM", "9:00\u00A0am", "  weekdays  at 9:00 AM ", "0 9 * * 1-5", "check the inbox")) {
+        assertEquals(query, listOf(job), filterCronJobs(listOf(job), query, CronJobsListFilter.All))
+      }
+      assertEquals(emptyList<GatewayCronJobSummary>(), filterCronJobs(listOf(job), "9:00 PM", CronJobsListFilter.All))
+    }
+  }
+
+  private fun weekdayMorningJob(timezone: String?) =
+    GatewayCronJobSummary(
+      id = "job-$timezone",
+      name = "Standup",
+      enabled = true,
+      scheduleLabel = verbatimText("0 9 * * 1-5"),
+      promptPreview = verbatimText("Summarize updates"),
+      nextRunAtMs = null,
+      lastRunStatus = null,
+      scheduleTimezone = timezone,
+    )
+
+  private fun withUsLocale(block: () -> Unit) {
+    val locale = Locale.getDefault()
+    Locale.setDefault(Locale.US)
+    try {
+      block()
+    } finally {
+      Locale.setDefault(locale)
+    }
+  }
+
+  @Test
   fun cronDetailDeliveryStatusUsesLocalizedLabelsAndNullFallback() {
     assertEquals("Delivered", cronJobDeliveryStatusText("delivered"))
     assertEquals("future-status", cronJobDeliveryStatusText("future-status"))

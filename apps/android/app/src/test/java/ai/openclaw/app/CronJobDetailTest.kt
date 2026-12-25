@@ -39,6 +39,23 @@ class CronJobDetailTest {
   }
 
   @Test
+  fun summaryParserKeepsTheScheduleTimezone() {
+    val jobs =
+      Json
+        .parseToJsonElement(
+          """
+          [
+            {"id":"utc","name":"UTC","schedule":{"kind":"cron","expr":"0 9 * * *","tz":"UTC"}},
+            {"id":"blank","name":"Blank","schedule":{"kind":"cron","expr":"0 9 * * *","tz":" "}},
+            {"id":"none","name":"None","schedule":{"kind":"every","everyMs":60000}}
+          ]
+          """.trimIndent(),
+        ).jsonArray
+
+    assertEquals(listOf("UTC", null, null), parseCronJobs(jobs).map { it.scheduleTimezone })
+  }
+
+  @Test
   fun parsesFullGatewayCronJob() {
     val detail = parseGatewayCronJobDetail(parseJob())
 
@@ -63,7 +80,7 @@ class CronJobDetailTest {
   }
 
   @Test
-  fun preservesWholeMinutesWhenProjectingIntervalSchedules() {
+  fun projectsIntervalSchedulesWithoutRounding() {
     val cases =
       listOf(
         88_200_000L to "Every 1470m",
@@ -72,7 +89,10 @@ class CronJobDetailTest {
         172_800_000L to "Every 2d",
         90_000_000L to "Every 25h",
         5_400_000L to "Every 90m",
-        86_400_001L to "Every 1d",
+        86_400_001L to "Every 86400001ms",
+        90_000L to "Every 90s",
+        3_601_000L to "Every 3601s",
+        30_000L to "Every 30s",
       )
 
     for ((everyMs, expected) in cases) {

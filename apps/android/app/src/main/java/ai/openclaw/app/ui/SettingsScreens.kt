@@ -3327,10 +3327,13 @@ internal fun cronSessionTargetLabel(target: String): String =
     else -> target
   }
 
-private fun cronJobSubtitle(job: GatewayCronJobSummary): String =
+/** Names the job's own timezone, since the same clock time in two zones is two different moments. */
+private fun cronJobSchedule(job: GatewayCronJobSummary): String = listOfNotNull(cronScheduleSummary(job.scheduleLabel), job.scheduleTimezone?.takeIf(String::isNotBlank)).joinToString(" · ")
+
+internal fun cronJobSubtitle(job: GatewayCronJobSummary): String =
   nativeString(
     "\${job.scheduleLabel} · \${formatCronWake(job.nextRunAtMs)} · \${job.promptPreview}",
-    cronScheduleSummary(job.scheduleLabel),
+    cronJobSchedule(job),
     formatCronWake(job.nextRunAtMs),
     job.promptPreview.resolveNativeText(),
   )
@@ -3350,12 +3353,17 @@ internal enum class CronJobsListFilter {
       }
 }
 
+private val searchWhitespace = Regex("[\\s\\p{Z}]+")
+
+/** Formatted times hold no-break spaces that a keyboard does not type. */
+private fun searchableText(text: String): String = text.replace(searchWhitespace, " ").trim()
+
 internal fun filterCronJobs(
   jobs: List<GatewayCronJobSummary>,
   rawQuery: String,
   filter: CronJobsListFilter,
 ): List<GatewayCronJobSummary> {
-  val query = rawQuery.trim()
+  val query = searchableText(rawQuery)
   return jobs.filter { job ->
     val statusMatches =
       when (filter) {
@@ -3366,8 +3374,8 @@ internal fun filterCronJobs(
     statusMatches &&
       (
         query.isEmpty() ||
-          listOf(job.name, cronScheduleSummary(job.scheduleLabel), job.scheduleLabel.resolveNativeText(), job.promptPreview.resolveNativeText())
-            .any { it.contains(query, ignoreCase = true) }
+          listOf(job.name, cronJobSchedule(job), job.scheduleLabel.resolveNativeText(), job.promptPreview.resolveNativeText())
+            .any { searchableText(it).contains(query, ignoreCase = true) }
       )
   }
 }
