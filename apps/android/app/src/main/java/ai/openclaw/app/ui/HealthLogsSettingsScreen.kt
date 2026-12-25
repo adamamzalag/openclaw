@@ -156,7 +156,7 @@ internal data class HealthStatus(
 )
 
 @Composable
-private fun GatewayLogsPanel(
+internal fun GatewayLogsPanel(
   summary: GatewayHealthLogsSummary,
   onLogClick: (GatewayLogEntry) -> Unit,
 ) {
@@ -187,6 +187,7 @@ private fun GatewayLogRow(
 ) {
   ClawGroupedRow(
     title = entry.message,
+    titleMaxLines = 2,
     subtitle = listOfNotNull(compactLogTime(entry.time), entry.subsystem).joinToString(" · "),
     modifier = Modifier.clickable(onClickLabel = nativeString("Open log entry"), onClick = onClick),
     trailing = {

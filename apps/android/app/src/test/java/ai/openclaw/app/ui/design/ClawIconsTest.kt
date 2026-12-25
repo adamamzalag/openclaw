@@ -37,7 +37,7 @@ class ClawIconsTest {
 
   @Test
   fun directionalIconsStillMirrorAfterStrokeScaling() {
-    for (icon in listOf(ClawIcons.ChevronRight, ClawIcons.ArrowLeft, ClawIcons.LogOut, ClawIcons.MenuTwoLine, ClawIcons.ExternalLink)) {
+    for (icon in listOf(ClawIcons.ChevronRight, ClawIcons.ArrowLeft, ClawIcons.LogOut, ClawIcons.MenuTwoLine, ClawIcons.ExternalLink, ClawIcons.Volume)) {
       assertTrue(icon.name, icon.withPaintedStroke(20.dp).autoMirror)
     }
   }

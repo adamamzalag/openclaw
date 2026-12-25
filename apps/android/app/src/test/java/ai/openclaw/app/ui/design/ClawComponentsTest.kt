@@ -781,6 +781,14 @@ class ClawComponentsTest {
   }
 }
 
+internal fun SemanticsNodeInteraction.assertEllipsizedAtLineCount(lines: Int) {
+  val layouts = mutableListOf<TextLayoutResult>()
+  assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+  val layout = layouts.single()
+  assertEquals(lines, layout.lineCount)
+  assertTrue(layout.isLineEllipsized(lines - 1))
+}
+
 internal fun SemanticsNodeInteraction.assertCompleteText(label: String) {
   val layouts = mutableListOf<TextLayoutResult>()
   performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }

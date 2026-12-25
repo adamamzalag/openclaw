@@ -34,6 +34,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
@@ -87,6 +88,7 @@ internal fun ClawGroupedRow(
   subtitle: String? = null,
   icon: ImageVector? = null,
   value: String? = null,
+  titleMaxLines: Int = Int.MAX_VALUE,
   needsAttention: Boolean = false,
   enabled: Boolean = true,
   onClick: (() -> Unit)? = null,
@@ -98,6 +100,7 @@ internal fun ClawGroupedRow(
   GroupedRowFrame(
     title = title,
     subtitle = subtitle,
+    titleMaxLines = titleMaxLines,
     subtitleColor = statusColor,
     icon = icon,
     leading = leading,
@@ -167,11 +170,14 @@ internal fun ClawGroupedSwitchRow(
   subtitle: String? = null,
   icon: ImageVector? = null,
   enabled: Boolean = true,
+  singleLine: Boolean = false,
   leading: (@Composable () -> Unit)? = null,
 ) {
   GroupedRowFrame(
     title = title,
     subtitle = subtitle,
+    titleMaxLines = if (singleLine) 1 else Int.MAX_VALUE,
+    subtitleMaxLines = if (singleLine) 1 else Int.MAX_VALUE,
     icon = icon,
     leading = leading,
     enabled = enabled,
@@ -186,6 +192,8 @@ internal fun ClawGroupedSwitchRow(
 private fun GroupedRowFrame(
   title: String,
   subtitle: String?,
+  titleMaxLines: Int = Int.MAX_VALUE,
+  subtitleMaxLines: Int = Int.MAX_VALUE,
   subtitleColor: Color = ClawTheme.colors.captionColor,
   icon: ImageVector?,
   leading: (@Composable () -> Unit)? = null,
@@ -228,9 +236,21 @@ private fun GroupedRowFrame(
       itemVerticalAlignment = Alignment.CenterVertically,
     ) {
       Column(modifier = Modifier.weight(1f)) {
-        Text(text = title, style = ClawTheme.type.row, color = colors.text)
+        Text(
+          text = title,
+          style = ClawTheme.type.row,
+          color = colors.text,
+          maxLines = titleMaxLines,
+          overflow = if (titleMaxLines < Int.MAX_VALUE) TextOverflow.Ellipsis else TextOverflow.Clip,
+        )
         if (subtitle != null) {
-          Text(text = subtitle, style = ClawTheme.type.rowCaption, color = subtitleColor)
+          Text(
+            text = subtitle,
+            style = ClawTheme.type.rowCaption,
+            color = subtitleColor,
+            maxLines = subtitleMaxLines,
+            overflow = if (subtitleMaxLines < Int.MAX_VALUE) TextOverflow.Ellipsis else TextOverflow.Clip,
+          )
         }
       }
       CompositionLocalProvider(LocalContentColor provides colors.text, content = trailing)

@@ -19,6 +19,7 @@ import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.node.DeviceNotificationListenerService
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.design.assertCompleteText
+import ai.openclaw.app.ui.design.assertEllipsizedAtLineCount
 import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
@@ -198,8 +199,10 @@ class NotificationSettingsScreenTest {
   }
 
   @Test
+  @Config(qualifiers = "w360dp-h800dp-mdpi")
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
   fun selectedAppExposesOneNamedSwitchAndUpdatesThePackageFilter() {
-    val packageName = "com.example.alerts"
+    val packageName = "com.example.android.apps.messaging.notifications"
     shadowOf(app.packageManager).installPackage(
       PackageInfo().apply {
         this.packageName = packageName
@@ -221,6 +224,7 @@ class NotificationSettingsScreenTest {
       .assertTextEquals("Example Alerts", packageName)
       .assertIsOn()
     appRow.onChildren().filter(hasClickAction()).assertCountEquals(0)
+    composeRule.onNodeWithText(packageName, useUnmergedTree = true).assertEllipsizedAtLineCount(1)
     appRow.performClick()
 
     composeRule.runOnIdle { assertFalse(packageName in prefs.notificationForwardingPackages.value) }

@@ -1231,6 +1231,7 @@ private fun NotificationPackagePickerPanel(
           ClawGroupedSwitchRow(
             title = app.label,
             subtitle = app.packageName,
+            singleLine = true,
             leading = { ClawTextBadge(text = notificationAppBadge(app.label), modifier = Modifier.clearAndSetSemantics {}) },
             checked = selectedPackages.contains(app.packageName),
             onCheckedChange = { selected -> onPackageSelectionChange(app.packageName, selected) },
