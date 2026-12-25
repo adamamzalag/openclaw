@@ -5,8 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -21,12 +23,14 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,8 +56,8 @@ class ClawSessionRowTest {
     )
     assertEquals(48f, rowBounds("Idle").height, 0.5f)
     assertEquals(48f, rowBounds("Unread").height, 0.5f)
-    assertTrue(rowBounds("Busy").height > 48f)
-    assertTrue(rowBounds("Outside").height > 48f)
+    assertEquals(52f, rowBounds("Busy").height, 0.5f)
+    assertEquals(52f, rowBounds("Outside").height, 0.5f)
     composeRule.onNodeWithText("Running tests", useUnmergedTree = true).assertIsDisplayed()
     composeRule.onNodeWithText("Telegram", useUnmergedTree = true).assertIsDisplayed()
     val timeEdges =
@@ -64,6 +68,32 @@ class ClawSessionRowTest {
           .boundsInRoot.right
       }
     assertEquals("Times share one right edge", 1, timeEdges.distinct().size)
+    for ((slot, time) in listOf("Unread" to "11h", "Working" to "1d")) {
+      val status = composeRule.onNodeWithTag("claw-session-slot-$slot", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+      val shown = composeRule.onNodeWithText(time, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+      assertTrue("$slot sits before its time", status.right <= shown.left)
+    }
+  }
+
+  @Test
+  fun plainWorkIsAnnouncedWithoutTakingASecondLine() {
+    show(
+      ClawSessionRowState(title = "Plain", working = "Working", plainWorking = true),
+      ClawSessionRowState(title = "Sourced", working = "Working", plainWorking = true, channel = "Telegram"),
+    )
+    assertEquals(48f, rowBounds("Plain").height, 0.5f)
+    composeRule.onNodeWithText("Working", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithText("Telegram", useUnmergedTree = true).assertIsDisplayed()
+    for (title in listOf("Plain", "Sourced")) row(title).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working"))
+    composeRule.onAllNodesWithTag("claw-session-slot-Working", useUnmergedTree = true).assertCountEquals(2)
+  }
+
+  @Test
+  fun onlyUnreadRowsAccentTheirTime() {
+    show(ClawSessionRowState(title = "Unread", time = "11h", unread = "Unread"), ClawSessionRowState(title = "Read", time = "2m"))
+    val colors = clawColorsForTheme(dark = true, accentArgb = null)
+    assertEquals(colors.accentInkOn(colors.canvas), textColor("11h"))
+    assertEquals(colors.captionColorOn(colors.canvas), textColor("2m"))
   }
 
   @Test
@@ -97,18 +127,50 @@ class ClawSessionRowTest {
   }
 
   @Test
-  fun selectionUsesTheNeutralFillWithoutTheAccent() {
-    val states = listOf(ClawSessionRowState(title = "Current", selected = true), ClawSessionRowState(title = "Other"))
-    show(*states.toTypedArray())
+  fun selectionUsesTheAccentWashWithOneLeadingBar() {
+    val stripe = Color(0xFF00AA55)
+    composeRule.setContent {
+      ClawDesignTheme {
+        Column(Modifier.background(ClawTheme.colors.canvas)) {
+          ClawSessionRow(ClawSessionRowState(title = "Current", selected = true), ClawTheme.colors.canvas, onClick = {})
+          ClawSessionRow(ClawSessionRowState(title = "Coloured", selected = true), ClawTheme.colors.canvas, onClick = {}, stripeColor = stripe)
+          ClawSessionRow(ClawSessionRowState(title = "Other"), ClawTheme.colors.canvas, onClick = {})
+        }
+      }
+    }
     row("Current").assertIsSelected()
     row("Other").assertIsNotSelected()
     val colors = clawColorsForTheme(dark = true, accentArgb = null)
     val pixels = row("Current").captureToImage().toPixelMap()
-    val painted = pixels[pixels.width / 2, 3]
-    val expected = colors.fill.compositeOver(colors.canvas)
-    assertEquals(expected.red, painted.red, 0.01f)
-    assertEquals(expected.green, painted.green, 0.01f)
-    assertEquals(expected.blue, painted.blue, 0.01f)
+    assertPainted(colors.selection.compositeOver(colors.canvas), pixels[pixels.width / 2, 3])
+    assertPainted(colors.selectionMarker, pixels[1, pixels.height / 2])
+    // A thread's own colour keeps the leading edge, so the row never shows two bars.
+    val coloured = row("Coloured").captureToImage().toPixelMap()
+    assertPainted(stripe, coloured[1, coloured.height / 2])
+    val other = row("Other").captureToImage().toPixelMap()
+    assertPainted(colors.canvas, other[1, other.height / 2])
+  }
+
+  @Test
+  fun dividersSeparateRowsButNeverTouchASelectionOrEndASection() {
+    assertTrue(sessionRowNeedsDivider(selected = false, nextSelected = false))
+    assertFalse(sessionRowNeedsDivider(selected = true, nextSelected = false))
+    assertFalse(sessionRowNeedsDivider(selected = false, nextSelected = true))
+    assertFalse(sessionRowNeedsDivider(selected = false, nextSelected = null))
+    composeRule.setContent {
+      ClawDesignTheme {
+        Column(Modifier.background(ClawTheme.colors.canvas).testTag("rows")) {
+          ClawSessionRow(ClawSessionRowState(title = "First"), ClawTheme.colors.canvas, onClick = {}, showDivider = true)
+          ClawSessionRow(ClawSessionRowState(title = "Last"), ClawTheme.colors.canvas, onClick = {})
+        }
+      }
+    }
+    val colors = clawColorsForTheme(dark = true, accentArgb = null)
+    val pixels = composeRule.onNodeWithTag("rows").captureToImage().toPixelMap()
+    assertEquals("The line adds no height", 96, pixels.height)
+    assertPainted(colors.hairlineOn(colors.canvas).compositeOver(colors.canvas), pixels[pixels.width / 2, 47])
+    assertPainted(colors.canvas, pixels[10, 47])
+    assertPainted(colors.canvas, pixels[pixels.width / 2, 95])
   }
 
   @Test
@@ -134,7 +196,7 @@ class ClawSessionRowTest {
       composeRule.runOnIdle { current.value = case }
       val (family, dark, surface) = case
       val colors = clawColorsForTheme(dark = dark, family = family, accentArgb = null)
-      val background = colors.fill.compositeOver(surface(colors))
+      val background = colors.selection.compositeOver(surface(colors))
       for (text in listOf("3d", "Telegram", "Needs approval", "Run failed")) {
         val layouts = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithText(text, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
@@ -183,6 +245,24 @@ class ClawSessionRowTest {
         }
       }
     }
+  }
+
+  private fun assertPainted(
+    expected: Color,
+    actual: Color,
+  ) {
+    // Blending into 8-bit pixels can round one step away from the float result.
+    assertEquals(expected.red, actual.red, 0.01f)
+    assertEquals(expected.green, actual.green, 0.01f)
+    assertEquals(expected.blue, actual.blue, 0.01f)
+  }
+
+  private fun textColor(text: String): Color {
+    val layouts = mutableListOf<TextLayoutResult>()
+    composeRule.onNodeWithText(text, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+    return layouts
+      .single()
+      .layoutInput.style.color
   }
 
   private fun row(title: String) = composeRule.onNode(hasText(title) and hasClickAction())

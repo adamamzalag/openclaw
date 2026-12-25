@@ -3,9 +3,12 @@ package ai.openclaw.app.ui
 import ai.openclaw.app.AppearanceThemeFamily
 import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.ui.design.accentInkOn
 import ai.openclaw.app.ui.design.clawColorsForTheme
 import ai.openclaw.app.ui.design.contrastRatio
 import ai.openclaw.app.ui.design.rowBackground
+import ai.openclaw.app.ui.design.selection
+import ai.openclaw.app.ui.design.selectionMarker
 import ai.openclaw.app.ui.design.withPaintedStroke
 import ai.openclaw.app.ui.sidebar.attentionRows
 import ai.openclaw.app.ui.sidebar.childrenExpanded
@@ -39,12 +42,15 @@ class SidebarShellLogicTest {
 
         assertEquals(if (dark) colors.surface else colors.canvas, palette.background)
         assertEquals(colors.surfaceRaised, palette.elevated)
-        assertEquals(colors.text.copy(alpha = if (dark) 0.07f else 0.06f), palette.selection)
+        assertEquals(colors.selection, palette.selection)
+        assertEquals(colors.selectionMarker, palette.selectionMarker)
         assertEquals(colors.text, palette.text)
         assertTrue(contrastRatio(palette.muted, palette.background) >= 4.5f)
         val selected = colors.rowBackground(palette.background, selected = true)
         val ratio = contrastRatio(palette.caption(selected = true), selected)
         assertTrue("$family dark=$dark selected caption contrast: $ratio", ratio >= 4.5f)
+        assertEquals(colors.accentInkOn(selected), palette.icon(selected = true))
+        assertEquals(palette.muted, palette.icon(selected = false))
         assertTrue(contrastRatio(palette.hairline, palette.background) >= contrastRatio(colors.border, palette.background))
       }
     }

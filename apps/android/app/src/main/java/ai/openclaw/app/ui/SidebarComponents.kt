@@ -10,21 +10,31 @@ import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawRowAction
 import ai.openclaw.app.ui.design.ClawSessionRowState
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.ClawTwoLineRowHeight
+import ai.openclaw.app.ui.design.accentInkOn
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.fill
+import ai.openclaw.app.ui.design.hairlineStrong
 import ai.openclaw.app.ui.design.rememberClawMotionSpec
 import ai.openclaw.app.ui.design.rowBackground
+import ai.openclaw.app.ui.design.selectionMarker
 import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.design.sessionColorStripe
+import ai.openclaw.app.ui.design.sessionRowDivider
 import ai.openclaw.app.ui.design.statusColorOn
+import ai.openclaw.app.ui.design.surfaceElevation
 import ai.openclaw.app.ui.design.tabularNumerals
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +42,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -46,6 +57,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -57,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -201,9 +214,10 @@ internal fun SidebarCollapsibleHeader(
         .semantics { stateDescription = listOfNotNull(expansionState, activityState).joinToString(", ") }
         .padding(start = 12.dp, end = if (trailingContent == null) 12.dp else 0.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
   ) {
-    SidebarDisclosureIcon(expanded, palette)
+    // The same icon box and gap as a page row, so section labels start where page labels do.
+    Box(Modifier.size(ClawTheme.spacing.iconV3), contentAlignment = Alignment.Center) { SidebarDisclosureIcon(expanded, palette) }
     iconContent?.invoke()
     Text(
       text = label,
@@ -228,7 +242,8 @@ internal fun SidebarActionRow(
   onClick: () -> Unit,
 ) {
   SidebarRowSurface(selected = null, palette = palette, onClick = onClick) {
-    Spacer(modifier = Modifier.size(28.dp))
+    // With the row's own padding and gap, this starts the label where section and page labels start.
+    Spacer(modifier = Modifier.size(22.dp))
     Text(
       text = label,
       style = ClawTheme.type.body,
@@ -277,8 +292,14 @@ internal fun SidebarNavigationRow(
               visualDragging -> palette.elevated
               else -> Color.Transparent
             },
-          ).selectable(selected = selected, role = Role.Button, onClick = onClick)
-          .semantics {
+          ).sessionColorStripe(palette.selectionMarker.takeIf { selected })
+          .selectable(
+            selected = selected,
+            interactionSource = null,
+            indication = ripple(color = palette.selectionMarker),
+            role = Role.Button,
+            onClick = onClick,
+          ).semantics {
             if (pinStateDescription != null) stateDescription = pinStateDescription
             customActions =
               buildList {
@@ -291,7 +312,7 @@ internal fun SidebarNavigationRow(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
     ) {
-      ClawIcon(destination.icon, contentDescription = null, tint = palette.muted)
+      ClawIcon(destination.icon, contentDescription = null, tint = palette.icon(selected))
       Text(
         text = destination.localizedLabel(),
         style = ClawTheme.type.row,
@@ -301,16 +322,18 @@ internal fun SidebarNavigationRow(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
-      if (pinned == true) ClawIcon(ClawIcons.Check, nativeString("Pinned"), tint = palette.text)
+      if (pinned == true) ClawIcon(ClawIcons.Check, nativeString("Pinned"), tint = palette.selectionMarker)
       badge?.invoke()
     }
   }
 }
 
+internal fun needsYouLabel(count: Int): String = nativeString("Needs you: \${count}", count)
+
 /** Threads waiting on the user, spoken with its meaning rather than as a bare number. */
 @Composable
 internal fun SidebarAttentionCount(count: Int) {
-  val description = nativeString("Needs you: \${count}", count)
+  val description = needsYouLabel(count)
   Text(
     text = count.toString(),
     style = ClawTheme.type.sectionQuiet.tabularNumerals(),
@@ -384,7 +407,7 @@ internal fun SidebarSessionActivityIndicator(
     SidebarSessionActivity.Running -> {
       CircularProgressIndicator(
         modifier = Modifier.size(15.dp).clearAndSetSemantics { stateDescription = nativeString("Working") },
-        color = palette.muted,
+        color = palette.selectionMarker,
         strokeWidth = 1.67.dp,
         trackColor = Color.Transparent,
       )
@@ -444,6 +467,7 @@ internal fun SidebarSessionRow(
   depth: Int = 0,
   children: SidebarSessionChildren? = null,
   actions: SidebarRowActions? = null,
+  showDivider: Boolean = false,
 ) {
   val activity =
     sidebarSessionActivity(
@@ -464,6 +488,7 @@ internal fun SidebarSessionRow(
     onDragActiveChange = onDragActiveChange,
     contentPadding = sidebarSessionRowPadding(start = 12.dp + sidebarChildIndent * depth),
     actions = actions,
+    showDivider = showDivider,
   ) {
     SidebarSessionContent(row, palette, activity, attention, showPin, children = children)
   }
@@ -478,18 +503,17 @@ internal fun sidebarRowState(
   nowMs: Long,
 ): ClawSessionRowState {
   val declared = session?.agentStatus?.takeIf { it.attention != null && it.expiresAt > System.currentTimeMillis() && it.note.isNotBlank() }
-  val working = activity == SidebarSessionActivity.Queued || activity == SidebarSessionActivity.Running
+  val workingLabel =
+    activity
+      ?.takeIf { it == SidebarSessionActivity.Queued || it == SidebarSessionActivity.Running }
+      ?.let { sidebarSessionActivityLabel(it) }
+  val working = workingLabel?.let { label -> session?.let { sessionListSubtitle(it, fallback = label, activeRunLabel = label) } ?: label }
   return ClawSessionRowState(
     title = title,
     time = session?.let { it.lastActivityAt ?: it.updatedAtMs }?.let { relativeSessionTime(it, nowMs) },
     selected = selected,
-    working =
-      if (working) {
-        val label = sidebarSessionActivityLabel(checkNotNull(activity))
-        session?.let { sessionListSubtitle(it, fallback = label, activeRunLabel = label) } ?: label
-      } else {
-        null
-      },
+    working = working,
+    plainWorking = working == workingLabel,
     failure = if (activity == SidebarSessionActivity.Failed) sidebarSessionActivityLabel(activity) else null,
     attention = attention?.status ?: declared?.note,
     channel = session?.let { sessionSourceLabel(it.key) }?.takeUnless { it == nativeString("Cron") },
@@ -516,7 +540,7 @@ internal fun RowScope.SidebarSessionContent(
     modifier =
       Modifier
         .weight(1f)
-        .heightIn(min = if (detail == null && children == null) ClawTheme.spacing.row else 56.dp)
+        .heightIn(min = if (detail == null) ClawTheme.spacing.row else ClawTwoLineRowHeight)
         .padding(vertical = 6.dp),
     verticalArrangement = Arrangement.Center,
   ) {
@@ -530,6 +554,8 @@ internal fun RowScope.SidebarSessionContent(
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
       )
+      // Without a second line the count joins the title, so the row keeps its single-line height.
+      if (detail == null) children?.let { SidebarSessionChildrenToggle(it, palette, Modifier.padding(start = 8.dp), compact = true) }
       if (pinned) ClawIcon(ClawIcons.Pin, nativeString("Pinned"), size = 16.dp, tint = caption, modifier = Modifier.padding(start = 6.dp))
       if (attention != null || activity != null || state.attention != null) {
         Box(
@@ -551,30 +577,28 @@ internal fun RowScope.SidebarSessionContent(
         Text(
           text = time,
           style = ClawTheme.type.rowCaption.tabularNumerals(),
-          color = caption,
+          color = if (state.unread != null) colors.accentInkOn(background) else caption,
           maxLines = 1,
           modifier = Modifier.padding(start = 8.dp).testTag("sidebar-session-time"),
         )
       }
     }
-    if (detail != null || children != null) {
+    if (detail != null) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (detail != null) {
-          Text(
-            text = detail,
-            style = ClawTheme.type.rowCaption,
-            fontWeight = if (state.attention != null || state.failure != null) FontWeight.SemiBold else null,
-            color =
-              when {
-                state.attention != null -> colors.statusColorOn(colors.warning, background)
-                state.failure != null -> colors.statusColorOn(colors.danger, background)
-                else -> caption
-              },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-          )
-        }
+        Text(
+          text = detail,
+          style = ClawTheme.type.rowCaption,
+          fontWeight = if (state.attention != null || state.failure != null) FontWeight.SemiBold else null,
+          color =
+            when {
+              state.attention != null -> colors.statusColorOn(colors.warning, background)
+              state.failure != null -> colors.statusColorOn(colors.danger, background)
+              else -> caption
+            },
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
+        )
         children?.let { SidebarSessionChildrenToggle(it, palette) }
       }
     }
@@ -585,21 +609,24 @@ internal fun RowScope.SidebarSessionContent(
 private fun SidebarSessionChildrenToggle(
   children: SidebarSessionChildren,
   palette: SidebarPalette,
+  modifier: Modifier = Modifier,
+  /** Beside the title, where the chip leaves the title as much room as it can. */
+  compact: Boolean = false,
 ) {
   // The toggle merges the count and chevron into one control, read as "3, Expand child sessions".
   // It paints a small chip; Compose extends its touch area to the full target around it.
   Row(
     modifier =
-      Modifier
+      modifier
         .heightIn(min = 28.dp)
         .clip(CircleShape)
-        .background(palette.selection)
+        .background(ClawTheme.colors.fill)
         .clickable(role = Role.Button, onClick = children.onToggle)
-        .widthIn(min = ClawTheme.spacing.touchTarget)
+        .widthIn(min = if (compact) 0.dp else ClawTheme.spacing.touchTarget)
         .testTag("sidebar-session-children-toggle")
-        .padding(horizontal = 10.dp),
+        .padding(horizontal = if (compact) 8.dp else 10.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp, Alignment.CenterHorizontally),
   ) {
     if (!children.expanded) {
       children.collapsedActivity?.let { SidebarSessionActivityIndicator(activity = it, palette = palette) }
@@ -627,9 +654,12 @@ internal fun SidebarRowSurface(
   onDragActiveChange: (Boolean) -> Unit = {},
   contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
   actions: SidebarRowActions? = null,
+  showDivider: Boolean = false,
   content: @Composable RowScope.() -> Unit,
 ) {
   val actionsLabel = nativeString("Chat actions")
+  val contentStart = contentPadding.calculateStartPadding(LocalLayoutDirection.current)
+  val pressed = ripple(color = palette.selectionMarker)
   SidebarRowDrag(
     dragKey = dragKey,
     enabled = enabled,
@@ -642,6 +672,7 @@ internal fun SidebarRowSurface(
         Modifier
           .fillMaxWidth()
           .heightIn(min = 48.dp)
+          .sessionRowDivider(palette.hairline.takeIf { showDivider && !visualDragging }, start = contentStart)
           .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
           .background(
             if (selected == true) {
@@ -651,12 +682,12 @@ internal fun SidebarRowSurface(
             } else {
               Color.Transparent
             },
-          ).sessionColorStripe(stripeColor)
+          ).sessionColorStripe(stripeColor ?: palette.selectionMarker.takeIf { selected == true })
           .then(
             if (selected == null) {
-              Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+              Modifier.clickable(interactionSource = null, indication = pressed, enabled = enabled, role = Role.Button, onClick = onClick)
             } else {
-              Modifier.selectable(enabled = enabled, selected = selected, role = Role.Button, onClick = onClick)
+              Modifier.selectable(selected = selected, interactionSource = null, indication = pressed, enabled = enabled, role = Role.Button, onClick = onClick)
             },
           ).semantics {
             if (stateDescription != null) this.stateDescription = stateDescription
@@ -681,6 +712,48 @@ internal fun SidebarRowSurface(
       content = content,
     )
     actions?.sheet?.invoke()
+  }
+}
+
+/** The one New chat control: the drawer's footer and the Threads list draw the same capsule. */
+@Composable
+internal fun NewChatButton(
+  label: String,
+  creating: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  elevation: Dp = ClawTheme.colors.surfaceElevation,
+) {
+  val colors = ClawTheme.colors
+  val interactions = remember { MutableInteractionSource() }
+  Box(
+    modifier =
+      modifier
+        .heightIn(min = ClawTheme.spacing.touchTarget)
+        .clickable(interactionSource = interactions, indication = null, enabled = !creating, role = Role.Button, onClick = onClick),
+    contentAlignment = Alignment.Center,
+  ) {
+    Row(
+      modifier =
+        Modifier
+          .heightIn(min = ClawTheme.spacing.dock)
+          .shadow(elevation = elevation, shape = CircleShape, clip = false)
+          .clip(CircleShape)
+          .background(colors.surfaceRaised)
+          .border(1.dp, colors.hairlineStrong, CircleShape)
+          .indication(interactions, LocalIndication.current)
+          .padding(start = 14.dp, end = 18.dp, top = 4.dp, bottom = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      val ink = colors.accentInkOn(colors.surfaceRaised)
+      if (creating) {
+        CircularProgressIndicator(modifier = Modifier.size(ClawTheme.spacing.iconV3), color = ink, strokeWidth = 1.67.dp, trackColor = Color.Transparent)
+      } else {
+        ClawIcon(ClawIcons.Plus, contentDescription = null, tint = ink)
+      }
+      Text(label, style = ClawTheme.type.label, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
   }
 }
 

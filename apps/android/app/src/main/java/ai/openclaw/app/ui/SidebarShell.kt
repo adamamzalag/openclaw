@@ -11,10 +11,12 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.recalculateWindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DrawerState
@@ -194,12 +196,13 @@ internal fun SidebarNavigationShell(
 
   BoxWithConstraints(Modifier.fillMaxSize()) {
     val density = LocalDensity.current
+    // The panel has its own colour and outline, so it starts below the status bar instead of running behind it.
+    val safeTop = WindowInsets.safeDrawing.getTop(density)
+    val bandTop = maxOf(sidebarBand?.top ?: 0, safeTop)
+    val bandBottom = sidebarBand?.bottom ?: constraints.maxHeight
     val bandInsets =
       with(density) {
-        PaddingValues(
-          top = (sidebarBand?.top ?: 0).toDp(),
-          bottom = (sidebarBand?.let { constraints.maxHeight - it.bottom } ?: 0).toDp(),
-        )
+        PaddingValues(top = bandTop.toDp(), bottom = (constraints.maxHeight - bandBottom).toDp())
       }
     val surface = MaterialTheme.colorScheme.surfaceContainer
     val radius = ClawTheme.radii.sheetV3
@@ -228,10 +231,10 @@ internal fun SidebarNavigationShell(
                   IntOffset(-overshoot, 0)
                 }.layout { measurable, constraints ->
                   // Keep Material's real width anchors; only the stationary vertical band changes.
-                  val height = sidebarBand?.height ?: constraints.maxHeight
+                  val height = (bandBottom - bandTop).coerceAtLeast(0)
                   val sheet = measurable.measure(Constraints.fixed(constraints.maxWidth, height))
                   layout(sheet.width, constraints.maxHeight) {
-                    sheet.place(0, sidebarBand?.top ?: 0)
+                    sheet.place(0, bandTop)
                   }
                 }
                 // Consume only the stationary band's vertical displacement. Recalculating
