@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w360dp-h1000dp-mdpi")
 class SessionsScreenDescendantSignalsTest : ThreadsScreenTestBase() {
   @Test
-  fun aFoldedParentShowsAndSpeaksAllFiveSignalsInBothLayoutsUntilItUnfolds() =
+  fun aFoldedParentShowsAndSpeaksAllFiveSignalsUntilItUnfolds() =
     withThreads { _, model, runtime ->
       fun child(
         name: String,
@@ -41,25 +41,19 @@ class SessionsScreenDescendantSignalsTest : ThreadsScreenTestBase() {
       askIn(runtime, "agent:main:asking")
       val parent = composeRule.onNode(hasText("Parent chat") and hasClickAction())
 
-      for (layout in listOf("Detailed", "Compact")) {
-        composeRule.onNodeWithContentDescription("Filter and sort").performClick()
-        composeRule.onNodeWithText(layout).performClick().assertIsSelected()
-        composeRule.onNodeWithText("Done").performClick()
+      composeRule.onNodeWithContentDescription("Collapse child sessions").performClick()
+      composeRule.onNodeWithText("Child node-screenshot").assertDoesNotExist()
+      parent.assertIsDisplayed().assert(hasText("Needs attention"))
+      parent.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Thread failed, Current thread, Working, Unread"))
+      // The parent holds the open thread; it is not the open thread.
+      parent.assertIsNotSelected()
+      composeRule.onNodeWithTag("claw-session-contains-current", useUnmergedTree = true).assertIsDisplayed()
+      composeRule.onNodeWithTag("claw-session-slot-Working", useUnmergedTree = true).assertExists()
 
-        composeRule.onNodeWithContentDescription("Collapse child sessions").performClick()
-        composeRule.onNodeWithText("Child node-screenshot").assertDoesNotExist()
-        parent.assertIsDisplayed().assert(hasText("Needs attention"))
-        parent.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Thread failed, Current thread, Working, Unread"))
-        // The parent holds the open thread; it is not the open thread.
-        parent.assertIsNotSelected()
-        composeRule.onNodeWithTag("claw-session-contains-current", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("claw-session-slot-Working", useUnmergedTree = true).assertExists()
-
-        composeRule.onNodeWithContentDescription("Expand child sessions").performClick()
-        parent.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
-        composeRule.onNodeWithText("Needs attention").assertDoesNotExist()
-        composeRule.onNodeWithTag("claw-session-contains-current", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNode(hasText("Child node-screenshot") and hasClickAction()).assertIsSelected()
-      }
+      composeRule.onNodeWithContentDescription("Expand child sessions").performClick()
+      parent.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+      composeRule.onNodeWithText("Needs attention").assertDoesNotExist()
+      composeRule.onNodeWithTag("claw-session-contains-current", useUnmergedTree = true).assertDoesNotExist()
+      composeRule.onNode(hasText("Child node-screenshot") and hasClickAction()).assertIsSelected()
     }
 }

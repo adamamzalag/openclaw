@@ -6,6 +6,7 @@ import android.view.inspector.WindowInspector
 import androidx.activity.ComponentDialog
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -56,35 +57,34 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Config(sdk = [34], qualifiers = "w1000dp-h1000dp-mdpi")
 class SessionsLayoutAccessibilityTest : ThreadsScreenTestBase() {
   @Test
-  fun layoutAndSortLiveInTheFilterSheetAndStayIndependentAcrossRestoration() =
+  @Config(sdk = [34], qualifiers = "w412dp-h915dp-mdpi")
+  fun theFilterSheetHoldsOnlyStatusSortAndGroupingUnderHalfTheScreenAndSurvivesRestoration() =
     withThreads { restoration, model, _ ->
-      fun restore() {
-        restoration.emulateSavedInstanceStateRestore()
-        composeRule.waitForIdle()
-      }
-
       composeRule.onNodeWithContentDescription("Filter and sort").performClick()
-      composeRule.onNodeWithText("Detailed").assertIsSelected()
-      composeRule.onNodeWithText("Compact").performClick().assertIsSelected()
-      // Layout is a preference, not a filter: it neither marks the button nor offers a reset.
-      composeRule.onNodeWithText("Reset").assertIsNotEnabled()
-      restore()
-      composeRule.onNodeWithText("Done").assertDoesNotExist()
+      composeRule.waitForIdle()
+      val chips = composeRule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).fetchSemanticsNodes()
+      assertEquals(
+        listOf("Active", "Current", "Snoozed", "Automations", "Archived", "Last updated (newest)", "Oldest first", "Folders", "None"),
+        chips.map { it.config[SemanticsProperties.Text].single().text },
+      )
+      for (label in listOf("Status", "Sort", "Group by", "Reset", "Done")) composeRule.onNodeWithText(label).assertIsDisplayed()
+      for (gone in listOf("Search threads", "Off", "On", "Layout", "Detailed", "Compact")) composeRule.onNodeWithText(gone).assertDoesNotExist()
+      // The title sits below the handle, so allow for it: 11dp above and below a 4dp bar.
+      val title = composeRule.onNodeWithText("Filter and sort").fetchSemanticsNode()
+      val sheetHeight = 915f - title.positionOnScreen.y + 26f
+      assertTrue("Sheet is $sheetHeight of 915", sheetHeight < 915f / 2)
 
-      composeRule.onNodeWithContentDescription("Filter and sort").performClick()
-      composeRule.onNodeWithText("Compact").assertIsSelected()
-      composeRule.onNodeWithText("Last updated (newest)").assertIsSelected()
       composeRule
         .onNodeWithText("Oldest first")
         .assertIsNotSelected()
         .performClick()
         .assertIsSelected()
       composeRule.onNodeWithText("Done").performClick()
-      restore()
+      restoration.emulateSavedInstanceStateRestore()
+      composeRule.waitForIdle()
 
       composeRule.onNodeWithContentDescription("Filter and sort, filters applied").assertIsDisplayed().performClick()
       composeRule.onNodeWithText("Oldest first").assertIsSelected()
-      composeRule.onNodeWithText("Compact").assertIsSelected()
       composeRule.runOnIdle { assertEquals(SessionViewOptions(newest = false), model.sessionViewOptions.value) }
     }
 
@@ -349,17 +349,14 @@ class SessionsLayoutAccessibilityTest : ThreadsScreenTestBase() {
   fun filteredListsAlsoHoldRowGeometryWhileTouched() =
     withThreads { _, model, runtime ->
       val publish = rosterPublisher(model, runtime)
-      // Automations in Compact layout: an idle automation turning failed above a touched row must not shift it.
-      composeRule.onNodeWithContentDescription("Filter and sort").performClick()
-      composeRule.onNodeWithText("Compact").performClick().assertIsSelected()
-      composeRule.onNodeWithText("Done").performClick()
+      // System rows have one line at rest: one turning failed above a touched row gains a line and must not shift it.
       composeRule.runOnIdle {
         model.setSessionViewOptions(SessionViewOptions(status = SessionFilter.Automations))
       }
       val open = """{"key":"agent:main:node-screenshot","agentId":"main","label":"Open chat","updatedAt":3}"""
-      val cronTop = """{"key":"agent:main:cron:top","agentId":"main","label":"Nightly sync","updatedAt":2}"""
-      val cronBottom = """{"key":"agent:main:cron:bottom","agentId":"main","label":"Weekly report","updatedAt":1}"""
-      publish("$open,$cronTop,$cronBottom")
+      val systemTop = """{"key":"agent:main:nightly","createdActor":{"type":"system"},"agentId":"main","label":"Nightly sync","updatedAt":2}"""
+      val systemBottom = """{"key":"agent:main:weekly","createdActor":{"type":"system"},"agentId":"main","label":"Weekly report","updatedAt":1}"""
+      publish("$open,$systemTop,$systemBottom")
       val bottomBefore =
         composeRule
           .onNodeWithText("Weekly report")
@@ -368,12 +365,12 @@ class SessionsLayoutAccessibilityTest : ThreadsScreenTestBase() {
           .boundsInRoot
       composeRule.onRoot().performTouchInput { down(Offset(centerX, bottomBefore.center.y)) }
       publish(
-        """$open,{"key":"agent:main:cron:top","agentId":"main","label":"Nightly sync","updatedAt":2,"status":"failed","unread":true},$cronBottom""",
+        """$open,{"key":"agent:main:nightly","createdActor":{"type":"system"},"agentId":"main","label":"Nightly sync","updatedAt":2,"status":"failed","unread":true},$systemBottom""",
       )
       composeRule.waitUntil {
         composeRule.runOnIdle {
           model.chatSessions.value
-            .firstOrNull { it.key == "agent:main:cron:top" }
+            .firstOrNull { it.key == "agent:main:nightly" }
             ?.status == "failed"
         }
       }

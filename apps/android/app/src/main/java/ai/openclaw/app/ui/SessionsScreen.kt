@@ -37,7 +37,6 @@ import ai.openclaw.app.ui.design.rowBackground
 import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.design.sessionColorNames
 import ai.openclaw.app.ui.design.sessionColorStripe
-import ai.openclaw.app.ui.sessions.Choices
 import ai.openclaw.app.ui.sessions.SessionFilterButton
 import ai.openclaw.app.ui.sessions.SessionFolderMenu
 import ai.openclaw.app.ui.sessions.SessionTreeEntry
@@ -156,7 +155,6 @@ internal fun SessionsScreen(
     viewModel.setSessionViewOptions(SessionViewOptions())
   }
   BackHandler(enabled = searchVisible, onBack = ::closeSearch)
-  var compactLayout by rememberSaveable { mutableStateOf(false) }
   var sessionStatusNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
   var collapsedSessionKeys by
     rememberSaveable(activeGatewayStableId, stateSaver = CollapsedSessionKeysSaver) {
@@ -290,16 +288,7 @@ internal fun SessionsScreen(
           modifier = Modifier.testTag("threads-search-toggle"),
         )
         ClawCircleIconButton(icon = ClawIcons.FolderPlus, contentDescription = nativeString("New folder"), onClick = folders.create)
-        SessionFilterButton(options, viewModel::setSessionViewOptions) {
-          Choices(nativeString("Search threads"), searchVisible, listOf(false to nativeString("Off"), true to nativeString("On"))) {
-            if (it) searchVisible = true else closeSearch()
-          }
-          Choices(
-            nativeString("Layout"),
-            compactLayout,
-            listOf(false to nativeString("Detailed"), true to nativeString("Compact")),
-          ) { compactLayout = it }
-        }
+        SessionFilterButton(options, viewModel::setSessionViewOptions)
       }
       if (searchVisible) {
         ThreadSearchField(
@@ -419,7 +408,6 @@ internal fun SessionsScreen(
                   currentSessionKey = shown.currentSessionKey,
                   filter = filter,
                   nowMs = shown.nowMs,
-                  compact = compactLayout,
                   attentionStatus = attentionStatus(session, shown.attention),
                   pinAccess = if (isConnected) pinAccess else PersonalSessionPinAccess.ReadOnly,
                   expanded = session.key !in collapsedSessionKeys,
@@ -530,7 +518,6 @@ private fun SessionRow(
   currentSessionKey: String,
   filter: SessionFilter,
   nowMs: Long,
-  compact: Boolean,
   /** A question or approval waiting in this thread; it explains the row's place under "Needs you". */
   attentionStatus: String?,
   pinAccess: PersonalSessionPinAccess,
@@ -554,7 +541,6 @@ private fun SessionRow(
       attentionStatus = attentionStatus,
       expanded = expanded,
       showWakeTime = filter == SessionFilter.Snoozed,
-      compact = compact,
     )
   val indent = threadIndent * entry.depth.coerceAtMost(3)
   val canChangeArchived = !session.sessionId.isNullOrBlank()
@@ -731,7 +717,6 @@ internal fun sessionRowState(
   attentionStatus: String? = null,
   expanded: Boolean = true,
   showWakeTime: Boolean = false,
-  compact: Boolean = false,
 ): ClawSessionRowState {
   val session = entry.session
   // Children that are not loaded have no rows of their own, so the parent speaks for them too.
@@ -773,7 +758,7 @@ internal fun sessionRowState(
     working = working?.let(::line),
     attention = attention?.let(::line),
     failure = failure?.let(::line),
-    channel = wake ?: quiet.takeIf { !compact },
+    channel = wake ?: quiet,
     unread = nativeString("Unread").takeIf { session.unread == true || hidden.hasUnread },
     containsCurrent = containsCurrent,
   )

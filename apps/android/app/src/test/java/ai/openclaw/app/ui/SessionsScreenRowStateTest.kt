@@ -46,26 +46,22 @@ class SessionsScreenRowStateTest {
     assertEquals("Failed", state(session().copy(status = "timed_out", unread = true)).detail)
 
     assertEquals("Discord", state(session("agent:main:discord:channel:1")).detail)
-    assertNull(state(session("agent:main:discord:channel:1"), compact = true).detail)
-    assertEquals("Working", state(live, compact = true).detail)
   }
 
   @Test
   fun aCollapsedParentSpeaksForTheChildrenItHides() {
     val hidden = SessionDescendantState(containsCurrent = true, hasRunning = true, hasUnread = true, hasFailure = true, hasAttention = true)
     val current = SessionDescendantState(containsCurrent = true)
-    for (compact in listOf(false, true)) {
-      val collapsed = state(session(), hidden, hasChildren = true, expanded = false, compact = compact)
-      assertEquals("Needs attention", collapsed.detail)
-      assertEquals("Thread failed, Current thread, Working, Unread", collapsed.unseenStatus)
-      assertEquals("Current thread", collapsed.containsCurrent)
-      val expanded = state(session(), hidden, hasChildren = true, expanded = true, compact = compact)
-      assertEquals(listOf(null, null, null, null), listOf(expanded.detail, expanded.unseenStatus, expanded.containsCurrent, expanded.slot))
-      // With nothing else to report it is said once: on the second line, or for TalkBack alone when Compact has none.
-      val quiet = state(session(), current, hasChildren = true, expanded = false, compact = compact)
-      assertEquals("Current thread", quiet.containsCurrent)
-      assertEquals("Current thread".takeIf { !compact } to "Current thread".takeIf { compact }, quiet.detail to quiet.unseenStatus)
-    }
+    val collapsed = state(session(), hidden, hasChildren = true, expanded = false)
+    assertEquals("Needs attention", collapsed.detail)
+    assertEquals("Thread failed, Current thread, Working, Unread", collapsed.unseenStatus)
+    assertEquals("Current thread", collapsed.containsCurrent)
+    val expanded = state(session(), hidden, hasChildren = true, expanded = true)
+    assertEquals(listOf(null, null, null, null), listOf(expanded.detail, expanded.unseenStatus, expanded.containsCurrent, expanded.slot))
+    // With nothing else to report it is said once, on the second line.
+    val quiet = state(session(), current, hasChildren = true, expanded = false)
+    assertEquals("Current thread", quiet.containsCurrent)
+    assertEquals("Current thread" to null, quiet.detail to quiet.unseenStatus)
     // A running child that has not loaded has no row of its own.
     assertEquals(ClawSessionSlot.Working, state(session(), SessionDescendantState(hasRunning = true)).slot)
   }
@@ -73,7 +69,7 @@ class SessionsScreenRowStateTest {
   @Test
   fun snoozedThreadsAlwaysSayWhenTheyWake() {
     val snoozed = session().copy(snoozedUntil = now + 3_600_000)
-    val row = state(snoozed, showWakeTime = true, compact = true)
+    val row = state(snoozed, showWakeTime = true)
     assertNull(row.time)
     assertTrue(row.detail.orEmpty(), row.detail.orEmpty().startsWith("Wakes "))
     val busy = state(snoozed.copy(status = "running", hasActiveRun = true), showWakeTime = true)
@@ -89,7 +85,6 @@ class SessionsScreenRowStateTest {
     expanded: Boolean = true,
     attentionStatus: String? = null,
     showWakeTime: Boolean = false,
-    compact: Boolean = false,
   ): ClawSessionRowState =
     sessionRowState(
       entry = SessionTreeEntry(session, depth = 0, hasChildren = hasChildren, descendantState = descendants),
@@ -98,6 +93,5 @@ class SessionsScreenRowStateTest {
       attentionStatus = attentionStatus,
       expanded = expanded,
       showWakeTime = showWakeTime,
-      compact = compact,
     )
 }
