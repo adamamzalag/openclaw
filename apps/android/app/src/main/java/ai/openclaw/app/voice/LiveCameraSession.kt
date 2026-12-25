@@ -24,6 +24,7 @@ internal class LiveCameraSession(
   private val isSelected: () -> Boolean,
   private val releaseMicrophone: () -> Unit,
   private val onCleanupFailure: () -> Unit = {},
+  private val voice: String? = null,
 ) {
   private val voiceSessionId = UUID.randomUUID().toString()
   private val stopped = AtomicBoolean(false)
@@ -60,6 +61,7 @@ internal class LiveCameraSession(
             put("mode", JsonPrimitive("realtime"))
             put("brain", JsonPrimitive("agent-consult"))
             put("transport", JsonPrimitive("webrtc"))
+            voice?.let { put("voice", JsonPrimitive(it)) }
             put("capabilities", JsonArray(listOf("camera-frame", "gateway-control-v1").map(::JsonPrimitive)))
           }.toString(),
           timeoutMs = 45_000,

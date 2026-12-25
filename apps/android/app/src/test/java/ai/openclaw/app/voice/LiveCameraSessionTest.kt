@@ -45,12 +45,13 @@ class LiveCameraSessionTest {
           requests.add(method to request)
           if (method == "talk.client.create") created(request) else "{}"
         }
-      val session = LiveCameraSession(lease, target, { true }, { released += 1 })
+      val session = LiveCameraSession(lease, target, { true }, { released += 1 }, voice = "cedar")
       assertEquals("answer", session.connect(offer))
       assertEquals(1, exchanges)
       val request = requests.single().second
       assertEquals(JsonPrimitive("gpt-live-1.2"), request["model"])
       assertEquals(JsonPrimitive(target.callKey), request["sessionKey"])
+      assertEquals(JsonPrimitive("cedar"), request["voice"])
       assertEquals(Json.parseToJsonElement("[\"camera-frame\",\"gateway-control-v1\"]"), request["capabilities"])
       session.close()
       session.close()

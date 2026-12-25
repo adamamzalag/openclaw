@@ -288,6 +288,34 @@ class AndroidAudioInputSessionTest {
   }
 
   @Test
+  fun preferredWiredMicrophoneKeepsRepliesOnItsHeadsetWithBluetoothConnected() {
+    for (type in listOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET)) {
+      val headsetMic = audioDevice(type)
+      val headset = audioDevice(type)
+      val bluetooth = audioDevice(AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+      val speaker = audioDevice(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+      shadowAudioManager.setInputDevices(listOf(audioDevice(AudioDeviceInfo.TYPE_BLUETOOTH_SCO), headsetMic))
+      shadowAudioManager.setAvailableCommunicationDevices(listOf(speaker, bluetooth, headset))
+      AndroidAudioInputSession
+        .open(
+          context,
+          sampleRateHz = 24_000,
+          frameBytes = 4_800,
+          communication = true,
+          preferredDeviceKey = audioInputDeviceKey(headsetMic),
+          setPreferredDevice = { true },
+        ).use { input ->
+          assertEquals(headset, audioManager.communicationDevice)
+          assertEquals(type, input.requestedInputType)
+          input.setSpeakerEnabled(true)
+          assertEquals(speaker, audioManager.communicationDevice)
+          input.setSpeakerEnabled(false)
+          assertEquals(headset, audioManager.communicationDevice)
+        }
+    }
+  }
+
+  @Test
   fun stableInputKeyUsesDeviceAttributesInsteadOfRuntimeId() {
     val key = audioInputDeviceKey(type = 26, address = "usb:1", productName = "Desk Mic")
 

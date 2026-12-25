@@ -2,11 +2,14 @@ package ai.openclaw.app.ui.talk
 
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.chat.SelectedTalkTarget
+import ai.openclaw.app.hasPermission
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.requiresSetup
 import ai.openclaw.app.ui.chat.LiveCameraDialog
 import ai.openclaw.app.ui.chat.chatHeaderSessionTitle
+import ai.openclaw.app.ui.design.rememberClawSheetController
+import android.Manifest
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,7 +24,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import java.io.Serializable
 
 @Composable
 internal fun currentTalkState(viewModel: MainViewModel): TalkState {
@@ -89,6 +94,12 @@ private fun TalkCamera(
   key(target) { LiveCameraDialog(viewModel, target, onDismiss = dismiss) }
 }
 
+private data class TalkFailure(
+  val message: String,
+  val endsTalk: Boolean,
+  val started: Long,
+) : Serializable
+
 @Composable
 internal fun TalkHost(
   viewModel: MainViewModel,
@@ -101,11 +112,34 @@ internal fun TalkHost(
   val scope = rememberCoroutineScope()
   var camera by remember { mutableStateOf<SelectedTalkTarget?>(null) }
   camera?.let { target -> TalkCamera(viewModel, target) { camera = null } }
-  if (!enabled) return
+  var failure by rememberSaveable { mutableStateOf<TalkFailure?>(null) }
+  val currentFailure = failure?.takeIf { it.started == started }
+  val recovering = !enabled && currentFailure?.endsTalk == true
+  val visible by rememberUpdatedState((enabled && expanded) || recovering)
+  LaunchedEffect(viewModel) {
+    viewModel.talkFailureNotice.filterNotNull().collect { notice ->
+      if (!visible) return@collect
+      failure = TalkFailure(notice.text, notice.endsTalk, viewModel.talkStartedAtMs.value)
+      viewModel.acknowledgeTalkModeFailure(notice)
+    }
+  }
+  if (!enabled && !recovering) return
   val target = rememberSaveable { viewModel.selectedTalkTarget() }
   val entries by viewModel.talkConversation.collectAsState()
   val previous = rememberSaveable { entries.lastOrNull { it.text.isNotBlank() }?.id.orEmpty() }
-  if (!expanded) return
+  if (!expanded && !recovering) return
+  val connected by viewModel.isConnected.collectAsState()
+  val voice by viewModel.talkVoice.collectAsState()
+  val voiceSheet = rememberClawSheetController()
+  TalkVoicePickerSheet(voiceSheet, voice, viewModel::selectTalkVoice, viewModel::refreshTalkVoices)
+  val showChat = {
+    failure = null
+    onShowChat()
+  }
+  val state = currentTalkState(viewModel)
+  LaunchedEffect(state) {
+    if (enabled && state == TalkState.Thinking) failure = null
+  }
   val speaker by viewModel.talkSpeakerEnabled.collectAsState()
   val speakerControlAvailable by viewModel.talkSpeakerControlAvailable.collectAsState()
   val sessions by viewModel.chatSessions.collectAsState()
@@ -132,7 +166,7 @@ internal fun TalkHost(
   TalkFullScreen(
     title = chatHeaderSessionTitle(active) { nativeString("New chat") },
     started = started,
-    state = currentTalkState(viewModel),
+    state = state,
     lastWords =
       entries
         .lastOrNull { it.text.isNotBlank() }
@@ -140,10 +174,11 @@ internal fun TalkHost(
         ?.text
         ?: transcript,
     speaker = speaker.takeIf { speakerControlAvailable },
-    onShowChat = onShowChat,
+    onShowChat = showChat,
     onMute = { viewModel.setTalkMicrophoneMuted(!muted) },
     onSpeaker = { viewModel.setTalkSpeakerEnabled(!speaker) },
     onCamera = {
+      failure = null
       scope.launch {
         try {
           viewModel.handoffTalkToCamera(target)
@@ -155,6 +190,32 @@ internal fun TalkHost(
         }
       }
     },
-    onEnd = { viewModel.setTalkModeEnabled(false) },
+    onEnd = {
+      failure = null
+      viewModel.setTalkModeEnabled(false)
+    },
+    voice =
+      TalkVoiceButton(
+        label = talkVoiceValue(voice),
+        enabled = recovering || state != TalkState.Connecting,
+        onClick = { if (voiceSheet.open()) viewModel.refreshTalkVoices() },
+      ).takeIf { voice.supported },
+    problem =
+      currentFailure?.let {
+        TalkProblem(
+          message = it.message,
+          ended = recovering,
+          canRetry = connected,
+          onRetry = {
+            val current = viewModel.selectedTalkTarget()
+            if (current.gatewayId == target.gatewayId && current.selectedKey == target.selectedKey && context.hasPermission(Manifest.permission.RECORD_AUDIO)) {
+              viewModel.startTalkAfterPermission(current)
+            } else {
+              showChat()
+            }
+          },
+          onDismiss = { failure = null },
+        )
+      },
   )
 }

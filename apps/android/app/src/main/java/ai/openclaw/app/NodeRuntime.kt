@@ -2644,6 +2644,12 @@ class NodeRuntime internal constructor(
 
   fun setTalkSpeakerEnabled(enabled: Boolean) = talkMode.setSpeakerEnabled(enabled)
 
+  internal val talkVoice get() = talkMode.voiceSelection.state
+
+  internal fun selectTalkVoice(voiceId: String) = talkMode.selectVoice(voiceId)
+
+  internal fun refreshTalkVoices() = launchGatewayRefresh { talkMode.refreshVoices { refreshTalkSetupReadinessFromGateway() } }
+
   val talkMicrophoneMuted: StateFlow<Boolean>
     get() = talkMode.isMicrophoneMuted
 
@@ -4456,6 +4462,7 @@ class NodeRuntime internal constructor(
           }
         },
         onCleanupFailure = onCleanupFailure,
+        voice = talkMode.voiceSelection.realtimeVoice(),
       )
     liveCameraSession = owner
     return owner
@@ -8154,27 +8161,34 @@ class NodeRuntime internal constructor(
       }
       return GatewayTalkSetupReadiness.unverified()
     }
-    val readiness =
+    var catalogLoaded = false
+    val catalog =
       try {
-        val catalog = requestGatewayObject(gatewayScope, "talk.catalog", "{}")
-        // talk.config selects native stt-tts versus realtime. A failed read must not
-        // fall back to the realtime catalog gate; Talk Mode loads the same config itself.
-        val talkConfig =
-          try {
-            requestGatewayObject(gatewayScope, "talk.config", "{}")?.get("config").asObjectOrNull()
-          } catch (error: CancellationException) {
-            throw error
-          } catch (_: Throwable) {
-            null
-          }
-        talkSetupReadinessFromGateway(catalog, talkConfig)
+        requestGatewayObject(gatewayScope, "talk.catalog", "{}").also { catalogLoaded = true }
       } catch (error: CancellationException) {
         throw error
       } catch (_: Throwable) {
+        null
+      }
+    // talk.config selects native stt-tts versus realtime. A failed read must not
+    // fall back to the realtime catalog gate; Talk Mode loads the same config itself.
+    val talkConfig =
+      try {
+        requestGatewayObject(gatewayScope, "talk.config", "{}")?.get("config").asObjectOrNull()
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Throwable) {
+        null
+      }
+    val readiness =
+      if (catalogLoaded) {
+        talkSetupReadinessFromGateway(catalog, talkConfig)
+      } else {
         GatewayTalkSetupReadiness.unverified(GatewayTalkSetupIssue.CatalogLoadFailed)
       }
     talkSetupRefreshGuard.publishGatewayRefresh(gatewayScope, refreshGeneration) {
       _talkSetupReadiness.value = readiness
+      talkMode.voiceSelection.publish(catalog, talkConfig)
     }
     return readiness
   }

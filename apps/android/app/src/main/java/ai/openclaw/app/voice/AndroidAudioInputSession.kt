@@ -274,7 +274,9 @@ internal class AndroidAudioInputSession private constructor(
 
         else -> {
           val fallback = if (speakerEnabled == false) AudioDeviceInfo.TYPE_BUILTIN_EARPIECE else AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-          bluetoothDevice ?: available.firstOrNull { it.type in externalCommunicationOutputs }
+          bluetoothDevice
+            ?: preferredInput?.let { selectHeadsetOutput(available, it) }
+            ?: available.firstOrNull { it.type in externalCommunicationOutputs }
             ?: available.firstOrNull { it.type == fallback }
         }
       }
@@ -503,6 +505,16 @@ private fun selectCommunicationDevice(
   val candidates = devices.filter { it.type == input.type }
   val address = input.address.trim()
   return candidates.firstOrNull { address.isNotEmpty() && it.address == address } ?: candidates.singleOrNull()
+}
+
+private fun selectHeadsetOutput(
+  devices: List<AudioDeviceInfo>,
+  input: AudioDeviceInfo,
+): AudioDeviceInfo? {
+  if (input.type !in externalCommunicationOutputs) return null
+  val candidates = devices.filter { it.type == input.type }
+  val address = input.address.trim()
+  return candidates.firstOrNull { address.isNotEmpty() && it.address == address } ?: candidates.firstOrNull()
 }
 
 internal fun audioInputDeviceKey(device: AudioDeviceInfo): String = audioInputDeviceKey(device.type, device.address, device.productName.toString())

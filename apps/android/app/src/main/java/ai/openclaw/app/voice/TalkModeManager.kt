@@ -166,6 +166,7 @@ private val TalkModeRoute.description: NativeText?
 internal data class TalkFailureNotice(
   val text: String,
   val owner: Any,
+  val endsTalk: Boolean = true,
 )
 
 private data class TalkConfigCache(
@@ -255,7 +256,7 @@ class TalkModeManager internal constructor(
   val isSpeaking: StateFlow<Boolean> = _isSpeaking
 
   private val playbackLock = Any()
-  private var currentVoice: Pair<String, String>? = null
+  internal val voiceSelection = TalkVoiceSelection()
 
   private val status = MutableStateFlow(TalkStatus(text = nativeText("Off"), state = TalkStatusState.Off))
   private val currentStatus: TalkStatus get() = status.value
@@ -272,7 +273,7 @@ class TalkModeManager internal constructor(
       if (status.state == TalkStatusState.TalkFailure && !status.failureAcknowledged) {
         TalkFailureNotice(status.text.resolveNativeText(), status.owner)
       } else {
-        status.turnFailure?.let { TalkFailureNotice(it.text.resolveNativeText(), it) }
+        status.turnFailure?.let { TalkFailureNotice(it.text.resolveNativeText(), it, endsTalk = false) }
       }
     }
 
@@ -637,7 +638,7 @@ class TalkModeManager internal constructor(
     }
     realtimeAgentCoordinator.resetTransport()
     configCache.set(TalkConfigCache())
-    synchronized(playbackLock) { currentVoice = null }
+    voiceSelection.reset()
     gatewayWorkJob.cancel()
     gatewayWorkJob = SupervisorJob()
     gatewayWorkScope = CoroutineScope(scope.coroutineContext + gatewayWorkJob)
@@ -1154,6 +1155,7 @@ class TalkModeManager internal constructor(
         ensureConfigLoaded()
         if (generation != startGeneration.get() || !_isEnabled.value || stopRequested) return@launch
         val route = configCache.get().value.route
+        voiceSelection.callStarted(if (route == TalkModeRoute.RealtimeRelay) TalkVoiceRoute.Realtime else TalkVoiceRoute.Speech)
         if (route == TalkModeRoute.RealtimeRelay) {
           startRealtimeRelay(generation)
         } else {
@@ -1199,6 +1201,7 @@ class TalkModeManager internal constructor(
         _isListening.value = false
         setStatus(nativeText("Off"), state = TalkStatusState.Off)
         stopRealtimeRelay(disposition = disposition)
+        voiceSelection.callEnded()
         pendingRunId = null
         pendingFinal = null
         synchronized(completedRunsLock) {
@@ -1358,7 +1361,7 @@ class TalkModeManager internal constructor(
     }
     val language = realtimeTranscriptionLanguage(resolvedSpeechLocaleTag())
     val lease = change?.lease ?: session.captureRequestLease(gatewayStableId()) ?: error("Gateway not connected")
-    val supportsVoiceSelection = listOf("talk.voice.get", "talk.voice.set", "talk.voice.complete").all(lease::supportsMethod)
+    val supportsVoiceSelection = talkVoiceSelectionMethods.all(lease::supportsMethod)
     val transportGeneration = change?.gatewayGeneration ?: gatewayGeneration.get()
     val pinned = callSessionKey
     // Relay creation can qualify a bare key even when sessions.resolve confirmed its owner.
@@ -1381,6 +1384,8 @@ class TalkModeManager internal constructor(
           if (change != null) {
             put("voiceChangeId", JsonPrimitive(change.id))
             put("voice", JsonPrimitive(change.voice))
+          } else {
+            voiceSelection.realtimeVoice()?.let { put("voice", JsonPrimitive(it)) }
           }
           requestedLanguage?.let { put("language", JsonPrimitive(it)) }
         }
@@ -1418,6 +1423,7 @@ class TalkModeManager internal constructor(
         realtimeSessionId = sessionId
         realtimeSessionKey = sessionKey
         realtimeRequestLease = lease
+        if (change == null) voiceSelection.callStarted(TalkVoiceRoute.Realtime, acceptsChanges = supportsVoiceSelection)
         if (change != null) change.replacementSessionId = sessionId
         realtimePlayoutSession = createRealtimePlayoutSession(sessionId, lease)
         val pause = realtimeCapturePause
@@ -1508,6 +1514,7 @@ class TalkModeManager internal constructor(
           synchronized(realtimeCapturePauseLock) {
             assertVoiceChangeCurrent(change)
             realtimeVoiceChange = null
+            voiceSelection.callVoiceChanged(checkNotNull(change.replacementSessionId), change.voice)
             if (!isRealtimeCapturePaused()) setStatus(nativeText("Listening"))
           }
         }
@@ -1526,6 +1533,84 @@ class TalkModeManager internal constructor(
         Log.w(tag, "realtime voice change failed: ${error.message}")
       }
     }
+  }
+
+  private data class VoiceCall(
+    val sessionId: String,
+    val lease: GatewaySession.RequestLease,
+  )
+
+  private fun currentVoiceCall(): VoiceCall? =
+    synchronized(realtimeCapturePauseLock) {
+      val sessionId = realtimeSessionId
+      val lease = realtimeRequestLease
+      if (!_isEnabled.value || sessionId == null || lease == null || !lease.isCurrent() || !talkVoiceSelectionMethods.all(lease::supportsMethod)) {
+        null
+      } else {
+        VoiceCall(sessionId, lease)
+      }
+    }
+
+  internal suspend fun refreshVoices(loadCatalog: suspend () -> Unit) =
+    voiceSelection.refreshing {
+      val call = currentVoiceCall()
+      if (call == null || !loadCallVoices(call)) loadCatalog()
+    }
+
+  private suspend fun loadCallVoices(call: VoiceCall): Boolean {
+    val params = buildJsonObject { put("voiceSessionId", JsonPrimitive(call.sessionId)) }
+    val voices =
+      try {
+        parseTalkCallVoices(call.lease.request("talk.voice.get", params.toString()))
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        Log.w(tag, "talk.voice.get failed: ${error.message ?: error::class.simpleName}")
+        null
+      } ?: return false
+    synchronized(realtimeCapturePauseLock) {
+      if (realtimeSessionId == call.sessionId && voices.sessionId == call.sessionId) voiceSelection.publishCall(voices)
+    }
+    return true
+  }
+
+  internal fun selectVoice(voiceId: String) {
+    if (synchronized(realtimeCapturePauseLock) { realtimeVoiceChange != null }) {
+      voiceSelection.report(nativeText("A voice change is already in progress."))
+      return
+    }
+    val call = currentVoiceCall()
+    if (call == null || !voiceSelection.changesCurrentCall) {
+      voiceSelection.choose(voiceId)
+      return
+    }
+    if (!voiceSelection.beginSaving(voiceId)) return
+    val request =
+      gatewayWorkScope.launch {
+        val params =
+          buildJsonObject {
+            put("voiceSessionId", JsonPrimitive(call.sessionId))
+            put("voice", JsonPrimitive(voiceId))
+          }
+        try {
+          val payload = call.lease.request("talk.voice.set", params.toString(), timeoutMs = 75_000)
+          val applied = checkNotNull(parseTalkCallVoices(payload)) { "Gateway did not confirm the voice change" }
+          synchronized(realtimeCapturePauseLock) {
+            if (realtimeSessionId == applied.sessionId) {
+              voiceSelection.publishCall(applied)
+              voiceSelection.callVoiceChanged(applied.sessionId, applied.activeVoiceId ?: voiceId)
+            }
+          }
+          voiceSelection.finishSaving()
+        } catch (error: CancellationException) {
+          throw error
+        } catch (error: Exception) {
+          Log.w(tag, "talk.voice.set failed: ${error.message ?: error::class.simpleName}")
+          val message = nativeText("Could not change voice: \$message", error.message ?: error::class.simpleName.orEmpty())
+          voiceSelection.finishSaving(message.takeIf { _isEnabled.value })
+        }
+      }
+    request.invokeOnCompletion { error -> if (error is CancellationException) voiceSelection.finishSaving() }
   }
 
   private suspend fun completeRealtimeVoiceChange(change: RealtimeVoiceChange) {
@@ -1659,6 +1744,7 @@ class TalkModeManager internal constructor(
     finishChimesLocked()
     _isEnabled.value = false
     _isListening.value = false
+    voiceSelection.callEnded()
     val generation = startGeneration.get()
     val notify = relayStopNotification
     return { notify { synchronized(realtimeCapturePauseLock) { startGeneration.get() == generation && !_isEnabled.value } } }
@@ -3068,7 +3154,7 @@ class TalkModeManager internal constructor(
           lastSpokenText = cleaned
           setStatus(nativeText("Generating voice…"), awaitingAgent = true)
           (requestedDirective ?: TalkDirective()).copy(
-            voiceId = requestedDirective?.voiceId ?: currentVoice?.takeIf { it.first == provider }?.second,
+            voiceId = requestedDirective?.voiceId ?: voiceSelection.speechVoice(provider),
           )
         }
       try {
@@ -3077,7 +3163,7 @@ class TalkModeManager internal constructor(
             synchronized(playbackLock) {
               ensurePlaybackActive(playbackToken)
               if (requestedDirective?.voiceId != null && requestedDirective.once != true) {
-                currentVoice = result.provider to requestedDirective.voiceId
+                voiceSelection.rememberSpeechVoice(result.provider, requestedDirective.voiceId)
               }
             }
             markAudioPlaybackStarting(playbackToken)

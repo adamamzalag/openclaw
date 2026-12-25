@@ -3809,6 +3809,167 @@ class TalkModeManagerTest {
     }
 
   @Test
+  fun pickedVoiceReplacesTheLiveCallAndAFailureKeepsTheCurrentVoice() =
+    runBlocking {
+      val requests = ConcurrentLinkedQueue<JsonObject>()
+      val capturing = AtomicBoolean(true)
+      val pendingSet = AtomicReference<String>()
+      val rejectSet = AtomicBoolean(true)
+      org.robolectric.shadows.ShadowAudioRecord.setSourceProvider {
+        object : org.robolectric.shadows.ShadowAudioRecord.AudioRecordSource {
+          override fun readInByteArray(
+            bytes: ByteArray,
+            offset: Int,
+            size: Int,
+            blocking: Boolean,
+          ): Int {
+            Thread.sleep(5)
+            return size
+          }
+        }
+      }
+
+      fun voices(
+        call: String,
+        voice: String,
+        status: String = "",
+      ) = """{"voiceSessionId":"$call","provider":"openai","voice":"$voice","voices":["alloy","cedar"],"canChange":true$status}"""
+
+      fun params(method: String) = requests.filter { it["method"]?.jsonPrimitive?.content == method }.map { it.getValue("params").jsonObject }
+      try {
+        withStartedTalk(
+          interceptRequest = { request, socket ->
+            requests += request
+            val id = request.getValue("id").jsonPrimitive.content
+            when (request.getValue("method").jsonPrimitive.content) {
+              "talk.voice.get" -> {
+                socket.send("""{"type":"res","id":"$id","ok":true,"payload":${voices("playback-relay", "alloy")}}""")
+              }
+
+              "talk.voice.set" -> {
+                if (rejectSet.getAndSet(false)) {
+                  socket.send("""{"type":"res","id":"$id","ok":false,"error":{"code":"UNAVAILABLE","message":"Provider is busy"}}""")
+                } else {
+                  pendingSet.set(id)
+                  socket.send("""{"type":"event","event":"talk.voice.change","payload":{"changeId":"change-1","voiceSessionId":"playback-relay","sessionKey":"main","voice":"cedar","phase":"requested"}}""")
+                }
+              }
+
+              "talk.session.create" -> {
+                val relay = if (request.getValue("params").jsonObject.containsKey("voiceChangeId")) "replacement-relay" else "playback-relay"
+                socket.send("""{"type":"res","id":"$id","ok":true,"payload":{"relaySessionId":"$relay"}}""")
+              }
+
+              "talk.voice.complete" -> {
+                socket.send("""{"type":"res","id":"$id","ok":true,"payload":{"ok":true}}""")
+                socket.send("""{"type":"res","id":"${pendingSet.get()}","ok":true,"payload":${voices("replacement-relay", "cedar", ""","status":"applied"""")}}""")
+              }
+
+              else -> {
+                return@withStartedTalk false
+              }
+            }
+            true
+          },
+        ) { proof ->
+          val voice = proof.manager.voiceSelection.state
+          val capture =
+            Thread {
+              while (capturing.get()) {
+                proof.drainCancelledCapture()
+                Thread.sleep(5)
+              }
+            }.also { it.start() }
+          try {
+            val refresh = proof.scope.launch { proof.manager.refreshVoices { error("A live call lists its own voices") } }
+            awaitTalkWork(proof) { refresh.isCompleted }
+            assertEquals("playback-relay", params("talk.voice.get").single()["voiceSessionId"]?.jsonPrimitive?.content)
+            assertEquals(listOf("alloy", "cedar"), voice.value.voices.map { it.id })
+            assertEquals(TalkVoiceEffect.CurrentCall, voice.value.effect)
+
+            proof.manager.selectVoice("cedar")
+            assertTrue(voice.value.saving)
+            awaitTalkWork(proof) { !voice.value.saving }
+            assertTrue(voice.value.errorText, checkNotNull(voice.value.errorText).contains("Provider is busy"))
+            assertEquals("alloy", voice.value.activeVoiceId)
+            assertTrue(proof.manager.isEnabled.value)
+            assertEquals("playback-relay", readPrivateField(proof.manager, "realtimeSessionId"))
+
+            proof.manager.selectVoice("cedar")
+            proof.manager.selectVoice("alloy")
+            awaitTalkWork(proof) { !voice.value.saving }
+            assertNull(voice.value.errorText)
+            assertEquals("Cedar", voice.value.activeVoiceLabel)
+            assertEquals(listOf("cedar", "cedar"), params("talk.voice.set").map { it["voice"]?.jsonPrimitive?.content })
+            assertEquals("replacement-relay", params("talk.voice.complete").single()["voiceSessionId"]?.jsonPrimitive?.content)
+            assertEquals("replacement-relay", readPrivateField(proof.manager, "realtimeSessionId"))
+            assertTrue(proof.manager.isEnabled.value)
+          } finally {
+            proof.manager.stopAllCapture()
+            capturing.set(false)
+            capture.join(5_000)
+            assertFalse("Voice picker capture worker must terminate", capture.isAlive)
+          }
+        }
+      } finally {
+        org.robolectric.shadows.ShadowAudioRecord
+          .clearSource()
+      }
+    }
+
+  @Test
+  fun pickedVoiceWaitsForTheNextCallWhenTheGatewayCannotChangeALiveOne() =
+    runBlocking {
+      val creates = ConcurrentLinkedQueue<JsonObject>()
+      val voiceRequests = ConcurrentLinkedQueue<String>()
+      withStartedTalk(
+        responseForRequest = { request, _ ->
+          """{"snapshot":{"sessionDefaults":{"mainSessionKey":"main"}}}""".takeIf { request["method"]?.jsonPrimitive?.content == "connect" }
+        },
+        interceptRequest = { request, _ ->
+          val method = request.getValue("method").jsonPrimitive.content
+          if (method == "talk.session.create") creates += request.getValue("params").jsonObject
+          if (method.startsWith("talk.voice.")) voiceRequests += method
+          false
+        },
+      ) { proof ->
+        var loaded = false
+        val refresh = proof.scope.launch { proof.manager.refreshVoices { loaded = true } }
+        awaitTalkWork(proof) { refresh.isCompleted }
+        assertTrue("Voices fall back to the catalog", loaded)
+        assertEquals(
+          TalkVoiceEffect.NextCall,
+          proof.manager.voiceSelection.state.value.effect,
+        )
+        proof.manager.selectVoice("cedar")
+        proof.manager.setEnabled(false)
+        proof.drainCancelledCapture()
+        awaitTalkWork(proof) { !proof.manager.isListening.value }
+        proof.manager.setEnabled(true)
+        awaitTalkWork(proof) { creates.size == 2 && proof.manager.isListening.value }
+        assertEquals(listOf(null, "cedar"), creates.map { it["voice"]?.jsonPrimitive?.content })
+        assertTrue(voiceRequests.isEmpty())
+      }
+    }
+
+  @Test
+  fun pickedVoiceSpeaksTheNextReplyInNativeTalk() =
+    runBlocking {
+      withNativeTalk { proof, sends ->
+        assertEquals(
+          TalkVoiceEffect.NextReply,
+          proof.manager.voiceSelection.state.value.effect,
+        )
+        proof.manager.selectVoice("aria")
+        currentRecognizer().triggerOnResults(recognitionResults("Use my voice"))
+        advanceTalkSilence(proof)
+        awaitTalkWork(proof, advanceByMs = 100) { proof.synthesizer.requested.isCompleted }
+        assertEquals(1, sends.size)
+        assertEquals("aria", proof.synthesizer.directive?.voiceId)
+      }
+    }
+
+  @Test
   fun voiceChangeHandoffUsesItsOriginalLeaseAndWaitsForLocalReadiness() =
     runBlocking {
       for ((boundary, outcome) in listOf(
@@ -5169,11 +5330,14 @@ private data class RealtimePlaybackProof(
 private class FakeTalkSpeechSynthesizer : TalkSpeechSynthesizing {
   val requested = CompletableDeferred<Unit>()
   val result = CompletableDeferred<TalkSpeakResult>()
+  var directive: TalkDirective? = null
+    private set
 
   override suspend fun synthesize(
     text: String,
     directive: TalkDirective?,
   ): TalkSpeakResult {
+    this.directive = directive
     requested.complete(Unit)
     return result.await()
   }

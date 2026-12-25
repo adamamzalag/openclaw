@@ -76,6 +76,7 @@ import ai.openclaw.app.voice.AndroidAudioInputSession
 import ai.openclaw.app.voice.AudioInputDeviceOption
 import ai.openclaw.app.voice.TalkChime
 import ai.openclaw.app.voice.TalkFailureNotice
+import ai.openclaw.app.voice.TalkVoiceState
 import ai.openclaw.app.voice.VoiceWakePreferences
 import android.app.Application
 import android.content.Intent
@@ -791,6 +792,12 @@ class MainViewModel internal constructor(
   val talkConnecting: StateFlow<Boolean> = runtimeState(initial = false) { it.talkConnecting }
 
   fun setTalkSpeakerEnabled(enabled: Boolean) = ensureRuntime().setTalkSpeakerEnabled(enabled)
+
+  internal val talkVoice: StateFlow<TalkVoiceState> = runtimeState(initial = TalkVoiceState()) { it.talkVoice }
+
+  internal fun selectTalkVoice(voiceId: String) = ensureRuntime().selectTalkVoice(voiceId)
+
+  internal fun refreshTalkVoices() = ensureRuntime().refreshTalkVoices()
 
   val talkMicrophoneMuted: StateFlow<Boolean> = runtimeState(initial = false) { it.talkMicrophoneMuted }
   val talkModeListening: StateFlow<Boolean> = runtimeState(initial = false) { it.talkModeListening }

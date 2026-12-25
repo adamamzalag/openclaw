@@ -82,9 +82,13 @@ import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.badgeInitials
 import ai.openclaw.app.ui.design.captionColor
 import ai.openclaw.app.ui.design.clawSwitchColors
+import ai.openclaw.app.ui.design.rememberClawSheetController
+import ai.openclaw.app.ui.talk.TalkVoicePickerSheet
+import ai.openclaw.app.ui.talk.talkVoiceValue
 import ai.openclaw.app.uppercaseFirstGraphemeOrNull
 import ai.openclaw.app.voice.AudioInputDeviceOption
 import ai.openclaw.app.voice.TalkChime
+import ai.openclaw.app.voice.TalkVoiceState
 import ai.openclaw.app.voice.VoiceWakePreferences
 import ai.openclaw.app.voice.audioInputDeviceOptionFromKey
 import android.Manifest
@@ -656,6 +660,8 @@ private fun VoiceSettingsScreen(
   val activeAudioInputDevicePreference by viewModel.activeAudioInputDevicePreference.collectAsState()
   val isConnected by viewModel.isConnected.collectAsState()
   val talkSetupReadiness by viewModel.talkSetupReadiness.collectAsState()
+  val talkVoice by viewModel.talkVoice.collectAsState()
+  val talkVoiceSheet = rememberClawSheetController()
   val voiceWakeEnabled by viewModel.voiceWakeEnabled.collectAsState()
   val voiceWakeAvailable by viewModel.voiceWakeAvailable.collectAsState()
   val voiceWakeIsListening by viewModel.voiceWakeIsListening.collectAsState()
@@ -695,6 +701,8 @@ private fun VoiceSettingsScreen(
     val observer = viewModel.observeAudioInputDevices { devices -> audioInputDevices = devices }
     onDispose { observer.close() }
   }
+
+  TalkVoicePickerSheet(talkVoiceSheet, talkVoice, viewModel::selectTalkVoice, viewModel::refreshTalkVoices)
 
   SettingsDetailFrame(subtitle = nativeString("Configure wake words, talk, and playback."), route = SettingsRoute.Voice, onBack = onBack) {
     Column(verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
@@ -778,6 +786,9 @@ private fun VoiceSettingsScreen(
       }
       Text(text = nativeString("Talk Provider Setup"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
       VoiceSetupReadinessRow(title = nativeString("Realtime Talk"), state = talkSetupReadiness.realtimeTalk, icon = ClawIcons.Waveform)
+      TalkVoiceSettingsRow(state = talkVoice, connected = isConnected) {
+        if (talkVoiceSheet.open()) viewModel.refreshTalkVoices()
+      }
       Text(text = nativeString("Status chimes"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
       SettingsTogglePanel(
         rows =
@@ -831,6 +842,30 @@ private fun VoiceSettingsScreen(
       )
       ClawPrimaryButton(text = nativeString("Done"), onClick = onBack, modifier = Modifier.fillMaxWidth(), icon = ClawIcons.Waveform)
     }
+  }
+}
+
+@Composable
+internal fun TalkVoiceSettingsRow(
+  state: TalkVoiceState,
+  connected: Boolean,
+  onClick: () -> Unit,
+) {
+  ClawGroupedCard {
+    ClawGroupedRow(
+      title = nativeString("Talk voice"),
+      subtitle =
+        when {
+          !connected -> nativeString("Connect to a Gateway to choose a voice.")
+          state.loading && !state.supported -> nativeString("Loading voices…")
+          !state.supported -> nativeString("This Gateway does not offer a choice of voices.")
+          else -> null
+        },
+      value = talkVoiceValue(state),
+      icon = ClawIcons.Volume,
+      enabled = connected,
+      onClick = onClick,
+    )
   }
 }
 

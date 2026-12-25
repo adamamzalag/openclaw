@@ -13,10 +13,13 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -86,7 +89,7 @@ class TalkFullScreenTest {
     ui.setContent {
       DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) {
         ClawDesignTheme {
-          TalkFullScreen("Call", SystemClock.elapsedRealtime(), TalkState.Muted, text, true, {}, {}, {}, {}, {})
+          TalkFullScreen("Call", SystemClock.elapsedRealtime(), TalkState.Muted, text, true, {}, {}, {}, {}, {}, voice = TalkVoiceButton("Cedar", true) {})
         }
       }
     }
@@ -120,7 +123,7 @@ class TalkFullScreenTest {
     val words = "The drawer and Threads changes are in. Next I will check search on the phone."
     ui.setContent {
       ClawDesignTheme(dark = dark.value) {
-        TalkFullScreen("Android v3 Visual Redesign", SystemClock.elapsedRealtime() - 134_000, TalkState.Speaking, words, true, {}, {}, {}, {}, {})
+        TalkFullScreen("Android v3 Visual Redesign", SystemClock.elapsedRealtime() - 134_000, TalkState.Speaking, words, true, {}, {}, {}, {}, {}, voice = TalkVoiceButton("Cedar", true) {})
       }
     }
     for (mode in listOf(true, false)) {
@@ -131,6 +134,7 @@ class TalkFullScreenTest {
           "title" to ui.onNodeWithText("Android v3 Visual Redesign"),
           "time" to ui.onNodeWithTag("talk-time"),
           "Show chat" to ui.onNodeWithText("Show chat").assertHasClickAction(),
+          "voice" to ui.onNodeWithTag("talk-voice-pill").assertHasClickAction(),
           "waveform" to ui.onNode(hasTestTag("talk-wave") or hasTestTag("talk-wave-static")),
           "state" to ui.onNodeWithText("Speaking"),
           "last words" to ui.onNodeWithText(words),
@@ -154,9 +158,86 @@ class TalkFullScreenTest {
       assertEquals(60f, end.height, 0.01f)
       assertTrue("End is a wide pill: $end", end.width >= 84f)
       assertTrue("Show chat keeps a full target", parts.getValue("Show chat").height >= 48f)
+      assertTrue("Voice keeps a full target", parts.getValue("voice").height >= 48f)
       val pill = ui.onNodeWithContentDescription("End Talk").captureToImage().toPixelMap()
       assertEquals(clawColorsForTheme(dark = mode, accentArgb = null).primary, pill[pill.width / 2, 4])
     }
+  }
+
+  @Test
+  fun voicePillOpensThePickerOnlyWhenItCan() {
+    var opened = 0
+    val voice = mutableStateOf<TalkVoiceButton?>(TalkVoiceButton("Cedar", true) { opened++ })
+    ui.setContent {
+      ClawDesignTheme {
+        TalkFullScreen("Launch", SystemClock.elapsedRealtime(), TalkState.Listening, null, null, {}, {}, {}, {}, {}, voice = voice.value)
+      }
+    }
+    ui
+      .onNodeWithContentDescription("Talk voice")
+      .assertIsDisplayed()
+      .assert(hasStateDescription("Cedar"))
+      .performClick()
+    assertEquals(1, opened)
+    ui.runOnIdle { voice.value = TalkVoiceButton("Cedar", false) { opened++ } }
+    ui.onNodeWithTag("talk-voice-pill").assertIsNotEnabled().performClick()
+    assertEquals(1, opened)
+    ui.runOnIdle { voice.value = null }
+    ui.onNodeWithTag("talk-voice-pill").assertDoesNotExist()
+  }
+
+  @Test
+  fun problemsStayOnScreenWithAWayForward() {
+    val dark = mutableStateOf(true)
+    val calls = mutableListOf<String>()
+
+    fun problem(
+      ended: Boolean,
+      canRetry: Boolean,
+    ) = TalkProblem("Speak failed: Voice unavailable", ended, canRetry, { calls += "retry" }, { calls += "dismiss" })
+    val problem = mutableStateOf(problem(ended = false, canRetry = true))
+    ui.setContent {
+      ClawDesignTheme(dark = dark.value) {
+        TalkFullScreen("Launch", SystemClock.elapsedRealtime(), TalkState.Listening, "All clear", true, { calls += "chat" }, {}, {}, {}, {}, problem = problem.value)
+      }
+    }
+    for (mode in listOf(true, false)) {
+      ui.runOnIdle {
+        dark.value = mode
+        problem.value = problem(ended = false, canRetry = true)
+      }
+      ui.onNodeWithText("Speak failed: Voice unavailable").assertIsDisplayed()
+      ui.onNodeWithText("Listening").assertIsDisplayed()
+      ui.onNodeWithText("Mute").assertIsDisplayed()
+      ui.onNodeWithContentDescription("Dismiss").performClick()
+
+      ui.runOnIdle { problem.value = problem(ended = true, canRetry = false) }
+      ui.onNodeWithText("Talk stopped").assertIsDisplayed()
+      val layouts = mutableListOf<TextLayoutResult>()
+      ui
+        .onNodeWithText("Speak failed: Voice unavailable")
+        .assertIsDisplayed()
+        .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+      val colors = clawColorsForTheme(dark = mode, accentArgb = null)
+      assertTrue(
+        contrastRatio(
+          layouts
+            .single()
+            .layoutInput.style.color,
+          colors.canvas,
+        ) >= 4.5f,
+      )
+      for (gone in listOf("Listening", "Mute", "Camera", "End")) ui.onNodeWithText(gone).assertDoesNotExist()
+      ui.onNodeWithText("Reconnect to the Gateway to continue.").assertIsDisplayed()
+      ui.onNodeWithText("Try again").assertIsNotEnabled().performClick()
+
+      ui.runOnIdle { problem.value = problem(ended = true, canRetry = true) }
+      ui.onNodeWithText("Reconnect to the Gateway to continue.").assertDoesNotExist()
+      ui.onNodeWithText("Try again").performClick()
+      ui.onNodeWithText("Close").performClick()
+      ui.onNodeWithText("Show chat").performClick()
+    }
+    assertEquals(List(2) { listOf("dismiss", "retry", "dismiss", "chat") }.flatten(), calls)
   }
 
   @Test
