@@ -3,6 +3,7 @@ package ai.openclaw.app.ui.chat
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.isTranscriptOnlyOpenClawAssistant
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ClawSheetContainer
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.tabularNumerals
@@ -12,11 +13,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,7 +64,6 @@ internal fun ChatMessageTimestamp(
   metadata: List<Pair<String, String>>,
   modifier: Modifier = Modifier,
 ) {
-  val density = LocalDensity.current
   val locale = LocalConfiguration.current.locales[0]
   var expanded by remember(timestampMs, metadata) { mutableStateOf(false) }
   val date = Date(timestampMs)
@@ -93,12 +92,18 @@ internal fun ChatMessageTimestamp(
             }
         },
     )
-    DropdownMenu(expanded = expanded && metadata.isNotEmpty(), onDismissRequest = { expanded = false }) {
-      CompositionLocalProvider(LocalDensity provides density) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(absolute, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
-          metadata.forEach { (name, value) ->
-            Text(nativeString("\$label: \$value", name, value), style = ClawTheme.type.caption, color = ClawTheme.colors.text)
+    if (expanded && metadata.isNotEmpty()) {
+      key(LocalDensity.current) {
+        ClawSheetContainer(
+          controller = rememberOpenChatSheet { expanded = false },
+          title = nativeString("Message information"),
+          subtitle = absolute,
+          doneLabel = nativeString("Done"),
+        ) {
+          Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            metadata.forEach { (name, value) ->
+              Text(nativeString("\$label: \$value", name, value), style = ClawTheme.type.body, color = ClawTheme.colors.text)
+            }
           }
         }
       }

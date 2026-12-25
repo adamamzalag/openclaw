@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -70,7 +71,9 @@ class ChatMermaidBlockTest {
       )
     }
     composeRule.onNodeWithContentDescription("Diagram options").performClick()
+    composeRule.onNode(isDialog()).assertIsDisplayed()
     composeRule.onNodeWithText("View source").performClick()
+    composeRule.onNode(isDialog()).assertDoesNotExist()
     composeRule.onNodeWithText(source.trimEnd()).assertIsDisplayed()
     composeRule.onNodeWithContentDescription("Diagram options").performClick()
     composeRule.onNodeWithText("View diagram").assertIsDisplayed()

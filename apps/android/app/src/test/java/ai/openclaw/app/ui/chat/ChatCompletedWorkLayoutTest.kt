@@ -333,11 +333,11 @@ class ChatCompletedWorkLayoutTest {
     composeRule.waitUntil { composeRule.runOnIdle { model.chatToolActivities.value.size == 2 } }
     capture("live-tools-collapsed")
     composeRule
-      .onNode(hasText(nativeString("Tool activity")) and hasClickAction())
+      .onNode((hasText(nativeString("OpenClaw is working")) or hasText(nativeString("Worked"))) and hasClickAction())
       .assertIsDisplayed()
       .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Collapsed")))
     composeRule.onNodeWithText("pnpm test", useUnmergedTree = true).assertDoesNotExist()
-    val group = composeRule.onNode(hasText(nativeString("Tool activity")) and hasClickAction())
+    val group = composeRule.onNode((hasText(nativeString("OpenClaw is working")) or hasText(nativeString("Worked"))) and hasClickAction())
     group.performClick()
     val command = composeRule.onNode(hasText("pnpm test") and hasClickAction())
     command.performClick()
@@ -409,7 +409,7 @@ class ChatCompletedWorkLayoutTest {
     }
 
     worked.performClick()
-    composeRule.onNode(hasText(nativeString("Tool activity")) and hasClickAction()).performClick()
+    composeRule.onNodeWithText(nativeString("Tool activity")).assertDoesNotExist()
     capture("expanded")
     assertions.checkSucceeds {
       worked.assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Expanded")))
@@ -468,7 +468,7 @@ class ChatCompletedWorkLayoutTest {
     composeRule.onNodeWithText(nativeString("1 tool failed"), useUnmergedTree = true).assertIsDisplayed()
 
     worked.performClick()
-    composeRule.onNode(hasText(nativeString("Failed — \$it", "Exec")) and hasClickAction()).performClick()
+    composeRule.onNodeWithText(nativeString("Failed"), useUnmergedTree = true).assertIsDisplayed()
     composeRule.onNode(hasText(COMMAND) and hasClickAction()).performClick()
     composeRule.onNodeWithText(failure).assertIsDisplayed()
     composeRule.onNodeWithText(FINAL).assertIsDisplayed()
@@ -503,7 +503,7 @@ class ChatCompletedWorkLayoutTest {
     val worked = composeRule.onNode(hasText(nativeString("Worked for \$duration", "4s")) and hasClickAction())
     val command = composeRule.onNode(hasText(COMMAND) and hasClickAction())
     worked.performClick()
-    composeRule.onNode(hasText(nativeString("Tool activity")) and hasClickAction()).performClick()
+    composeRule.onNodeWithText(nativeString("Tool activity")).assertDoesNotExist()
     command.performClick()
     composeRule.onNodeWithText(OUTPUT).assertIsDisplayed()
     capture("replacement-before")
@@ -591,7 +591,7 @@ class ChatCompletedWorkLayoutTest {
   fun sessionSwitchResetsDisclosureEvenWhenHistoryKeysMatch() {
     val worked = composeRule.onNode(hasText(nativeString("Worked for \$duration", "4s")) and hasClickAction())
     worked.performClick()
-    val tools = composeRule.onNode(hasText(nativeString("Tool activity")) and hasClickAction())
+    val tools = composeRule.onNode(hasText(COMMAND) and hasClickAction())
     tools.performClick()
     worked.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Expanded")))
     for (session in listOf(OTHER_SESSION, SESSION)) {
@@ -702,7 +702,8 @@ class ChatCompletedWorkLayoutTest {
         toolResult("command-ok", "exec", "Command succeeded.", isError = false),
       ),
     )
-    val group = composeRule.onNode(hasClickAction() and hasText(nativeString("Tool details")))
+    composeRule.onNodeWithText(nativeString("Tool details")).assertDoesNotExist()
+    val group = composeRule.onNode(hasClickAction() and hasText(nativeString("Worked")))
     group.assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Collapsed")))
     composeRule.onNodeWithText(nativeString("Tool error"), useUnmergedTree = true).assertDoesNotExist()
     group.performClick()

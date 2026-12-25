@@ -1,9 +1,10 @@
 package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.i18n.nativeString
-import ai.openclaw.app.ui.AppDropdownMenu
+import ai.openclaw.app.ui.design.ClawActionSheet
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
+import ai.openclaw.app.ui.design.ClawSheetAction
 import ai.openclaw.app.ui.design.ClawTheme
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -106,7 +106,7 @@ internal fun ChatMermaidBlock(source: String) {
     }
   var showSource by rememberSaveable(source) { mutableStateOf(false) }
   var expanded by rememberSaveable(source) { mutableStateOf(false) }
-  var menuExpanded by remember(source) { mutableStateOf(false) }
+  var optionsOpen by remember(source) { mutableStateOf(false) }
   var retryGeneration by remember(source) { mutableIntStateOf(0) }
 
   BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -162,40 +162,28 @@ internal fun ChatMermaidBlock(source: String) {
             IconButton(onClick = { copyChatText(context, source) }) {
               ClawIcon(ClawIcons.Copy, contentDescription = nativeString("Copy diagram source"), tint = colors.textMuted, size = 18.dp)
             }
-            Box {
-              IconButton(onClick = { menuExpanded = true }) {
-                ClawIcon(ClawIcons.MoreHorizontal, contentDescription = nativeString("Diagram options"), tint = colors.textMuted, size = 20.dp)
-              }
-              AppDropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                DropdownMenuItem(
-                  text = { Text(if (showSource) nativeString("View diagram") else nativeString("View source")) },
-                  onClick = {
-                    showSource = !showSource
-                    menuExpanded = false
-                  },
-                )
-                DropdownMenuItem(
-                  text = { Text(nativeString("Expand diagram")) },
-                  enabled = rendered?.svg != null,
-                  onClick = {
-                    expanded = true
-                    menuExpanded = false
-                  },
-                )
-                if (state == ChatRichBlockResult.TransientFailure) {
-                  DropdownMenuItem(
-                    text = { Text(nativeString("Retry diagram")) },
-                    onClick = {
-                      retryGeneration += 1
-                      menuExpanded = false
-                    },
-                  )
-                }
-              }
+            IconButton(onClick = { optionsOpen = true }) {
+              ClawIcon(ClawIcons.MoreHorizontal, contentDescription = nativeString("Diagram options"), tint = colors.textMuted, size = 20.dp)
             }
           }
         }
       }
+    }
+    if (optionsOpen) {
+      ClawActionSheet(
+        controller = rememberOpenChatSheet { optionsOpen = false },
+        title = nativeString("Diagram options"),
+        groups =
+          listOf(
+            buildList {
+              add(ClawSheetAction(if (showSource) nativeString("View diagram") else nativeString("View source")) { showSource = !showSource })
+              add(ClawSheetAction(nativeString("Expand diagram"), enabled = rendered?.svg != null) { expanded = true })
+              if (state == ChatRichBlockResult.TransientFailure) {
+                add(ClawSheetAction(nativeString("Retry diagram"), ClawIcons.Refresh) { retryGeneration += 1 })
+              }
+            },
+          ),
+      )
     }
     if (expanded && rendered?.svg != null) {
       ChatMermaidPreview(svg = rendered.svg, background = colors.surfaceRaised, onDismiss = { expanded = false })

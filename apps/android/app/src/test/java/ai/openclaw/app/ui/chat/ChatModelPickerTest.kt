@@ -19,6 +19,25 @@ import org.junit.Test
 
 class ChatModelPickerTest {
   @Test
+  fun modelLabelsPreferCatalogNamesAndHumanizeRawVersionedReferencesOnlyForDisplay() {
+    val item = model(id = "atlas-pro-5-6", provider = "synthetic")
+    val ref = item.providerQualifiedRef()
+    assertEquals("Atlas Pro 5.6", chatModelDisplayName(ref, null))
+    assertEquals("Atlas Pro 5.6", chatModelDisplayName(ref, item.id))
+    assertEquals("Atlas Pro 5.6", chatModelDisplayName(ref, ref))
+    assertEquals("Branded XL", chatModelDisplayName(ref, " Branded XL "))
+    assertEquals("synthetic/atlas-pro-5-6", ChatModelSearch(listOf(item)).search(ref).single().providerQualifiedRef())
+  }
+
+  @Test
+  fun modelLabelsDistinguishMinorVersionsFromParameterCounts() {
+    assertEquals("Gemma 3 27b It", chatModelDisplayName("gemma-3-27b-it", null))
+    assertEquals("Llama 3 70b Instruct", chatModelDisplayName("llama-3-70b-instruct", null))
+    assertEquals("Claude Opus 5.6", chatModelDisplayName("claude-opus-5-6", null))
+    assertEquals("GPT 6.3", chatModelDisplayName("gpt-6-3", null))
+  }
+
+  @Test
   fun searchRanksExactNamesThenLiteralTermsThenTyposDeterministically() {
     val catalog =
       listOf(

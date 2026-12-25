@@ -6,9 +6,9 @@ import ai.openclaw.app.chat.ChatWidgetSurfaceRole
 import ai.openclaw.app.gateway.GatewayTlsParams
 import ai.openclaw.app.gateway.buildGatewayTlsConfig
 import ai.openclaw.app.i18n.nativeString
-import ai.openclaw.app.ui.AppDropdownMenu
-import ai.openclaw.app.ui.design.ClawIcon
+import ai.openclaw.app.ui.design.ClawActionSheet
 import ai.openclaw.app.ui.design.ClawIcons
+import ai.openclaw.app.ui.design.ClawSheetAction
 import ai.openclaw.app.ui.design.ClawTheme
 import android.annotation.SuppressLint
 import android.os.Handler
@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -114,7 +113,6 @@ internal fun ChatInlineWidget(
     exportTarget = null
     exportInFlight = true
     scope.launch {
-      // Let the popup dismiss before PixelCopy snapshots the activity window.
       withFrameNanos { }
       val result =
         try {
@@ -189,48 +187,43 @@ internal fun ChatInlineWidget(
         val allowsScripts = preview.sandbox == "scripts"
         // Resource identity owns the WebView, isolated profile, and cleanup handle together.
         key(resource, allowsScripts) {
-          Box {
-            Surface(
-              modifier = Modifier.fillMaxWidth().height(preview.height.dp),
-              shape = RoundedCornerShape(10.dp),
-              border = BorderStroke(1.dp, ClawTheme.colors.border),
-              color = ClawTheme.colors.surface,
-            ) {
-              InlineWidgetWebView(
-                resource = resource,
-                allowsScripts = allowsScripts,
-                onLongPress = { webView ->
-                  if (!exportInFlight) {
-                    exportTarget = webView
-                  }
-                },
-                onRelease = { webView ->
-                  if (exportTarget === webView) {
-                    exportTarget = null
-                  }
-                },
-                onFailure = { handleFailure(resource, rendererGone = false) },
-                onRendererGone = {
+          Surface(
+            modifier = Modifier.fillMaxWidth().height(preview.height.dp),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, ClawTheme.colors.border),
+            color = ClawTheme.colors.surface,
+          ) {
+            InlineWidgetWebView(
+              resource = resource,
+              allowsScripts = allowsScripts,
+              onLongPress = { webView ->
+                if (!exportInFlight) {
+                  exportTarget = webView
+                }
+              },
+              onRelease = { webView ->
+                if (exportTarget === webView) {
                   exportTarget = null
-                  handleFailure(resource, rendererGone = true)
-                },
-              )
-            }
-            AppDropdownMenu(
-              expanded = exportTarget != null,
-              onDismissRequest = { exportTarget = null },
-            ) {
-              DropdownMenuItem(
-                text = { Text(nativeString("Copy image")) },
-                leadingIcon = { ClawIcon(ClawIcons.Copy, contentDescription = null) },
-                onClick = { export(ChatWidgetExportDestination.Clipboard) },
-              )
-              DropdownMenuItem(
-                text = { Text(nativeString("Save image")) },
-                leadingIcon = { ClawIcon(ChatIcons.Download, contentDescription = null) },
-                onClick = { export(ChatWidgetExportDestination.Downloads) },
-              )
-            }
+                }
+              },
+              onFailure = { handleFailure(resource, rendererGone = false) },
+              onRendererGone = {
+                exportTarget = null
+                handleFailure(resource, rendererGone = true)
+              },
+            )
+          }
+          if (exportTarget != null) {
+            ClawActionSheet(
+              controller = rememberOpenChatSheet { exportTarget = null },
+              groups =
+                listOf(
+                  listOf(
+                    ClawSheetAction(nativeString("Copy image"), ClawIcons.Copy) { export(ChatWidgetExportDestination.Clipboard) },
+                    ClawSheetAction(nativeString("Save image"), ChatIcons.Download) { export(ChatWidgetExportDestination.Downloads) },
+                  ),
+                ),
+            )
           }
         }
       }

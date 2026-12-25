@@ -8,7 +8,7 @@ import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawMotion
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
-import ai.openclaw.app.ui.design.hairlineStrongOn
+import ai.openclaw.app.ui.design.hairlineOn
 import ai.openclaw.app.ui.design.rememberClawMotionSpec
 import ai.openclaw.app.ui.design.statusColorOn
 import ai.openclaw.app.ui.design.tabularNumerals
@@ -385,29 +385,7 @@ internal fun ChatWorkedSummary(
   val colors = ClawTheme.colors
   val quiet = colors.captionColorOn(colors.canvas)
   val failed = colors.statusColorOn(colors.danger, colors.canvas)
-  // One down chevron: collapsed it points toward the reading direction, expanded it points at the steps.
-  val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-  val chevronTurn by animateFloatAsState(if (item.expanded) 0f else -90f, rememberClawMotionSpec(ClawMotion.ExpandDurationMs))
-  Column(
-    modifier =
-      Modifier
-        .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
-        .semantics { stateDescription = if (item.expanded) nativeString("Expanded") else nativeString("Collapsed") }
-        .clickable(role = Role.Button, onClick = onToggle)
-        .heightIn(min = ClawTheme.spacing.touchTarget)
-        .padding(end = ClawTheme.spacing.xxs),
-    verticalArrangement = Arrangement.Center,
-  ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text(workedSummaryLabel(item.durationMs), style = ClawTheme.type.body.tabularNumerals(), color = quiet)
-      ClawIcon(
-        ClawIcons.ChevronDown,
-        contentDescription = null,
-        modifier = Modifier.graphicsLayer { rotationZ = if (rtl) -chevronTurn else chevronTurn },
-        tint = quiet,
-        size = ClawTheme.spacing.iconChevron,
-      )
-    }
+  ChatWorkDisclosure(workedSummaryLabel(item.durationMs), item.expanded, onToggle) {
     val outcomes = WorkedToolOutcome.entries.mapNotNull { outcome -> item.outcomes[outcome]?.let { outcome to workedToolOutcomeLabel(outcome, it) } }
     if (outcomes.isNotEmpty()) {
       Text(
@@ -425,6 +403,41 @@ internal fun ChatWorkedSummary(
   }
 }
 
+@Composable
+internal fun ChatWorkDisclosure(
+  label: String,
+  expanded: Boolean,
+  onToggle: () -> Unit,
+  status: @Composable () -> Unit,
+) {
+  val quiet = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas)
+  // One down chevron: collapsed it points toward the reading direction, expanded it points at the steps.
+  val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+  val chevronTurn by animateFloatAsState(if (expanded) 0f else -90f, rememberClawMotionSpec(ClawMotion.ExpandDurationMs))
+  Column(
+    modifier =
+      Modifier
+        .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
+        .semantics { stateDescription = if (expanded) nativeString("Expanded") else nativeString("Collapsed") }
+        .clickable(role = Role.Button, onClick = onToggle)
+        .heightIn(min = ClawTheme.spacing.touchTarget)
+        .padding(end = ClawTheme.spacing.xxs),
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+      Text(label, style = ClawTheme.type.body.tabularNumerals(), color = quiet)
+      ClawIcon(
+        ClawIcons.ChevronDown,
+        contentDescription = null,
+        modifier = Modifier.graphicsLayer { rotationZ = if (rtl) -chevronTurn else chevronTurn },
+        tint = quiet,
+        size = ClawTheme.spacing.iconChevron,
+      )
+    }
+    status()
+  }
+}
+
 /** One hairline down the leading edge, tying disclosed steps to the row above them. */
 @Composable
 internal fun Modifier.chatWorkRail(
@@ -432,7 +445,7 @@ internal fun Modifier.chatWorkRail(
   inset: Dp = 16.dp,
   extendBelow: Dp = 0.dp,
 ): Modifier {
-  val line = ClawTheme.colors.hairlineStrongOn(ClawTheme.colors.canvas)
+  val line = ClawTheme.colors.hairlineOn(ClawTheme.colors.canvas)
   return this
     .drawBehind {
       val offset = start.toPx()

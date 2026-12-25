@@ -8,6 +8,29 @@ import ai.openclaw.app.providerDisplayName
 import ai.openclaw.app.providerQualifiedRef
 import java.util.Locale
 
+private val modelVersion = Regex("""(?<![0-9])([0-9]{1,2})[-_]([0-9]{1,2})(?![0-9A-Za-z])""")
+
+/** Presentation only. Keep provider-qualified references intact for search, selection and writes. */
+internal fun chatModelDisplayName(
+  ref: String,
+  catalogName: String?,
+): String {
+  val id = ref.substringAfterLast('/')
+  val name = catalogName?.trim().orEmpty()
+  if (name.isNotEmpty() && name != ref && name != id) return name
+  if ('-' !in id && '_' !in id) return id
+  return modelVersion
+    .replace(id, "$1.$2")
+    .split('-', '_')
+    .filter(String::isNotBlank)
+    .joinToString(" ") { part ->
+      when (part) {
+        "gpt" -> "GPT"
+        else -> part.replaceFirstChar { it.titlecase(Locale.ROOT) }
+      }
+    }.ifEmpty { id }
+}
+
 internal class ChatModelSearch(
   private val models: List<GatewayModelSummary>,
 ) {

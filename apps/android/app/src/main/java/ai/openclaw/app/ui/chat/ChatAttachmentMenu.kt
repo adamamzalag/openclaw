@@ -39,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -61,7 +60,6 @@ private enum class AttachmentPage { Menu, Location }
 @Composable
 internal fun ChatAttachmentMenu(
   opening: ChatModelPickerSession,
-  composerAnchor: LayoutCoordinates?,
   admit: () -> Boolean,
   onDismiss: () -> Unit,
   permissionMode: ChatPermissionMode?,
@@ -74,15 +72,11 @@ internal fun ChatAttachmentMenu(
   onLocation: (String) -> Unit,
 ) {
   var page by remember { mutableStateOf(AttachmentPage.Menu) }
-  ChatComposerPopover(
+  ChatComposerSheet(
     geometry = opening.geometry,
     title = nativeString("Add attachment"),
-    composerAnchor = composerAnchor,
     admit = admit,
     onDismiss = onDismiss,
-    maximumWidth = 280.dp,
-    horizontalAlignment = Alignment.Start,
-    shape = RoundedCornerShape(24.dp),
   ) { admitAction ->
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(8.dp)) {
       if (page != AttachmentPage.Menu) {

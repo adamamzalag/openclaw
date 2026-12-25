@@ -58,7 +58,6 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -630,10 +629,8 @@ class ChatFullMessageOwnershipLayoutTest {
       composeRule.onNodeWithText(it).assertIsDisplayed()
     }
     captureMessageMetadata("opened")
-    composeRule.runOnIdle {
-      checkNotNull(WindowInspector.getGlobalWindowViews().firstOrNull()?.findViewTreeOnBackPressedDispatcherOwner()).onBackPressedDispatcher.onBackPressed()
-    }
-    composeRule.waitForIdle()
+    composeRule.onNodeWithText("Done").performClick()
+    composeRule.onNode(isDialog()).assertDoesNotExist()
     // The metadata action must not replace the bubble's existing long-press actions.
     composeRule
       .onNode(hasContentDescription("OpenClaw") and hasText("Plant herbs", substring = true))
@@ -644,7 +641,7 @@ class ChatFullMessageOwnershipLayoutTest {
 
   private fun captureMessageMetadata(state: String) {
     val directory = System.getenv("OPENCLAW_MESSAGE_METADATA_CAPTURE_DIR") ?: return
-    val node = if (state == "opened") composeRule.onNode(isPopup()) else composeRule.onRoot()
+    val node = if (state == "opened") composeRule.onNode(isDialog()) else composeRule.onRoot()
     val image = node.captureToImage().asAndroidBitmap()
     assertTrue(image.width > 0 && image.height > 0)
     val output = File(directory).apply { mkdirs() }.resolve("message-metadata-$state.png")

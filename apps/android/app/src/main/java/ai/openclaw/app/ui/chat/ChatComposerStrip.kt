@@ -3,6 +3,9 @@ package ai.openclaw.app.ui.chat
 import ai.openclaw.app.chat.ChatPlanStepStatus
 import ai.openclaw.app.chat.ChatProgressCard
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.design.ActivityPill
+import ai.openclaw.app.ui.design.ClawActivityPill
+import ai.openclaw.app.ui.design.ClawActivityPillStrip
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPillFrame
@@ -17,7 +20,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,6 +81,7 @@ internal fun ChatComposerPillStrip(
   attachments: List<PendingAttachment>,
   onRemoveAttachment: (String) -> Unit,
   activity: ChatComposerActivityState?,
+  pills: List<ClawActivityPill>,
   progressCard: ChatProgressCard?,
   hasActiveRun: Boolean,
   progressExpanded: Boolean,
@@ -87,15 +90,12 @@ internal fun ChatComposerPillStrip(
   BoxWithConstraints(Modifier.fillMaxWidth()) {
     // Capture the composer width before horizontal scrolling makes the row unbounded.
     val pillMaxWidth = minOf(ATTACHMENT_PILL_MAX_WIDTH, maxWidth)
-    Row(
-      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-      horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
+    ClawActivityPillStrip(Modifier.testTag("chat-activity-strip")) {
       attachments.forEach { attachment ->
         key(attachment.id) { AttachmentPill(attachment, pillMaxWidth, onRemove = { onRemoveAttachment(attachment.id) }) }
       }
       activity?.let { ActivityPills(it) }
+      pills.forEach { pill -> key(pill.key) { ActivityPill(pill) } }
       progressCard?.let { card -> ProgressPill(card, hasActiveRun, progressExpanded) { onProgressExpandedChange(!progressExpanded) } }
     }
   }
