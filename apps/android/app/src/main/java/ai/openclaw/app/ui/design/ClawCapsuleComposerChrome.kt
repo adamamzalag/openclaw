@@ -83,7 +83,7 @@ internal fun ClawCapsuleComposerChrome(
 }
 
 @Composable
-internal fun ClawFloatingPill(
+internal fun ClawChatPill(
   modifier: Modifier = Modifier,
   contentColor: Color = ClawTheme.colors.text,
   content: @Composable RowScope.() -> Unit,
@@ -148,7 +148,7 @@ internal fun ClawActivityPillStrip(
 internal fun ActivityPill(pill: ClawActivityPill) {
   val colors = ClawTheme.colors
   val interactionSource = remember { MutableInteractionSource() }
-  ClawFloatingPill(
+  ClawChatPill(
     modifier =
       Modifier.clickable(
         interactionSource = interactionSource,
@@ -187,7 +187,7 @@ internal fun ClawJumpToLatestPill(
     exit = fadeOut(rememberClawMotionSpec(ClawMotion.ExpandDurationMs)),
   ) {
     val interactionSource = remember { MutableInteractionSource() }
-    ClawFloatingPill(
+    ClawChatPill(
       modifier =
         Modifier
           .clickable(

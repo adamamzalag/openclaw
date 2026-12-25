@@ -6,7 +6,7 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ActivityPill
 import ai.openclaw.app.ui.design.ClawActivityPill
 import ai.openclaw.app.ui.design.ClawActivityPillStrip
-import ai.openclaw.app.ui.design.ClawFloatingPill
+import ai.openclaw.app.ui.design.ClawChatPill
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
@@ -123,7 +123,7 @@ private fun StatusPill(
   listening: Boolean = false,
   detail: String = "",
 ) {
-  ClawFloatingPill(
+  ClawChatPill(
     contentColor = ClawTheme.colors.captionColorOn(ClawTheme.colors.surface),
   ) {
     ChatComposerActivityRow(label, listening)
@@ -290,7 +290,7 @@ private fun ProgressPill(
 ) {
   val progress = progressPosition(card, hasActiveRun)
   val interactionSource = remember { MutableInteractionSource() }
-  ClawFloatingPill(
+  ClawChatPill(
     modifier =
       Modifier
         .testTag("chat-progress-pill")
