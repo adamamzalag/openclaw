@@ -4556,20 +4556,25 @@ class ChatController internal constructor(
     }
 
   /**
-   * Stops exactly the run [target] was drawn for; the Gateway may end the workers that run controls with it. False when
-   * nothing was sent: the chat changed, that run is no longer its only live one, or [canStop] refuses the chat's sharing role.
+   * Stops exactly the run [target] was drawn for; the Gateway may end the workers that run controls with it. Refused when
+   * the chat changed, that run is no longer its only live one, or [canStop] refuses the chat's sharing role. Workers may have
+   * started since the button was drawn, so without [cascadeConfirmed] their activity is checked again here.
    */
   internal fun abort(
     target: ChatStopTarget,
+    cascadeConfirmed: Boolean = false,
     canStop: (sharingRole: String?) -> Boolean = { true },
-  ): Boolean {
+  ): ChatStopResult {
     val stopQueuedWorker: Boolean
     val snapshot =
       synchronized(gatewayScopeApplyLock) {
-        val snapshot = selectionSnapshot(target.selection) ?: return false
+        val snapshot = selectionSnapshot(target.selection) ?: return ChatStopResult.Refused
         val session = currentSelectedSession()
         val live = resolveRunPresentation(synchronized(pendingRuns) { pendingRuns.toSet() })
-        if (live.exactRunId != target.runId || !canStop(session?.sharingRole)) return false
+        if (live.exactRunId != target.runId || !canStop(session?.sharingRole)) return ChatStopResult.Refused
+        if (!cascadeConfirmed && (currentWorkers(target.selection.owner).active || _swarmGroups.value.any { it.running > 0 })) {
+          return ChatStopResult.NeedsConfirmation
+        }
         stopQueuedWorker = session?.swarmGroupId != null && session.subagentRunState == "active" && session.status == "queued" && target.runId in advertisedRunIds(session)
         snapshot
       }
@@ -4592,7 +4597,7 @@ class ChatController internal constructor(
         }
       }
     }
-    return true
+    return ChatStopResult.Sent
   }
 
   private fun clearWorkers() {
@@ -4655,23 +4660,50 @@ class ChatController internal constructor(
     }
   }
 
-  /** Re-reads an already requested roster when one of its workers changes. */
+  /**
+   * Applies a worker's event to an already requested roster at once, then re-reads it. Workers of other agents have no live
+   * row, so until that read succeeds the roster alone decides whether they may be stopped.
+   */
   private fun observeWorkerEvent(payload: JsonObject) {
-    val roster = workerRosterState.value
-    if (!roster.isFor(_sessionKey.value, chatSelectionGeneration.value)) return
-    val session = payload["session"].asObjectOrNull() ?: payload
-    val key = session.nonBlankString("key") ?: payload.nonBlankString("sessionKey") ?: return
-    val parents = chatSessionKeyAliases(roster.parentKey.orEmpty(), resolveAgentIdForSessionKey(_sessionKey.value))
-    val parent = session.nonBlankString("parentSessionKey") ?: session.nonBlankString("spawnedBy")
-    if (parent !in parents && roster.rows.none { it.key == key }) return
-    refreshWorkers(WORKER_REFRESH_DEBOUNCE_MS)
+    synchronized(gatewayScopeApplyLock) {
+      val roster = workerRosterState.value
+      if (!roster.isFor(_sessionKey.value, chatSelectionGeneration.value)) return
+      val session = payload["session"].asObjectOrNull() ?: payload
+      val event = parseSessionEntry(session, fallbackKey = payload.nonBlankString("sessionKey")) ?: return
+      val parents = chatSessionKeyAliases(roster.parentKey.orEmpty(), resolveAgentIdForSessionKey(_sessionKey.value))
+      val known = roster.rows.firstOrNull { it.key == event.key }
+      val parent = session.nonBlankString("parentSessionKey") ?: session.nonBlankString("spawnedBy")
+      if (parent !in parents && known == null) return
+      val others = roster.rows.filterNot { it.key == event.key }
+      val rows =
+        when {
+          payload["reason"].asStringOrNull() == "delete" -> {
+            others
+          }
+
+          // An invalidation without a row says too little to list a new worker.
+          known == null && eventSessionObject(payload) == null -> {
+            others
+          }
+
+          else -> {
+            others +
+              reconcileWorkerRow(
+                known = known,
+                event = event,
+                parentKeys = parents,
+                declaresParent = "parentSessionKey" in session || "spawnedBy" in session,
+                fullSnapshot = isFullSessionSnapshot(session),
+              )
+          }
+        }
+      workerRosterState.value = roster.copy(rows = rows)
+      refreshWorkers(WORKER_REFRESH_DEBOUNCE_MS)
+    }
   }
 
-  /** The worker as the open chat owns it now; null once it moved to another chat or left. */
-  private fun currentWorker(
-    owner: ChatComposerOwner,
-    workerKey: String,
-  ): ChatWorker? =
+  /** The open chat's workers as it owns them now; one that moved to another chat or left is not among them. */
+  private fun currentWorkers(owner: ChatComposerOwner): ChatWorkers =
     projectChatWorkers(
       parent = currentSelectedSession(),
       parentKeys = chatWorkerParentKeys(_sessionKey.value, owner),
@@ -4681,8 +4713,9 @@ class ChatController internal constructor(
           .takeIf { it.isFor(_sessionKey.value, chatSelectionGeneration.value) }
           ?.rows
           .orEmpty(),
+      swarmGroupIds = _swarmGroups.value.mapTo(mutableSetOf()) { it.groupId },
       nowMs = System.currentTimeMillis(),
-    ).all.firstOrNull { it.key == workerKey }
+    )
 
   /**
    * Ends exactly [runId] of one worker; the open chat and its other workers keep running. False when nothing was sent:
@@ -4698,7 +4731,7 @@ class ChatController internal constructor(
     val snapshot =
       synchronized(gatewayScopeApplyLock) {
         val snapshot = selectionSnapshot(selection) ?: return false
-        worker = currentWorker(selection.owner, workerKey)?.takeIf { it.stopRunId == runId && canStop(it) } ?: return false
+        worker = currentWorkers(selection.owner).all.firstOrNull { it.key == workerKey && it.stopRunId == runId && canStop(it) } ?: return false
         snapshot
       }
     val stop = ChatWorkerStop(runId)

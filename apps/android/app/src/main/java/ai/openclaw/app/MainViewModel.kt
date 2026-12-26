@@ -21,6 +21,7 @@ import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatSessionMutationBinding
 import ai.openclaw.app.chat.ChatSessionPatch
+import ai.openclaw.app.chat.ChatStopResult
 import ai.openclaw.app.chat.ChatStopTarget
 import ai.openclaw.app.chat.ChatSwarmGroup
 import ai.openclaw.app.chat.ChatThinkingLevelSelection
@@ -2427,10 +2428,13 @@ class MainViewModel internal constructor(
     offset: Int?,
   ): SessionBrowserPage? = ensureRuntime().chat.fetchSessionPage(search = search, archived = archived, limit = limit, offset = offset)
 
-  /** False when [target] is no longer the open chat's only run, or this device may not stop it any more. */
-  internal fun abortChat(target: ChatStopTarget): Boolean {
+  /** [cascadeConfirmed] means the user was told that the chat's workers may stop with it. */
+  internal fun abortChat(
+    target: ChatStopTarget,
+    cascadeConfirmed: Boolean,
+  ): ChatStopResult {
     val runtime = ensureRuntime()
-    return runtime.chat.abort(target) { role -> operatorScopesAllowSessionWrite(runtime.operatorScopes.value, role) }
+    return runtime.chat.abort(target, cascadeConfirmed) { role -> operatorScopesAllowSessionWrite(runtime.operatorScopes.value, role) }
   }
 
   internal fun refreshChatWorkers() {

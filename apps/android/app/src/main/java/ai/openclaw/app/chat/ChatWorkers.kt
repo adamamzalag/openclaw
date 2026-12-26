@@ -57,6 +57,29 @@ internal data class ChatWorkerRoster(
   ): Boolean = this.parentKey == parentKey && this.selectionGeneration == selectionGeneration
 }
 
+/**
+ * Applies one event about a worker to what the roster last knew of it. A row that names another parent stays, but no longer
+ * projects into this chat. A run the event does not restate can no longer be stopped until the roster is read again.
+ */
+internal fun reconcileWorkerRow(
+  known: ChatSessionEntry?,
+  event: ChatSessionEntry,
+  parentKeys: Set<String>,
+  declaresParent: Boolean,
+  fullSnapshot: Boolean,
+): ChatSessionEntry {
+  if (known == null) return event
+  if (event.isOlderThan(known)) return known.copy(activeRunIds = null)
+  val merged = mergeChatSessionEntry(existing = known, next = event, replaceRunActivity = fullSnapshot)
+  val row = if (event.hasActiveRunIdsMetadata) merged else merged.copy(activeRunIds = null)
+  val parentKey = event.parentSessionKey ?: event.spawnedBy
+  return when {
+    fullSnapshot -> row.copy(parentSessionKey = event.parentSessionKey, spawnedBy = event.spawnedBy)
+    declaresParent && parentKey !in parentKeys -> row.copy(parentSessionKey = parentKey, spawnedBy = parentKey)
+    else -> row
+  }
+}
+
 internal data class ChatWorkers(
   val all: List<ChatWorker> = emptyList(),
   /** Counted by the summary pill; swarm members keep their own pill. */
@@ -224,6 +247,16 @@ internal data class ChatStopTarget(
   val selection: ChatSelection,
   val runId: String,
 )
+
+internal enum class ChatStopResult {
+  Sent,
+
+  /** The chat, its run or the permission changed. Nothing was sent. */
+  Refused,
+
+  /** Workers run now that the user was not told about. Nothing was sent. */
+  NeedsConfirmation,
+}
 
 internal data class ChatWorkerStop(
   val runId: String,

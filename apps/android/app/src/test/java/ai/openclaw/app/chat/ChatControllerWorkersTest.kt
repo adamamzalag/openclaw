@@ -56,14 +56,14 @@ class ChatControllerWorkersTest {
       gateway.respondWith("chat.abort", """{"ok":true,"aborted":true}""")
       val controller = open(gateway)
       val drawn = selection(controller)
-      assertFalse("Nothing runs yet", controller.abort(ChatStopTarget(drawn, "run-two")))
+      assertEquals("Nothing runs yet", ChatStopResult.Refused, controller.abort(ChatStopTarget(drawn, "run-two")))
       controller.switchSession("thread-2", "research")
       runCurrent()
       assertTrue(controller.sendMessageAwaitAcceptance("work", "off", emptyList(), ChatComposerOwner("gateway-test", "research", "thread-2"), idempotencyKey = "run-two"))
-      assertFalse(controller.abort(ChatStopTarget(drawn, "run-two")))
+      assertEquals(ChatStopResult.Refused, controller.abort(ChatStopTarget(drawn, "run-two")))
       runCurrent()
       assertTrue(gateway.calls.none { it.method == "chat.abort" })
-      assertTrue(controller.abort(ChatStopTarget(selection(controller, "thread-2"), "run-two")))
+      assertEquals(ChatStopResult.Sent, controller.abort(ChatStopTarget(selection(controller, "thread-2"), "run-two")))
       runCurrent()
       assertEquals(1, gateway.calls.count { it.method == "chat.abort" })
     }
@@ -75,7 +75,7 @@ class ChatControllerWorkersTest {
       val controller = open(gateway)
       controller.handleGatewayEvent("sessions.changed", """{"session":{"key":"thread-1","agentId":"research","hasActiveRun":false,"hasActiveSubagentRun":true}}""")
       runCurrent()
-      assertFalse(controller.abort(ChatStopTarget(selection(controller), "run-one")))
+      assertEquals(ChatStopResult.Refused, controller.abort(ChatStopTarget(selection(controller), "run-one")))
       runCurrent()
       assertTrue(gateway.calls.none { it.method == "chat.abort" || it.method == "sessions.abort" })
     }
@@ -219,5 +219,82 @@ class ChatControllerWorkersTest {
       assertFalse(controller.stopWorker(selection(controller), key, "run-one"))
       runCurrent()
       assertTrue(gateway.calls.none { it.method == "sessions.abort" })
+    }
+
+  @Test
+  fun aForeignWorkerEventEndsItsStopBeforeTheRosterIsReadAgain() =
+    runTest {
+      fun session(fields: String) = """{"sessionKey":"$workerKey","agentId":"coder","session":{"key":"$workerKey","agentId":"coder",$fields}}"""
+      val running = """"hasActiveRun":true,"activeRunIds":["run-one"],"status":"running""""
+      val full = """"permissionMode":null,"permissionModePending":false"""
+      val changes =
+        mapOf(
+          "moved" to session(""""spawnedBy":"thread-1","parentSessionKey":"thread-9",$running"""),
+          "spawned elsewhere" to session(""""spawnedBy":"agent:ops:main",$running"""),
+          "detached" to session("$full,$running"),
+          "finished" to session(""""spawnedBy":"thread-1","hasActiveRun":false,"activeRunIds":[],"status":"done","endedAt":5"""),
+          "replaced" to session(""""spawnedBy":"thread-1","hasActiveRun":true,"activeRunIds":["run-two"],"status":"running""""),
+          "settled without a row" to """{"sessionKey":"$workerKey","agentId":"coder","reason":"run-settled"}""",
+          "deleted" to """{"sessionKey":"$workerKey","agentId":"coder","reason":"delete"}""",
+        )
+      for ((change, event) in changes) {
+        val gateway = ScriptedGateway(json)
+        val controller = open(gateway)
+        val drawn = selection(controller)
+        loadWorkers(gateway, controller)
+        gateway.respondWith("sessions.abort", """{"ok":true,"status":"aborted"}""")
+        gateway.respond("sessions.list") { error("offline") }
+        val reads = gateway.workerLists().size
+
+        controller.handleGatewayEvent("sessions.changed", event)
+        assertFalse("$change, before the read", controller.stopWorker(drawn, workerKey, "run-one"))
+        runCurrent()
+        assertEquals("$change: the read is still waiting", reads, gateway.workerLists().size)
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(change, reads + 1, gateway.workerLists().size)
+        assertTrue(change, controller.workerRoster.value.failed)
+        assertFalse("$change, after the read failed", controller.stopWorker(drawn, workerKey, "run-one"))
+        runCurrent()
+        assertTrue(change, gateway.calls.none { it.method == "sessions.abort" })
+        assertTrue(change, controller.workerStops.value.isEmpty())
+      }
+    }
+
+  @Test
+  fun aForeignWorkerEventThatConfirmsItsRunKeepsItStoppable() =
+    runTest {
+      val gateway = ScriptedGateway(json)
+      val controller = open(gateway)
+      loadWorkers(gateway, controller)
+      gateway.respondWith("sessions.abort", """{"ok":true,"status":"aborted"}""")
+      controller.handleGatewayEvent("sessions.changed", """{"sessionKey":"$workerKey","session":$runningWorker}""")
+      assertTrue(controller.stopWorker(selection(controller), workerKey, "run-one"))
+      runCurrent()
+      assertEquals(1, gateway.calls.count { it.method == "sessions.abort" })
+    }
+
+  @Test
+  fun aParentStopDrawnBeforeAWorkerStartedAsksFirst() =
+    runTest {
+      val sameAgent = """{"key":"agent:research:subagent:one","agentId":"research","spawnedBy":"thread-1","hasActiveRun":true,"activeRunIds":["run-one"],"status":"running"}"""
+      for (worker in listOf(runningWorker, sameAgent)) {
+        val gateway = ScriptedGateway(json)
+        gateway.respondChatSend("started")
+        gateway.respondWith("chat.abort", """{"ok":true,"aborted":true}""")
+        val controller = open(gateway)
+        loadWorkers(gateway, controller, rows = "")
+        assertTrue(controller.sendMessageAwaitAcceptance("work", "off", emptyList(), ChatComposerOwner("gateway-test", "research", "thread-1"), idempotencyKey = "run-parent"))
+        val target = ChatStopTarget(selection(controller), "run-parent")
+
+        controller.handleGatewayEvent("sessions.changed", """{"session":$worker}""")
+        assertEquals(worker, ChatStopResult.NeedsConfirmation, controller.abort(target))
+        runCurrent()
+        assertTrue(worker, gateway.calls.none { it.method == "chat.abort" })
+
+        assertEquals(worker, ChatStopResult.Sent, controller.abort(target, cascadeConfirmed = true))
+        runCurrent()
+        assertEquals(worker, 1, gateway.calls.count { it.method == "chat.abort" })
+      }
     }
 }

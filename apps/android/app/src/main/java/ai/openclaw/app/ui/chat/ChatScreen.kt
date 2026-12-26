@@ -36,6 +36,7 @@ import ai.openclaw.app.chat.ChatReactionSummary
 import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatStopAction
+import ai.openclaw.app.chat.ChatStopResult
 import ai.openclaw.app.chat.ChatStopTarget
 import ai.openclaw.app.chat.ChatThinkingLevelOption
 import ai.openclaw.app.chat.ChatThinkingLevelSelection
@@ -1127,13 +1128,22 @@ internal fun ChatScreen(
       },
     )
   }
-  val stopRun: (ChatStopTarget) -> Unit = { target ->
-    // The run can end, be replaced, or the chat change, between this frame and the tap. Then nothing is stopped.
-    if (!viewModel.abortChat(target) && viewModel.isCurrentChatSelection(target.selection.owner, target.selection.generation)) {
-      viewModel.refreshChatSessions(limit = 100)
+  var confirmingStop by remember(chatSelection) { mutableStateOf<ChatStopTarget?>(null) }
+  val stopRun: (ChatStopTarget, Boolean) -> Unit = { target, cascadeConfirmed ->
+    when (viewModel.abortChat(target, cascadeConfirmed)) {
+      ChatStopResult.Sent -> {}
+
+      // The run can end, be replaced, or the chat change, between this frame and the tap. Then nothing is stopped.
+      ChatStopResult.Refused -> {
+        if (viewModel.isCurrentChatSelection(target.selection.owner, target.selection.generation)) viewModel.refreshChatSessions(limit = 100)
+      }
+
+      // A worker started between this frame and the tap.
+      ChatStopResult.NeedsConfirmation -> {
+        confirmingStop = target
+      }
     }
   }
-  var confirmingStop by remember(chatSelection) { mutableStateOf<ChatStopTarget?>(null) }
   confirmingStop?.let { target ->
     val current = composerOwnerReady && target == stopTarget && (stopAction == ChatStopAction.ConfirmRun || stopAction == ChatStopAction.AbortRun)
     LaunchedEffect(target, current) {
@@ -1145,7 +1155,7 @@ internal fun ChatScreen(
         confirmLabel = nativeString("Stop"),
         onConfirm = {
           confirmingStop = null
-          stopRun(target)
+          stopRun(target, true)
         },
         onDismiss = { confirmingStop = null },
         text = { Text(nativeString("This chat stops where it is. Its workers may stop too.")) },
@@ -1155,7 +1165,7 @@ internal fun ChatScreen(
   val onStop: () -> Unit = {
     when (stopAction) {
       ChatStopAction.AbortRun -> {
-        stopTarget?.let(stopRun)
+        stopTarget?.let { stopRun(it, false) }
       }
 
       ChatStopAction.ConfirmRun -> {

@@ -92,16 +92,16 @@ class ChatControllerAbortTest {
       val stale = fixture.drawn()
       fixture.finish("run-first")
       runCurrent()
-      assertFalse("Nothing runs any more", fixture.controller.abort(stale))
+      assertEquals("Nothing runs any more", ChatStopResult.Refused, fixture.controller.abort(stale))
       fixture.send("run-second")
       runCurrent()
       val replacement = fixture.drawn()
       assertEquals("run-second", replacement.runId)
       assertEquals("The chat itself never changed", stale.selection, replacement.selection)
-      assertFalse(fixture.controller.abort(stale))
+      assertEquals(ChatStopResult.Refused, fixture.controller.abort(stale))
       runCurrent()
       assertTrue(fixture.aborts.isEmpty())
-      assertTrue(fixture.controller.abort(replacement))
+      assertEquals(ChatStopResult.Sent, fixture.controller.abort(replacement))
       runCurrent()
       assertEquals(listOf("run-second"), fixture.stoppedRunIds())
     }
@@ -116,7 +116,7 @@ class ChatControllerAbortTest {
       runCurrent()
       assertEquals(2, fixture.controller.selectedActiveRunPresentation.value.count)
       assertNull(fixture.controller.selectedActiveRunPresentation.value.exactRunId)
-      assertFalse(fixture.controller.abort(first))
+      assertEquals(ChatStopResult.Refused, fixture.controller.abort(first))
       runCurrent()
       assertTrue(fixture.aborts.isEmpty())
     }
@@ -129,9 +129,9 @@ class ChatControllerAbortTest {
       val drawn = fixture.drawn()
       val owner = drawn.selection.owner
       for (other in listOf(owner.copy(gatewayStableId = "gateway-other"), owner.copy(agentId = "ops"), owner.copy(sessionKey = "thread-2"))) {
-        assertFalse(other.toString(), fixture.controller.abort(drawn.copy(selection = drawn.selection.copy(owner = other))))
+        assertEquals(other.toString(), ChatStopResult.Refused, fixture.controller.abort(drawn.copy(selection = drawn.selection.copy(owner = other))))
       }
-      assertFalse("No permission", fixture.controller.abort(drawn) { false })
+      assertEquals("No permission", ChatStopResult.Refused, fixture.controller.abort(drawn) { false })
       runCurrent()
       assertTrue(fixture.aborts.isEmpty())
     }
@@ -151,7 +151,7 @@ class ChatControllerAbortTest {
           stopped += params.getValue("runId").jsonPrimitive.content
           """{"ok":true,"aborted":true}"""
         }
-        assertTrue(fixture.controller.abort(fixture.drawn(sessionKey = key)))
+        assertEquals(ChatStopResult.Sent, fixture.controller.abort(fixture.drawn(sessionKey = key)))
         runCurrent()
         assertEquals(key, setOf("run-first"), stopped)
         assertNull(fixture.controller.errorText.value)
@@ -174,12 +174,12 @@ class ChatControllerAbortTest {
         assertEquals(0, fixture.controller.pendingRunCount.value)
         assertEquals(runId, fixture.controller.selectedActiveRunPresentation.value.exactRunId)
         if (runId == null) {
-          assertFalse("A run without an id is never turned into a session-wide stop", fixture.controller.abort(fixture.drawn("run-remote")))
+          assertEquals("A run without an id is never turned into a session-wide stop", ChatStopResult.Refused, fixture.controller.abort(fixture.drawn("run-remote")))
           runCurrent()
           assertTrue(fixture.aborts.isEmpty())
           continue
         }
-        assertTrue(fixture.controller.abort(fixture.drawn()))
+        assertEquals(ChatStopResult.Sent, fixture.controller.abort(fixture.drawn()))
         runCurrent()
         val call = fixture.aborts.single()
         assertEquals("gateway-test", call.gatewayId)
@@ -202,7 +202,7 @@ class ChatControllerAbortTest {
           "sessions.changed",
           """{"session":{"key":"$key","agentId":"research","swarmGroupId":"batch","subagentRunState":"$state","status":"queued","activeRunIds":["$id"]}}""",
         )
-        assertTrue(fixture.controller.abort(fixture.drawn(id, key)))
+        assertEquals(ChatStopResult.Sent, fixture.controller.abort(fixture.drawn(id, key)))
         runCurrent()
       }
       assertEquals(listOf("follow-up"), fixture.stoppedRunIds())
@@ -215,7 +215,7 @@ class ChatControllerAbortTest {
     runTest {
       val fixture = Fixture(this)
       fixture.start(this)
-      assertTrue(fixture.controller.abort(fixture.drawn()))
+      assertEquals(ChatStopResult.Sent, fixture.controller.abort(fixture.drawn()))
       fixture.controller.onGatewayScopeChanging(retireRunState = true)
       fixture.gatewayScope = ChatCacheScope("gateway-other", 2L)
       fixture.controller.switchSession("thread-2", "ops")
@@ -236,7 +236,7 @@ class ChatControllerAbortTest {
       val fixture = Fixture(this)
       fixture.start(this)
       fixture.abortResponse = { throw failure }
-      assertTrue(fixture.controller.abort(fixture.drawn()))
+      assertEquals(ChatStopResult.Sent, fixture.controller.abort(fixture.drawn()))
       runCurrent()
       assertEquals(1, fixture.aborts.size)
       assertEquals(1, fixture.controller.pendingRunCount.value)
@@ -258,7 +258,7 @@ class ChatControllerAbortTest {
           response.await()
           throw GatewayRequestOutcomeUnknown("old Stop outcome unknown")
         }
-        assertTrue(fixture.controller.abort(fixture.drawn()))
+        assertEquals(ChatStopResult.Sent, fixture.controller.abort(fixture.drawn()))
         runCurrent()
         assertEquals(1, fixture.aborts.size)
         when (change) {
@@ -296,7 +296,7 @@ class ChatControllerAbortTest {
       val fixture = Fixture(this)
       fixture.start(this)
       fixture.abortResponse = { throw CancellationException("controller stopped") }
-      assertTrue(fixture.controller.abort(fixture.drawn()))
+      assertEquals(ChatStopResult.Sent, fixture.controller.abort(fixture.drawn()))
       runCurrent()
       assertEquals(1, fixture.aborts.size)
       assertNull(fixture.controller.errorText.value)

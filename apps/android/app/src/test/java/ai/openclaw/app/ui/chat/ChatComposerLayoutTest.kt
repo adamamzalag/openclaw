@@ -6687,15 +6687,13 @@ class ChatComposerLayoutTest {
   /** The confirm button of the open question, not the Stop button behind it. */
   private fun confirmStop() = composeRule.onNode(hasText(nativeString("Stop")) and hasClickAction() and hasAnySibling(hasText(nativeString("Cancel"))))
 
-  @Test
-  fun stoppingAChatWithWorkersSaysTheyMayStopTooAndNamesItsOneRun() {
+  /** Records the chat stops that reach the Gateway while [block] runs. */
+  private fun withChatStops(block: (model: MainViewModel, key: String, stops: ConcurrentLinkedQueue<JsonObject>) -> Unit) {
     prefs.gatewayRegistry.upsert(
       GatewayRegistryEntry(stableId = AndroidScreenshotFixture.gatewayId, kind = GatewayRegistryEntryKind.MANUAL, name = "Test gateway"),
     )
     prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
     val model = showChat(viewportWidth = 360.dp, viewportHeight = { 640.dp })
-    val key = model.chatSessionKey.value
-    publishSessionRows(model, ChatSessionEntry(key, 2, label = "Current thread"), runningWorker(key))
     val stops = ConcurrentLinkedQueue<JsonObject>()
     val requestField = ChatController::class.java.getDeclaredField("requestGatewayForGateway").apply { isAccessible = true }
 
@@ -6711,6 +6709,38 @@ class ChatComposerLayoutTest {
     }
     try {
       requestField.set(controller, request)
+      block(model, model.chatSessionKey.value, stops)
+    } finally {
+      requestField.set(controller, originalRequest)
+    }
+  }
+
+  @Test
+  fun aStopTappedAsAWorkerStartsAsksBeforeStoppingTheChat() =
+    withChatStops { model, key, stops ->
+      publishSessionRows(model, ChatSessionEntry(key, 2, label = "Current thread"))
+      val warning = nativeString("This chat stops where it is. Its workers may stop too.")
+      val stop = composeRule.onNodeWithContentDescription(nativeString("Stop")).fetchSemanticsNode()
+      val tap = checkNotNull(stop.config[SemanticsActions.OnClick].action)
+      composeRule.runOnIdle {
+        // The worker starts, but the tap lands on the button drawn without it.
+        controller.handleGatewayEvent(
+          "sessions.changed",
+          """{"session":{"key":"agent:main:subagent:worker","agentId":"main","parentSessionKey":"$key","hasActiveRun":true,"activeRunIds":["run-worker"],"status":"running"}}""",
+        )
+        tap()
+      }
+      composeRule.onNodeWithText(warning).assertIsDisplayed()
+      assertTrue("Asking stops nothing", stops.isEmpty())
+      confirmStop().performClick()
+      composeRule.waitUntil { stops.isNotEmpty() }
+      assertEquals(JsonPrimitive("android-screenshot-active-run"), stops.single()["runId"])
+    }
+
+  @Test
+  fun stoppingAChatWithWorkersSaysTheyMayStopTooAndNamesItsOneRun() =
+    withChatStops { model, key, stops ->
+      publishSessionRows(model, ChatSessionEntry(key, 2, label = "Current thread"), runningWorker(key))
       val warning = nativeString("This chat stops where it is. Its workers may stop too.")
       composeRule.onNodeWithContentDescription(nativeString("Stop")).performClick()
       composeRule.onNodeWithText(warning).assertIsDisplayed()
@@ -6734,10 +6764,7 @@ class ChatComposerLayoutTest {
       composeRule.waitForIdle()
       composeRule.onNodeWithText(warning).assertDoesNotExist()
       assertEquals("A question about a finished run stops nothing", 1, stops.size)
-    } finally {
-      requestField.set(controller, originalRequest)
     }
-  }
 
   @Test
   fun withoutStopPermissionTheComposerOnlyShowsWorkAndAnOpenQuestionCannotFire() {
