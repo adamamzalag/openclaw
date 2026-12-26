@@ -54,6 +54,7 @@ import ai.openclaw.app.photoReadPermissionsForRequest
 import ai.openclaw.app.reconcileRestoredAction
 import ai.openclaw.app.setAppLanguage
 import ai.openclaw.app.ui.automations.CronAddSheet
+import ai.openclaw.app.ui.automations.cronScheduleSummary
 import ai.openclaw.app.ui.chat.isOnDeviceDictationAvailable
 import ai.openclaw.app.ui.chat.questionCountdown
 import ai.openclaw.app.ui.design.ClawAgentAvatar
@@ -133,6 +134,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -331,7 +333,7 @@ private fun CronJobsSettingsScreen(
             },
           )
         }
-        ClawPlainIconButton(
+        ClawFloatingIconButton(
           icon = ClawIcons.Refresh,
           contentDescription = if (cronRefreshing) nativeString("Refreshing") else nativeString("Refresh"),
           onClick = viewModel::refreshCronJobs,
@@ -1143,7 +1145,7 @@ private fun NotificationSettingsScreen(
     }
   }
 
-  SettingsDetailFrame(title = nativeString("Chat notifications"), subtitle = "", route = SettingsRoute.Notifications, onBack = onBack) {
+  SettingsDetailFrame(title = nativeString("Chat notifications"), subtitle = "", route = SettingsRoute.Notifications, onBack = onBack, topScrim = true) {
     ChatNotificationSettingsSection(viewModel = viewModel, sessions = sessions)
     Text(text = nativeString("Notification forwarding"), style = ClawTheme.type.title, color = ClawTheme.colors.text, modifier = Modifier.semantics { heading() })
     Text(text = nativeString("Choose what reaches OpenClaw."), style = ClawTheme.type.body, color = ClawTheme.colors.captionColor)
@@ -2764,8 +2766,19 @@ internal fun SettingsDetailFrame(
   title: String = route.title.resolveNativeText(),
   subtitleTextAlign: TextAlign = TextAlign.Start,
   trailingAction: (@Composable () -> Unit)? = null,
+  /** Fades scrolled content out below the status bar instead of cutting it off there. */
+  topScrim: Boolean = false,
   content: @Composable () -> Unit,
 ) {
+  val listState = rememberLazyListState()
+  val scrim =
+    if (topScrim) {
+      Modifier.scrollEdgeFade(ClawTheme.colors.canvas, top = true) {
+        if (listState.firstVisibleItemIndex > 0) Float.MAX_VALUE else listState.firstVisibleItemScrollOffset.toFloat()
+      }
+    } else {
+      Modifier
+    }
   val gutter = Modifier.fillMaxWidth().padding(horizontal = ClawTheme.spacing.sm)
   ClawScaffold(
     contentPadding = PaddingValues(top = ClawTheme.spacing.xxxs),
@@ -2773,7 +2786,8 @@ internal fun SettingsDetailFrame(
   ) {
     // The list runs behind the gesture bar but stops at the keyboard, so a focused field stays reachable.
     LazyColumn(
-      modifier = Modifier.fillMaxSize().imePadding(),
+      state = listState,
+      modifier = Modifier.fillMaxSize().imePadding().then(scrim),
       verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
       contentPadding = PaddingValues(bottom = ClawTheme.spacing.sm),
     ) {
@@ -3313,10 +3327,13 @@ internal fun cronSessionTargetLabel(target: String): String =
     else -> target
   }
 
-private fun cronJobSubtitle(job: GatewayCronJobSummary): String =
+/** Names the job's own timezone, since the same clock time in two zones is two different moments. */
+private fun cronJobSchedule(job: GatewayCronJobSummary): String = listOfNotNull(cronScheduleSummary(job.scheduleLabel), job.scheduleTimezone?.takeIf(String::isNotBlank)).joinToString(" · ")
+
+internal fun cronJobSubtitle(job: GatewayCronJobSummary): String =
   nativeString(
     "\${job.scheduleLabel} · \${formatCronWake(job.nextRunAtMs)} · \${job.promptPreview}",
-    job.scheduleLabel.resolveNativeText(),
+    cronJobSchedule(job),
     formatCronWake(job.nextRunAtMs),
     job.promptPreview.resolveNativeText(),
   )
@@ -3336,12 +3353,17 @@ internal enum class CronJobsListFilter {
       }
 }
 
+private val searchWhitespace = Regex("[\\s\\p{Z}]+")
+
+/** Formatted times hold no-break spaces that a keyboard does not type. */
+private fun searchableText(text: String): String = text.replace(searchWhitespace, " ").trim()
+
 internal fun filterCronJobs(
   jobs: List<GatewayCronJobSummary>,
   rawQuery: String,
   filter: CronJobsListFilter,
 ): List<GatewayCronJobSummary> {
-  val query = rawQuery.trim()
+  val query = searchableText(rawQuery)
   return jobs.filter { job ->
     val statusMatches =
       when (filter) {
@@ -3352,8 +3374,8 @@ internal fun filterCronJobs(
     statusMatches &&
       (
         query.isEmpty() ||
-          listOf(job.name, job.scheduleLabel.resolveNativeText(), job.promptPreview.resolveNativeText())
-            .any { it.contains(query, ignoreCase = true) }
+          listOf(job.name, cronJobSchedule(job), job.scheduleLabel.resolveNativeText(), job.promptPreview.resolveNativeText())
+            .any { searchableText(it).contains(query, ignoreCase = true) }
       )
   }
 }

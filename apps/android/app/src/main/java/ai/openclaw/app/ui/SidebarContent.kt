@@ -106,9 +106,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1045,6 +1049,7 @@ internal fun OpenClawSidebar(
           Modifier
             .weight(1f)
             .fillMaxWidth()
+            .scrollEdgeFade(palette.background, top = false, bleed = sidebarSidePadding) { (scrollState.maxValue - scrollState.value).toFloat() }
             .verticalScroll(scrollState),
       ) {
         if (searchState.query.isNotEmpty()) {
@@ -1308,6 +1313,34 @@ private val sidebarSidePadding = 12.dp
 
 /** Where page and section labels start: the row's padding, its icon and the gap after it. */
 private val sidebarLabelInset = 44.dp
+
+/** Returns a primitive, unlike `() -> Float`, so reading it while drawing never boxes. */
+internal fun interface FloatProvider {
+  fun value(): Float
+}
+
+/**
+ * Dissolves scrolled content into [color] at one edge of its viewport. It only draws, so touches pass through, and it
+ * eases out as [hiddenPx], the distance left to scroll past that edge, reaches zero: resting content is never dimmed.
+ */
+internal fun Modifier.scrollEdgeFade(
+  color: Color,
+  top: Boolean,
+  bleed: Dp = 0.dp,
+  hiddenPx: FloatProvider,
+): Modifier =
+  drawWithCache {
+    val fade = 20.dp.toPx()
+    val side = bleed.toPx()
+    val start = if (top) 0f else size.height - fade
+    val clear = color.copy(alpha = 0f)
+    val brush = Brush.verticalGradient(if (top) listOf(color, clear) else listOf(clear, color), startY = start, endY = start + fade)
+    onDrawWithContent {
+      drawContent()
+      val strength = (hiddenPx.value() / fade).coerceIn(0f, 1f)
+      if (strength > 0f) drawRect(brush, Offset(-side, start), Size(size.width + side * 2, fade), alpha = strength)
+    }
+  }
 
 /** Widens a child past its parent's side padding, so a rule can span the whole panel. */
 private fun Modifier.bleed(side: Dp): Modifier =

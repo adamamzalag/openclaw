@@ -4,10 +4,13 @@ import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.design.ClawSheetController
 import ai.openclaw.app.ui.design.rememberClawSheetController
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -56,6 +59,9 @@ class CronAddSheetTest {
       }
     }
     ui.runOnIdle { assertTrue(sheet.open()) }
+    // The label names the field; the hint shows an example rather than repeating it.
+    ui.onNodeWithContentDescription("Name").assertTextContains("e.g. Morning briefing")
+    ui.onAllNodesWithText("Name", useUnmergedTree = true).assertCountEquals(1)
 
     fun submit() = ui.onNodeWithText("Create automation").performScrollTo().performClick()
     submit()

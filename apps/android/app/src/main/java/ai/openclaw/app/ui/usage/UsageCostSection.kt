@@ -1,7 +1,9 @@
 package ai.openclaw.app.ui.usage
 
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.providerDisplayName
 import ai.openclaw.app.ui.SettingsMessagePanel
+import ai.openclaw.app.ui.chat.chatModelDisplayName
 import ai.openclaw.app.ui.design.ClawGroupedCard
 import ai.openclaw.app.ui.design.ClawGroupedRow
 import ai.openclaw.app.ui.design.ClawPill
@@ -80,6 +82,42 @@ private fun formatCost(cost: Double?): String =
     else -> NumberFormat.getCurrencyInstance(Locale.US).format(cost)
   }
 
+internal data class UsageModelName(
+  val title: String,
+  /** The title alone does not say which provider billed the model. */
+  val provider: String?,
+)
+
+/** Friendly names by model reference. Models that would read the same show their path, or the full reference if that is shared too. */
+internal fun usageModelNames(refs: List<String>): Map<String, UsageModelName> {
+  fun path(ref: String): String = ref.substringAfter('/').ifBlank { ref }
+
+  var names =
+    refs.distinct().associateWith { ref ->
+      UsageModelName(
+        title = chatModelDisplayName(ref, catalogName = null).ifBlank { path(ref) },
+        provider = ref.substringBefore('/', missingDelimiterValue = "").takeIf(String::isNotBlank)?.let(::providerDisplayName),
+      )
+    }
+
+  fun shared(): Set<UsageModelName> =
+    names.values
+      .groupingBy { it }
+      .eachCount()
+      .filterValues { it > 1 }
+      .keys
+
+  var clashes = shared()
+  names = names.mapValues { (ref, name) -> if (name in clashes) name.copy(title = path(ref)) else name }
+  clashes = shared()
+  // References are distinct, so this ends once every remaining clash shows its own.
+  while (clashes.isNotEmpty()) {
+    names = names.mapValues { (ref, name) -> if (name in clashes) name.copy(title = ref) else name }
+    clashes = shared()
+  }
+  return names
+}
+
 @Composable
 private fun UsageReportCards(usage: SessionUsage) {
   val numbers = NumberFormat.getIntegerInstance()
@@ -94,7 +132,13 @@ private fun UsageReportCards(usage: SessionUsage) {
   if (usage.missingPrices || usage.cost == null) {
     Text(nativeString("Cost excludes usage without pricing."), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
   }
-  UsageBreakdown(nativeString("By Model"), usage.models)
+  val modelNames = remember(usage.models) { usageModelNames(usage.models.map(UsageAttribution::label)) }
+  UsageBreakdown(
+    header = nativeString("By Model"),
+    rows = usage.models,
+    title = { modelNames.getValue(it).title },
+    subtitle = { modelNames.getValue(it).provider },
+  )
   UsageBreakdown(nativeString("By Provider"), usage.providers)
 }
 
@@ -102,21 +146,24 @@ private fun UsageReportCards(usage: SessionUsage) {
 private fun UsageMetric(
   label: String,
   value: String,
+  subtitle: String? = null,
 ) {
-  ClawGroupedRow(title = label, trailing = { Text(value, style = ClawTheme.type.body.tabularNumerals(), color = ClawTheme.colors.text) })
+  ClawGroupedRow(title = label, subtitle = subtitle, trailing = { Text(value, style = ClawTheme.type.body.tabularNumerals(), color = ClawTheme.colors.text) })
 }
 
 @Composable
 private fun UsageBreakdown(
   header: String,
   rows: List<UsageAttribution>,
+  title: (String) -> String = { it },
+  subtitle: (String) -> String? = { null },
 ) {
   if (rows.isEmpty()) return
   val numbers = NumberFormat.getIntegerInstance()
   ClawGroupedCard(header = header) {
     rows.forEach { row ->
       val tokens = numbers.format(row.tokens)
-      UsageMetric(row.label, nativeString("\$tokens tokens · \$cost", tokens, formatCost(row.cost)))
+      UsageMetric(title(row.label), nativeString("\$tokens tokens · \$cost", tokens, formatCost(row.cost)), subtitle(row.label))
     }
   }
 }

@@ -5,8 +5,11 @@ import ai.openclaw.app.GatewayUsageProviderSummary
 import ai.openclaw.app.GatewayUsageSummary
 import ai.openclaw.app.ui.UsageSettingsScreen
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -14,6 +17,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,7 +58,7 @@ class UsageSettingsScreenTest {
       reportFixture()
     }
     ui.onNodeWithText("30d").assertIsSelected()
-    listOf("Usage & Cost", "Total cost", "$1.25", "900", "101", "55", "231", "By Model", "b/large", "By Provider", "311 tokens · $0.75", "Example AI").forEach {
+    listOf("Usage & Cost", "Total cost", "$1.25", "900", "101", "55", "231", "By Model", "large", "By Provider", "311 tokens · $0.75", "Example AI").forEach {
       ui.onNodeWithText(it).assertExists()
     }
     ui.onNodeWithText("7d").performClick().assertIsSelected()
@@ -67,6 +71,60 @@ class UsageSettingsScreenTest {
     assertEquals(2, quotaRefreshes)
     assertEquals(4, calls.size)
     assertEquals(UsagePeriod.Day.params(), calls.last())
+  }
+
+  @Test
+  fun modelsUseTheirPickerNamesWithTheProviderBeneath() {
+    render {
+      Json
+        .parseToJsonElement(
+          """
+          {"totals":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2},
+           "aggregates":{"sessionCount":1,"byModel":[
+             {"provider":"anthropic","model":"claude-opus-5-6","totals":{"totalTokens":4}},
+             {"provider":"openrouter","model":"anthropic/claude-opus-5-6","totals":{"totalTokens":3}},
+             {"model":"gpt-5.5","totals":{"totalTokens":2}}
+           ]}}
+          """.trimIndent(),
+        ).jsonObject
+    }
+    ui.onNode(hasText("Anthropic")).assertExists()
+    ui.onNode(hasText("OpenRouter")).assertExists()
+    ui.onAllNodesWithText("Claude Opus 5.6").assertCountEquals(2)
+    ui.onNodeWithText("GPT 5.5").assertExists()
+    ui.onAllNodesWithText("claude-opus-5-6", substring = true).assertCountEquals(0)
+  }
+
+  @Test
+  fun modelNamesAreNeverBlankAndNeverShared() {
+    fun titles(vararg refs: String) = usageModelNames(refs.toList()).values.map { it.title to it.provider }
+
+    assertEquals(listOf("foo/" to "OpenRouter"), titles("openrouter/foo/"))
+    assertEquals(listOf("foo/large" to "OpenRouter", "bar/large" to "OpenRouter"), titles("openrouter/foo/large", "openrouter/bar/large"))
+    assertEquals("Another provider already tells them apart", listOf("large" to "OpenRouter", "large" to "Mistral"), titles("openrouter/foo/large", "mistral/large"))
+    assertEquals("Two providers can share a name", listOf("ollama/x" to "Ollama Local", "ollama-local/x" to "Ollama Local"), titles("ollama/x", "ollama-local/x"))
+    val awkward = titles("ollama/x", "ollama-local/x", "ollama/ollama/x", "ollama/", "ollama/a-b", "ollama/a_b")
+    assertEquals(awkward.toString(), 6, awkward.toSet().size)
+    assertTrue(awkward.toString(), awkward.none { it.first.isBlank() })
+  }
+
+  @Test
+  fun modelsThatWouldReadTheSameShowTheirPath() {
+    render {
+      Json
+        .parseToJsonElement(
+          """
+          {"totals":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2},
+           "aggregates":{"sessionCount":1,"byModel":[
+             {"provider":"openrouter","model":"foo/large","totals":{"totalTokens":4}},
+             {"provider":"openrouter","model":"bar/large","totals":{"totalTokens":3}},
+             {"provider":"openrouter","model":"foo/","totals":{"totalTokens":2}}
+           ]}}
+          """.trimIndent(),
+        ).jsonObject
+    }
+    listOf("foo/large", "bar/large", "foo/").forEach { ui.onNodeWithText(it).assertExists() }
+    ui.onAllNodesWithText("OpenRouter").assertCountEquals(3)
   }
 
   @Test
