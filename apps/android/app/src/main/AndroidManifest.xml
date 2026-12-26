@@ -128,6 +128,9 @@
         <receiver
             android:name=".ConversationReplyReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".gateway.GatewayReconnectAlarmReceiver"
+            android:exported="false" />
         <activity
             android:name=".BrowserSignInActivity"
             android:exported="false"

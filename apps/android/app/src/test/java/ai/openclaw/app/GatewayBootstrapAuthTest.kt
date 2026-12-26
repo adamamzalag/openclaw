@@ -15,6 +15,7 @@ import ai.openclaw.app.gateway.GatewayErrorDetails
 import ai.openclaw.app.gateway.GatewayHelloSummary
 import ai.openclaw.app.gateway.GatewayProxyCredentials
 import ai.openclaw.app.gateway.GatewayProxySaveResult
+import ai.openclaw.app.gateway.GatewayReconnectAlarmReceiver
 import ai.openclaw.app.gateway.GatewayRegistryEntry
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.gateway.GatewaySession
@@ -42,19 +43,27 @@ import ai.openclaw.app.ui.resolveScannedSetupCodeResult
 import ai.openclaw.app.voice.MicCaptureManager
 import ai.openclaw.app.voice.TalkModeManager
 import android.Manifest
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -111,6 +120,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
+import org.robolectric.util.ReflectionHelpers
 import java.io.IOException
 import java.lang.reflect.Field
 import java.net.InetAddress
@@ -128,6 +138,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -3172,6 +3183,193 @@ class GatewayBootstrapAuthTest {
     assertEquals("shared-token", readField<String?>(desired, "token"))
   }
 
+  private val unreachable = GatewayTlsProbeResult(failure = GatewayTlsProbeFailure.ENDPOINT_UNREACHABLE)
+  private val trusted = GatewayTlsProbeResult(fingerprintSha256 = "ab".repeat(32), systemTrusted = true)
+
+  /** A saved Serve-style gateway: platform trust, no pin, and an ID built from its real host. */
+  private inner class RestartingTlsGateway(
+    private val failures: Int,
+    private val failure: GatewayTlsProbeResult = unreachable,
+  ) {
+    val probes = AtomicInteger()
+    private val fixture = gatewayFixture { _, _ -> if (probes.incrementAndGet() <= failures) failure else trusted }
+    val runtime = fixture.runtime
+    val prefs = fixture.prefs
+    val endpoint = tlsGatewayEndpoint()
+
+    init {
+      neutralizeColdStartAutoConnect(runtime)
+      prefs.gatewayRegistry.upsert(
+        GatewayRegistryEntry(
+          stableId = endpoint.stableId,
+          kind = GatewayRegistryEntryKind.MANUAL,
+          name = endpoint.name,
+          host = endpoint.host,
+          port = endpoint.port,
+          tls = true,
+        ),
+      )
+      prefs.gatewayRegistry.setActive(endpoint.stableId)
+      prefs.saveGatewayCredentials(endpoint.stableId, token = "shared-token")
+    }
+
+    suspend fun awaitUntil(condition: () -> Boolean) =
+      withTimeout(5_000) {
+        while (!condition()) delay(10)
+      }
+
+    fun retrying(): Boolean = readField<MutableStateFlow<Any?>>(runtime, "acceptedConnectAttempt").value?.let { readField<Boolean>(it, "retryingTls") } == true
+
+    suspend fun assertConnectsToSavedGateway() {
+      awaitUntil { desiredConnection(runtime, "nodeSession") != null }
+      val desired = checkNotNull(desiredConnection(runtime, "nodeSession"))
+      assertEquals(endpoint.stableId, readField<GatewayEndpoint>(desired, "endpoint").stableId)
+      assertEquals("shared-token", readField<String?>(desired, "token"))
+      assertFalse(runtime.gatewayConnectionHandoff.value.pending)
+      assertFalse(retrying())
+    }
+  }
+
+  @Test
+  fun coldStartRetriesTheTlsCheckUntilTheSavedGatewayReturns() =
+    runBlocking {
+      for (failure in listOf(unreachable, GatewayTlsProbeResult(failure = GatewayTlsProbeFailure.TLS_HANDSHAKE_TIMEOUT))) {
+        val gateway = RestartingTlsGateway(failures = 1, failure = failure)
+
+        invokeAutoConnectIfNeeded(gateway.runtime)
+
+        gateway.assertConnectsToSavedGateway()
+        assertEquals(2, gateway.probes.get())
+      }
+    }
+
+  @Test
+  fun foregroundReturnRetriesTheTlsCheckUntilTheSavedGatewayReturns() =
+    runBlocking {
+      val gateway = RestartingTlsGateway(failures = 1)
+      gateway.runtime.setForeground(false)
+
+      gateway.runtime.setForeground(true)
+
+      gateway.assertConnectsToSavedGateway()
+      assertEquals(2, gateway.probes.get())
+    }
+
+  @Test
+  fun waitingTlsRetryReleasesTheHandoffAndWakesOnForegroundOrNetwork() =
+    runBlocking {
+      for (wake in listOf<(NodeRuntime) -> Unit>(
+        {
+          it.setForeground(false)
+          it.setForeground(true)
+        },
+        { ReflectionHelpers.callInstanceMethod<Unit>(it, "retryGatewaySessionsAfterNetworkRestore") },
+      )) {
+        val gateway = RestartingTlsGateway(failures = 2)
+        invokeAutoConnectIfNeeded(gateway.runtime)
+        gateway.awaitUntil { gateway.retrying() }
+        // Put the next wait in the 30-60 second band so only a wake can end it within this test.
+        val attempt = checkNotNull(readField<MutableStateFlow<Any?>>(gateway.runtime, "acceptedConnectAttempt").value)
+        writeField(attempt, "tlsRetryCount", 9)
+        gateway.awaitUntil { gateway.probes.get() == 2 && readField<Int>(attempt, "tlsRetryCount") == 10 }
+
+        gateway.awaitUntil { !gateway.runtime.gatewayConnectionHandoff.value.pending }
+        val display = gateway.runtime.gatewayConnectionDisplay.value
+        assertEquals("NETWORK_UNREACHABLE", display.problem?.code)
+        assertEquals(gateway.endpoint.stableId, display.targetStableId)
+        assertNull(desiredConnection(gateway.runtime, "nodeSession"))
+
+        wake(gateway.runtime)
+
+        gateway.assertConnectsToSavedGateway()
+        assertEquals(3, gateway.probes.get())
+        assertSame("The original attempt must finish the connect", attempt, readField<MutableStateFlow<Any?>>(gateway.runtime, "acceptedConnectAttempt").value)
+      }
+    }
+
+  @Test
+  fun disconnectOrRemovalEndsAWaitingTlsRetry() =
+    runBlocking {
+      for (end in listOf<suspend (RestartingTlsGateway) -> Unit>(
+        { it.runtime.disconnect() },
+        { assertTrue(it.runtime.forgetGateway(it.endpoint.stableId)) },
+      )) {
+        val gateway = RestartingTlsGateway(failures = 1)
+        invokeAutoConnectIfNeeded(gateway.runtime)
+        gateway.awaitUntil { gateway.retrying() }
+
+        end(gateway)
+        ReflectionHelpers.callInstanceMethod<Unit>(gateway.runtime, "retryGatewaySessionsAfterNetworkRestore")
+        delay(1_200)
+
+        assertEquals(1, gateway.probes.get())
+        assertFalse(gateway.retrying())
+        assertNull(desiredConnection(gateway.runtime, "nodeSession"))
+        assertFalse(gateway.runtime.gatewayConnectionHandoff.value.pending)
+      }
+    }
+
+  @Test
+  fun userStartedConnectChecksTlsOnceAndReportsTheFailure() =
+    runBlocking {
+      for (start in listOf<(RestartingTlsGateway) -> Unit>(
+        { it.runtime.connect(it.endpoint) },
+        { it.runtime.refreshGatewayConnection() },
+      )) {
+        val gateway = RestartingTlsGateway(failures = 1)
+
+        start(gateway)
+
+        gateway.awaitUntil {
+          gateway.runtime.gatewayConnectionDisplay.value.problem
+            ?.code == "NETWORK_UNREACHABLE"
+        }
+        delay(1_200)
+        assertEquals(1, gateway.probes.get())
+        assertFalse(gateway.retrying())
+        assertNull(desiredConnection(gateway.runtime, "nodeSession"))
+        assertFalse(gateway.runtime.gatewayConnectionHandoff.value.pending)
+      }
+    }
+
+  @Test
+  fun reconnectAlarmRedialsThroughTheRunningSessions() =
+    runBlocking {
+      val app = RuntimeEnvironment.getApplication() as NodeApp
+      val (_, prefs, runtime) = gatewayFixture()
+      neutralizeColdStartAutoConnect(runtime)
+      prefs.setManualTls(false)
+      val sessions = listOf("operatorSession", "nodeSession").map { readField<GatewaySession>(runtime, it) }
+      sessions.forEach { writeField(it, "lifecycleDispatcher", FrozenTimers) }
+      val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
+      val originalRuntime = app.peekRuntime()
+      bindNodeRuntimeTestFixture(app, runtime)
+      try {
+        installControlPageGateway(authMethod = "device-token")
+        assertTrue(runtime.connectSwitchingGateway(gatewayEndpoint(), auth(token = "shared-token")))
+        withTimeout(5_000) { while (!sessions.all { it.isReady() }) delay(10) }
+        assertEquals(0, alarms.scheduledAlarms.size)
+
+        val dials = gatewayServer.requestCount
+        sessions.forEach { session ->
+          readField<WebSocket>(checkNotNull(readField<Any?>(session, "currentConnection")), "socket").cancel()
+        }
+        withTimeout(5_000) { while (sessions.any { readField<Any?>(it, "currentConnection") != null }) delay(10) }
+        assertEquals("Frozen timers dial nothing", dials, gatewayServer.requestCount)
+
+        assertEquals(1, alarms.scheduledAlarms.size)
+        val alarm = Intent(app, GatewayReconnectAlarmReceiver::class.java)
+        checkNotNull(PendingIntent.getBroadcast(app, 0, alarm, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)).send()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        withTimeout(5_000) { while (!sessions.all { it.isReady() }) delay(10) }
+        assertEquals("One redial for each existing session", dials + 2, gatewayServer.requestCount)
+        assertEquals(0, alarms.scheduledAlarms.size)
+      } finally {
+        bindNodeRuntimeTestFixture(app, originalRuntime)
+      }
+    }
+
   @Test
   fun coldStartAutoConnectStandsDownAfterExplicitLifecycleIntent() {
     val (runtime, prefs) = createNeutralizedRuntime()
@@ -3476,6 +3674,26 @@ class GatewayBootstrapAuthTest {
       clearedGatewayIds += gatewayId
     }
   }
+}
+
+/** Runs session work normally but never fires a timer, like a phone in deep sleep. */
+@OptIn(InternalCoroutinesApi::class)
+private object FrozenTimers : CoroutineDispatcher(), Delay {
+  override fun dispatch(
+    context: CoroutineContext,
+    block: Runnable,
+  ) = Dispatchers.IO.dispatch(context, block)
+
+  override fun scheduleResumeAfterDelay(
+    timeMillis: Long,
+    continuation: CancellableContinuation<Unit>,
+  ) = Unit
+
+  override fun invokeOnTimeout(
+    timeMillis: Long,
+    block: Runnable,
+    context: CoroutineContext,
+  ): DisposableHandle = DisposableHandle {}
 }
 
 internal fun findTestField(

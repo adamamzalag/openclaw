@@ -7,6 +7,7 @@ import ai.openclaw.app.gateway.GATEWAY_CONNECT_TIMEOUT_MS
 import ai.openclaw.app.gateway.GatewayBootstrapHandoff
 import ai.openclaw.app.gateway.GatewayConnectOptions
 import ai.openclaw.app.gateway.GatewayEndpoint
+import ai.openclaw.app.gateway.GatewayReconnectWake
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.gateway.GatewaySession
 import ai.openclaw.app.gateway.GatewayTlsParams
@@ -18,6 +19,7 @@ import ai.openclaw.app.ui.GatewayConnectPlan
 import ai.openclaw.app.ui.GatewaySavedAuthAction
 import ai.openclaw.app.ui.SettingsRoute
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -96,6 +98,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowApplication
 import org.robolectric.shadows.ShadowBroadcastPendingResult
 import org.robolectric.shadows.ShadowBroadcastReceiver
+import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowSpeechRecognizer
 import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
@@ -150,6 +153,34 @@ class NodeForegroundServiceTest {
       assertEquals("Paused", runtime.voiceWakeStatusText.value)
       assertFalse(source.fileDescriptor.valid())
       assertTrue(recognizer.isDestroyed)
+    } finally {
+      closeNodeServiceTestFixture(controller, app)
+    }
+  }
+
+  @Test
+  @Config(shadows = [ServiceRuntimePrefsShadow::class])
+  fun destroyingTheServiceReleasesTheReconnectWake() {
+    val app = RuntimeEnvironment.getApplication() as NodeApp
+    val runtime = app.ensureRuntime()
+    val controller = Robolectric.buildService(NodeForegroundService::class.java).create()
+    try {
+      controller.get().onStartCommand(null, 0, 1)
+      drainWithMainLooper {
+        withTimeout(5_000) {
+          while (ReflectionHelpers.getField<NodeRuntime?>(controller.get(), "observedRuntime") == null) yield()
+        }
+      }
+      val alarms = Shadows.shadowOf(app.getSystemService(AlarmManager::class.java))
+      ReflectionHelpers.getField<GatewayReconnectWake>(runtime, "reconnectWake").setNeeded(GatewayReconnectWake.Role.Operator, true)
+      val lock = checkNotNull(ShadowPowerManager.getLatestWakeLock())
+      assertTrue(lock.isHeld)
+      assertEquals(1, alarms.scheduledAlarms.size)
+
+      controller.destroy()
+
+      assertFalse(lock.isHeld)
+      assertEquals(0, alarms.scheduledAlarms.size)
     } finally {
       closeNodeServiceTestFixture(controller, app)
     }

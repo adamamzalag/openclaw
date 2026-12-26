@@ -244,6 +244,7 @@ class NodeForegroundService : Service() {
     scope.cancel()
     setTalkWakeLockHeld(false)
     observedRuntime?.setVoiceWakeBackgroundListeningAllowed(false)
+    observedRuntime?.releaseGatewayReconnectWake()
     observedRuntime = null
     super.onDestroy()
   }

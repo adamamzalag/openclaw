@@ -361,6 +361,8 @@ class GatewaySession(
   private val webSocketFactory: ((OkHttpClient, Request, WebSocketListener) -> WebSocket)? = null,
   private val lifecycleDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val ingressAuthorizationProvider: ((GatewayEndpoint) -> GatewayIngressAuthorization?)? = null,
+  /** Called under the lifecycle lock, possibly repeatedly with the same value. It must not call back into the session. */
+  private val onReconnectWakeNeeded: (Boolean) -> Unit = {},
 ) {
   private companion object {
     // Keep connect timeout above observed gateway unauthorized close on lower-end devices.
@@ -493,6 +495,9 @@ class GatewaySession(
 
     @Volatile var reconnectPausedForAuthFailure = false
 
+    // Only a gateway that has worked is worth waking a sleeping phone for.
+    var hasBeenReady = false
+
     var attempt = 0
     var cleanupDeadline: Job? = null
   }
@@ -538,6 +543,7 @@ class GatewaySession(
       val target = DesiredConnection(endpoint, token, bootstrapToken, password, options, tls, bootstrapHandoff, onReady)
       synchronized(lifecycleLock) {
         desired?.cleanupDeadline?.cancel()
+        target.hasBeenReady = desired?.let { it.hasBeenReady && it.endpoint.stableId == endpoint.stableId } == true
         desired = target
         connectionToClose = currentConnection
         connectionToClose?.retire()
@@ -558,10 +564,14 @@ class GatewaySession(
             }
         }
         if (job?.isActive != true) {
-          job = scope.launch(lifecycleDispatcher) { runLoop() }
+          job =
+            scope.launch(lifecycleDispatcher) { runLoop() }.also {
+              it.invokeOnCompletion { synchronized(lifecycleLock) { updateReconnectWake() } }
+            }
         } else {
           reconnectSignal.trySend(Unit)
         }
+        updateReconnectWake()
       }
     }
     connectionToClose?.closeQuietly()
@@ -589,6 +599,7 @@ class GatewaySession(
       connectionToClose?.retire()
       jobToCancel = job
       job = null
+      updateReconnectWake()
       // Stop retry work now; the ordered tail still drains accepted tokens and callbacks.
       jobToCancel?.cancel()
       val previousCleanup = disconnectTail
@@ -617,6 +628,15 @@ class GatewaySession(
     signalReconnect(resumeAuthPaused = true)
   }
 
+  /** Caller holds [lifecycleLock]. A wanted gateway that worked before, is down, and may retry needs the phone awake. */
+  private fun updateReconnectWake() {
+    val target = desired
+    onReconnectWakeNeeded(
+      target != null && target.hasBeenReady && !target.reconnectPausedForAuthFailure &&
+        job?.isActive == true && currentConnection?.isReady() != true,
+    )
+  }
+
   /** Wakes transport backoff without overriding a deliberate auth-failure pause. */
   internal fun retryAfterNetworkRestore() {
     signalReconnect(resumeAuthPaused = false)
@@ -638,6 +658,7 @@ class GatewaySession(
       connectionToClose = currentConnection
       connectionToClose?.retire()
       reconnectSignal.trySend(Unit)
+      updateReconnectWake()
     }
     connectionToClose?.closeQuietly()
   }
@@ -1698,6 +1719,8 @@ class GatewaySession(
         }
       val shouldNotify = state.getAndSet(ConnectionState.CLOSED) != ConnectionState.CLOSED
       cancelNetworkRestoreProbe()
+      // The packet that reported this loss keeps the CPU awake only briefly.
+      synchronized(lifecycleLock) { updateReconnectWake() }
       retireIngressRequests()
       incomingMessages.close()
       if (overloadedSocket != null && !overloadedSocket.close(1013, "Gateway inbound backlog exceeded")) {
@@ -2560,6 +2583,8 @@ class GatewaySession(
           pluginSurfaceUrls = connected.pluginSurfaceUrls
           sessionRoutingState.value = connected.sessionRouting
           drainReconnectSignals()
+          target.hasBeenReady = true
+          updateReconnectWake()
           onConnected(connected.hello)
           // The callback can replace or disconnect this intent; only its current socket publishes readiness.
           if (currentConnection === conn && desired === target && job?.isActive == true && conn.isReady()) {
@@ -2641,6 +2666,7 @@ class GatewaySession(
             } else {
               // Commit before callbacks so a reentrant connect/reconnect owns the next state.
               target.reconnectPausedForAuthFailure = error?.let { shouldPauseReconnectAfterAuthFailure(target, it) } == true
+              updateReconnectWake()
               true
             }
           }
@@ -2667,6 +2693,7 @@ class GatewaySession(
             pluginSurfaceUrls = emptyMap()
             sessionRoutingState.value = null
           }
+          updateReconnectWake()
         }
       }
     }

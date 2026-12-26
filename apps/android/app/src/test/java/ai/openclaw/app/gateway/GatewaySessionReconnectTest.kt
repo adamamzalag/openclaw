@@ -2,6 +2,7 @@ package ai.openclaw.app.gateway
 
 import ai.openclaw.app.NotificationNodeEventOutbox
 import ai.openclaw.app.PendingNotificationNodeEvent
+import android.app.AlarmManager
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -29,6 +30,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -55,7 +57,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowSystemClock
 import java.io.IOException
 import java.lang.management.ManagementFactory
@@ -420,6 +424,181 @@ class GatewaySessionReconnectTest {
         assertEquals(1, server.requestCount)
       } finally {
         shutdownReconnectHarness(harness, server)
+      }
+    }
+
+  private enum class DialReply { Ready, Drop, RejectAuth }
+
+  /** A session whose retry timer never fires, like a phone in deep sleep. */
+  private inner class SleepingPhone : AutoCloseable {
+    @Volatile var reply = DialReply.Ready
+    val timers = ReconnectTestDispatcher()
+    val ready = Channel<Unit>(Channel.UNLIMITED)
+    val paused = Channel<Boolean>(Channel.UNLIMITED)
+    val wake = GatewayReconnectWake(RuntimeEnvironment.getApplication())
+    val server = startDialServer()
+    val harness =
+      createReconnectHarness(
+        lifecycleDispatcher = timers,
+        onConnected = { ready.trySend(Unit) },
+        onReconnectWakeNeeded = { wake.setNeeded(GatewayReconnectWake.Role.Node, it) },
+      ) { _, pause -> paused.trySend(pause) }
+    val session = harness.session
+
+    fun startDialServer(): ReconnectServer =
+      startGatewayServer(json = Json) { socket, id, method ->
+        if (method != "connect") return@startGatewayServer
+        when (reply) {
+          DialReply.Ready -> socket.send(connectResponseFrame(id))
+          DialReply.Drop -> socket.close(1012, "restarting")
+          DialReply.RejectAuth -> socket.send("""{"type":"res","id":"$id","ok":false,"error":{"code":"NOT_PAIRED","message":"pairing required","details":{"code":"PAIRING_REQUIRED"}}}""")
+        }
+      }
+
+    suspend fun awaitReady() = withTimeout(LIFECYCLE_TEST_TIMEOUT_MS) { ready.receive() }
+
+    /** The gateway restarts; returns once the session waits on a timer that will not fire. */
+    suspend fun dropAndSleep() {
+      reply = DialReply.Drop
+      server.sockets.last().close(1012, "restarting")
+      withTimeout(LIFECYCLE_TEST_TIMEOUT_MS) { timers.awaitNextTimeoutRegistration() }
+    }
+
+    /** Mirrors the receiver: the wake decides, the existing session dials. */
+    fun fireAlarm(): Boolean = wake.onAlarm().also { if (it) session.retryAfterNetworkRestore() }
+
+    fun wakeHeld(): Boolean = ShadowPowerManager.getLatestWakeLock()?.isHeld == true
+
+    fun alarmCount(): Int = shadowOf(RuntimeEnvironment.getApplication().getSystemService(AlarmManager::class.java)).scheduledAlarms.size
+
+    fun assertArmed() {
+      assertTrue(wakeHeld())
+      assertEquals(1, alarmCount())
+    }
+
+    fun assertSettled() {
+      assertFalse(wakeHeld())
+      assertEquals(0, alarmCount())
+      assertFalse(wake.onAlarm())
+    }
+
+    override fun close() = runBlocking { shutdownReconnectHarness(harness, server) }
+  }
+
+  @Test
+  fun alarmWakesAFrozenRetryTimerForExactlyOneAttempt() =
+    runBlocking {
+      SleepingPhone().use { phone ->
+        connectSession(phone.session, phone.server.port)
+        phone.awaitReady()
+        phone.assertSettled()
+
+        phone.dropAndSleep()
+        phone.assertArmed()
+        assertEquals("Without a wake the frozen timer dials nothing", 1, phone.server.requestCount)
+
+        assertTrue(phone.fireAlarm())
+        withTimeout(LIFECYCLE_TEST_TIMEOUT_MS) { phone.timers.awaitNextTimeoutRegistration() }
+        assertEquals(2, phone.server.requestCount)
+        phone.assertArmed()
+
+        phone.reply = DialReply.Ready
+        assertTrue(phone.fireAlarm())
+        phone.awaitReady()
+        assertEquals(3, phone.server.requestCount)
+        assertTrue(phone.session.isReady())
+        phone.assertSettled()
+      }
+    }
+
+  @Test
+  fun alarmCannotOverrideAnAuthPause() =
+    runBlocking {
+      SleepingPhone().use { phone ->
+        connectSession(phone.session, phone.server.port)
+        phone.awaitReady()
+        phone.dropAndSleep()
+        phone.reply = DialReply.RejectAuth
+        assertTrue(phone.fireAlarm())
+        withTimeout(LIFECYCLE_TEST_TIMEOUT_MS) {
+          while (!phone.paused.receive()) yield()
+        }
+
+        phone.assertSettled()
+        phone.reply = DialReply.Ready
+        // Even an alarm that already passed the wake's own check cannot resume the session.
+        phone.session.retryAfterNetworkRestore()
+        assertNull(withTimeoutOrNull(300) { phone.ready.receive() })
+        assertEquals(2, phone.server.requestCount)
+
+        phone.session.reconnect()
+        phone.awaitReady()
+        phone.assertSettled()
+      }
+    }
+
+  @Test
+  fun alarmCannotOverrideAnExplicitDisconnect() =
+    runBlocking {
+      SleepingPhone().use { phone ->
+        connectSession(phone.session, phone.server.port)
+        phone.awaitReady()
+        phone.dropAndSleep()
+        phone.assertArmed()
+
+        phone.reply = DialReply.Ready
+        phone.session.disconnect()
+        phone.assertSettled()
+        phone.session.retryAfterNetworkRestore()
+        assertNull(withTimeoutOrNull(300) { phone.ready.receive() })
+        assertEquals(1, phone.server.requestCount)
+      }
+    }
+
+  @Test
+  fun onlyTheSameGatewayKeepsTheWakeWhenItsTargetIsReplaced() =
+    runBlocking {
+      SleepingPhone().use { phone ->
+        connectSession(phone.session, phone.server.port)
+        phone.awaitReady()
+        phone.dropAndSleep()
+
+        connectSession(phone.session, phone.server.port)
+        phone.assertArmed()
+
+        val other = phone.startDialServer()
+        try {
+          connectSession(phone.session, other.port)
+          phone.assertSettled()
+          phone.session.disconnectAndJoin()
+        } finally {
+          other.shutdown()
+        }
+      }
+    }
+
+  @Test
+  fun aGatewayThatNeverWorkedDoesNotWakeThePhone() =
+    runBlocking {
+      SleepingPhone().use { phone ->
+        phone.reply = DialReply.Drop
+        connectSession(phone.session, phone.server.port)
+        withTimeout(LIFECYCLE_TEST_TIMEOUT_MS) { phone.timers.awaitNextTimeoutRegistration() }
+        phone.assertSettled()
+      }
+    }
+
+  @Test
+  fun endingTheRuntimeScopeReleasesTheWake() =
+    runBlocking {
+      SleepingPhone().use { phone ->
+        connectSession(phone.session, phone.server.port)
+        phone.awaitReady()
+        phone.dropAndSleep()
+        phone.assertArmed()
+
+        phone.harness.sessionJob.cancelAndJoin()
+        phone.assertSettled()
       }
     }
 
@@ -3191,6 +3370,7 @@ class GatewaySessionReconnectTest {
     connectTimeoutMs: Long = 20_000,
     webSocketFactory: ((OkHttpClient, Request, WebSocketListener) -> WebSocket)? = null,
     lifecycleDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    onReconnectWakeNeeded: (Boolean) -> Unit = {},
     onConnectFailure: (ErrorShape, Boolean) -> Unit = { _, _ -> },
   ): ReconnectHarness {
     val app = RuntimeEnvironment.getApplication()
@@ -3211,6 +3391,7 @@ class GatewaySessionReconnectTest {
         connectTimeoutMs = connectTimeoutMs,
         webSocketFactory = webSocketFactory,
         lifecycleDispatcher = lifecycleDispatcher,
+        onReconnectWakeNeeded = onReconnectWakeNeeded,
       )
     return ReconnectHarness(session = session, sessionJob = sessionJob)
   }
