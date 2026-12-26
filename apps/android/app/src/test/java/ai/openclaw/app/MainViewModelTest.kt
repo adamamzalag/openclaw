@@ -2,6 +2,7 @@ package ai.openclaw.app
 
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatDraftStore
+import ai.openclaw.app.chat.ChatReplyTarget
 import ai.openclaw.app.gateway.GatewayRegistryEntry
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.ui.chat.ChatComposerStateStore
@@ -542,11 +543,15 @@ class MainViewModelTest {
     )
     val owner = requireNotNull(viewModel.chatDraft.value?.owner)
 
-    viewModel.setChatReplyDraft("quoted", owner)
-    assertEquals("quoted", viewModel.chatDraft.value?.text)
+    val reply = ChatReplyTarget("source", "Agent", "quoted")
+    viewModel.setChatReplyDraft(reply, owner)
+    assertEquals("initial", viewModel.chatDraft.value?.text)
+    assertEquals(reply, viewModel.chatReplies[owner])
 
-    viewModel.setChatReplyDraft("stale", owner.copy(sessionKey = "agent:main:another"))
-    assertEquals("quoted", viewModel.chatDraft.value?.text)
+    val other = owner.copy(sessionKey = "agent:main:another")
+    viewModel.setChatReplyDraft(reply.copy(preview = "stale"), other)
+    assertNull(viewModel.chatReplies[other])
+    assertEquals(reply, viewModel.chatReplies[owner])
   }
 
   private fun assertNodeServiceStopRequested() {

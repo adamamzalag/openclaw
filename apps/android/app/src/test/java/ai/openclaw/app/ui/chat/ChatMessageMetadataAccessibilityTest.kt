@@ -2,6 +2,7 @@ package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import android.widget.Magnifier
 import androidx.activity.ComponentDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.mutableStateOf
@@ -17,12 +18,16 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -31,6 +36,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
@@ -40,7 +48,7 @@ class ChatMessageMetadataAccessibilityTest {
   val composeRule = createComposeRule()
 
   @Test
-  fun footerOffersOnlyAvailableActionsAndQuotesTheDisplayedText() {
+  fun footerOffersOnlyAvailableActionsAndReturnsUnquotedText() {
     val available = mutableStateOf(true)
     val calls = mutableListOf<String>()
     composeRule.setContent {
@@ -63,7 +71,7 @@ class ChatMessageMetadataAccessibilityTest {
       composeRule.onNodeWithContentDescription(label).assertIsDisplayed().performClick()
     }
     composeRule.runOnIdle {
-      assertEquals(listOf(quoteChatMessage("Answer"), "listen", "react"), calls)
+      assertEquals(listOf("Answer", "listen", "react"), calls)
       available.value = false
     }
     composeRule.onNodeWithContentDescription("Listen").assertDoesNotExist()
@@ -109,14 +117,54 @@ class ChatMessageMetadataAccessibilityTest {
     }
     val older = composeRule.onNodeWithTag("Older")
     val bounds = older.getUnclippedBoundsInRoot()
-    assertTrue(bounds.bottom - bounds.top < 48.dp)
+    assertTrue(bounds.bottom - bounds.top >= 48.dp)
     val actions = older.fetchSemanticsNode().config[SemanticsActions.CustomActions].associateBy { it.label }
     composeRule.runOnIdle {
       for (label in labels) assertTrue(actions.getValue(label).action())
-      assertEquals(listOf(quoteChatMessage("Older"), "listen", "react"), calls)
+      assertEquals(listOf("Older", "listen", "react"), calls)
     }
     older.performSemanticsAction(SemanticsActions.OnLongClick)
     for (label in labels) composeRule.onNodeWithText(label).assertIsDisplayed()
+  }
+
+  @Test
+  @Config(shadows = [ChatSelectionMagnifier::class])
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun renderedLongPressDoesNotOpenTheRawMessageMenuAndOlderFooterStillOpensInfo() {
+    val source = "Rendered **answer** here"
+    val metadata = listOf("Model" to "earlier-model")
+    composeRule.setContent {
+      ClawDesignTheme {
+        ChatMessageActionHost(text = source, onReply = {}, selectableProse = true, infoMetadata = metadata) {
+          Column {
+            ChatMessageTextSurface(user = false, assistantAnswer = true) {
+              SelectableChatProse(enabled = true, onReply = {}, onRead = null) {
+                ChatMarkdown(text = source, textColor = androidx.compose.ui.graphics.Color.Black)
+              }
+            }
+            ChatAssistantFooter(
+              agentName = "Earlier",
+              showInlineActions = false,
+              timestampMs = null,
+              metadata = metadata,
+              text = source,
+              onReply = {},
+              onToggleListen = null,
+              listenActive = false,
+              onAddReaction = null,
+            )
+          }
+        }
+      }
+    }
+    composeRule.onNodeWithText("Rendered answer here", useUnmergedTree = true).performTouchInput { longClick(center) }
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+    assertTrue("Native selection handles should appear", composeRule.onAllNodes(isPopup()).fetchSemanticsNodes().isNotEmpty())
+    composeRule.onNodeWithContentDescription("Message actions").performClick()
+    composeRule.onNodeWithText("Select raw text").assertIsDisplayed()
+    composeRule.onNodeWithText("Copy as markdown").assertIsDisplayed()
+    composeRule.onNodeWithText("Message info").performClick()
+    composeRule.onNodeWithText("Model: earlier-model").assertIsDisplayed()
   }
 
   @Test
@@ -178,5 +226,27 @@ class ChatMessageMetadataAccessibilityTest {
     composeRule.onNode(hasClickAction()).performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithText("Model: replacement-model").assertIsDisplayed()
+  }
+}
+
+@Implements(Magnifier::class)
+class ChatSelectionMagnifier {
+  @Implementation
+  fun show(
+    x: Float,
+    y: Float,
+  ) {
+    check(x.isFinite() && y.isFinite())
+  }
+
+  @Implementation
+  fun show(
+    x: Float,
+    y: Float,
+    lensX: Float,
+    lensY: Float,
+  ) {
+    show(x, y)
+    check(lensX.isFinite() && lensY.isFinite())
   }
 }

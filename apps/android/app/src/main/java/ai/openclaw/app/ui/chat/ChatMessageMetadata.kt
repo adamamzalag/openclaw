@@ -1,5 +1,6 @@
 package ai.openclaw.app.ui.chat
 
+import ai.openclaw.app.R
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.isTranscriptOnlyOpenClawAssistant
 import ai.openclaw.app.i18n.nativeString
@@ -12,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material3.Text
@@ -25,11 +27,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.DateFormat
@@ -60,13 +64,18 @@ internal fun chatMessageMetadata(message: ChatMessage): List<Pair<String, String
   }
 }
 
+internal fun hasChatMessageInfo(
+  timestampMs: Long?,
+  metadata: List<Pair<String, String>>,
+): Boolean = timestampMs != null || metadata.isNotEmpty()
+
 @Composable
 internal fun ChatMessageTimestamp(
   timestampMs: Long,
   metadata: List<Pair<String, String>>,
   modifier: Modifier = Modifier,
   relative: Boolean = false,
-  compact: Boolean = false,
+  alwaysInteractive: Boolean = false,
 ) {
   val launchSheet = rememberChatSheetLauncher()
   val locale = LocalConfiguration.current.locales[0]
@@ -74,15 +83,16 @@ internal fun ChatMessageTimestamp(
   val date = Date(timestampMs)
   val label = if (relative) relativeSessionTime(timestampMs) else DateFormat.getTimeInstance(DateFormat.SHORT, locale).format(date)
   val absolute = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.LONG, locale).format(date)
+  val interactive = alwaysInteractive || metadata.isNotEmpty()
   Box(modifier) {
     Box(
       contentAlignment = Alignment.CenterStart,
       modifier =
-        if (metadata.isEmpty()) {
+        if (!interactive) {
           Modifier.semantics { contentDescription = absolute }
         } else {
           Modifier
-            .sizeIn(minWidth = ClawTheme.spacing.touchTarget, minHeight = if (compact) 0.dp else ClawTheme.spacing.touchTarget)
+            .sizeIn(minWidth = ClawTheme.spacing.touchTarget, minHeight = ClawTheme.spacing.touchTarget)
             .clickable(role = Role.Button, onClickLabel = nativeString("Message information")) { launchSheet { expanded = !expanded } }
             .semantics {
               contentDescription = nativeString("Message information for \$timestamp", absolute)
@@ -90,28 +100,38 @@ internal fun ChatMessageTimestamp(
             }
         },
     ) {
-      Text(
-        text = label,
-        style =
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        val style =
           ClawTheme.type.caption
             .copy(lineHeight = 14.sp, fontWeight = FontWeight.Normal)
-            .tabularNumerals(),
-        color = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas),
-      )
+            .tabularNumerals()
+        val tint = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas)
+        Text(text = label, modifier = Modifier.weight(1f, fill = false), style = style, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (interactive) Text(stringResource(R.string.chat_message_info_cue), style = style, color = tint)
+      }
     }
-    if (expanded && metadata.isNotEmpty()) {
-      key(LocalDensity.current) {
-        ClawSheetContainer(
-          controller = rememberOpenChatSheet { expanded = false },
-          title = nativeString("Message information"),
-          subtitle = absolute,
-          doneLabel = nativeString("Done"),
-        ) {
-          Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            metadata.forEach { (name, value) ->
-              Text(nativeString("\$label: \$value", name, value), style = ClawTheme.type.body, color = ClawTheme.colors.text)
-            }
-          }
+    if (expanded && interactive) ChatMessageInfoSheet(timestampMs, metadata) { expanded = false }
+  }
+}
+
+@Composable
+internal fun ChatMessageInfoSheet(
+  timestampMs: Long?,
+  metadata: List<Pair<String, String>>,
+  onDismiss: () -> Unit,
+) {
+  val locale = LocalConfiguration.current.locales[0]
+  val absolute = timestampMs?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.LONG, locale).format(Date(it)) }
+  key(LocalDensity.current) {
+    ClawSheetContainer(
+      controller = rememberOpenChatSheet(onDismiss),
+      title = nativeString("Message information"),
+      subtitle = absolute,
+      doneLabel = nativeString("Done"),
+    ) {
+      Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        metadata.forEach { (name, value) ->
+          Text(nativeString("\$label: \$value", name, value), style = ClawTheme.type.body, color = ClawTheme.colors.text)
         }
       }
     }

@@ -16,6 +16,7 @@ import ai.openclaw.app.chat.ChatProgressCard
 import ai.openclaw.app.chat.ChatQuestionDraft
 import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatReactionSummary
+import ai.openclaw.app.chat.ChatReplyTarget
 import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatSessionMutationBinding
@@ -36,9 +37,12 @@ import ai.openclaw.app.chat.SessionCompactResult
 import ai.openclaw.app.chat.SessionDiffSnapshot
 import ai.openclaw.app.chat.SessionGroupCatalogSnapshot
 import ai.openclaw.app.chat.SessionWakeDeadline
+import ai.openclaw.app.chat.StoredChatDraft
+import ai.openclaw.app.chat.StoredChatInput
 import ai.openclaw.app.chat.defaultChatThinkingLevelSelection
 import ai.openclaw.app.chat.keepsDraftOnDisk
 import ai.openclaw.app.chat.matchesSession
+import ai.openclaw.app.chat.replyTarget
 import ai.openclaw.app.chat.resolveChatComposerOwner
 import ai.openclaw.app.chat.runCatchingCancellable
 import ai.openclaw.app.gateway.BrowserProfilesUnavailableException
@@ -65,6 +69,7 @@ import ai.openclaw.app.ui.chat.ChatComposerAttachmentNotice
 import ai.openclaw.app.ui.chat.ChatComposerDraftSnapshot
 import ai.openclaw.app.ui.chat.ChatComposerSendStartResult
 import ai.openclaw.app.ui.chat.ChatComposerStateStore
+import ai.openclaw.app.ui.chat.ChatComposerTextDraftStore
 import ai.openclaw.app.ui.chat.LoadedChatAttachments
 import ai.openclaw.app.ui.chat.PendingAttachment
 import ai.openclaw.app.ui.chat.admitChatAttachments
@@ -83,9 +88,12 @@ import ai.openclaw.app.voice.TalkFailureNotice
 import ai.openclaw.app.voice.TalkVoiceState
 import ai.openclaw.app.voice.VoiceWakePreferences
 import android.app.Application
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.SavedStateHandle
@@ -414,12 +422,29 @@ class MainViewModel internal constructor(
       onRetired = ::purgeRetiredChatComposerOwners,
     )
 
+  internal val chatReplies = ChatReplyDrafts(chatDraftSession.restored)
+  internal val speechBubbles = ChatSpeechBubbles(app.getSharedPreferences("chat-presentation", Context.MODE_PRIVATE))
+
+  private var readComposerDrafts: () -> List<StoredChatDraft> = { chatReplies.initialDrafts }
+
+  private fun publishChatDrafts() {
+    saveChatDraftRevision(
+      chatDraftSession.publish {
+        val stored = chatReplies.checkpoint(readComposerDrafts())
+        savedStateHandle[CHAT_COMPOSER_DRAFTS_STATE_KEY] = ChatComposerTextDraftStore(ChatComposerDraftSnapshot.fromStored(stored)).snapshot()
+        stored
+      },
+    )
+  }
+
   // Durable admission clears only the accepted snapshot, so later edits survive.
   internal val chatComposerState =
     ChatComposerStateStore(
-      initialDrafts = ChatComposerDraftSnapshot.fromStored(chatDraftSession.restored),
-      onDraftSnapshotChanged = { snapshot -> savedStateHandle[CHAT_COMPOSER_DRAFTS_STATE_KEY] = snapshot },
-      onDraftsChanged = { read -> saveChatDraftRevision(chatDraftSession.publish(read)) },
+      initialDrafts = ChatComposerDraftSnapshot.fromStored(chatReplies.initialDrafts),
+      onDraftsChanged = { read ->
+        readComposerDrafts = read
+        publishChatDrafts()
+      },
     )
 
   private fun saveChatDraftRevision(revision: Long) {
@@ -450,6 +475,7 @@ class MainViewModel internal constructor(
         recoveredChatComposerSends.forEach { pending ->
           val admitted =
             runCatching { runtime.chat.wasOutboxCommandAdmitted(pending.commandId) }.getOrNull() ?: return@forEach
+          chatReplies.resolve(pending.commandId, admitted)
           chatComposerState.resolveRecoveredSend(
             commandId = pending.commandId,
             fallbackOwner = pending.owner,
@@ -969,6 +995,8 @@ class MainViewModel internal constructor(
   private suspend fun clearChatComposerOwners(matches: (ChatComposerOwner) -> Boolean) {
     chatComposerState.removeMediaOwners(matches)
     chatShareDraftQueue.removeOwners(matches)
+    chatReplies.removeOwners(matches)
+    publishChatDrafts()
     synchronized(assistantAutoSendLock) {
       // Read the live operation id while its start/finally paths are excluded so cleanup retains
       // exactly that gate after removing other state owned by the retired identity.
@@ -1499,12 +1527,13 @@ class MainViewModel internal constructor(
   }
 
   internal fun setChatReplyDraft(
-    value: String,
+    value: ChatReplyTarget?,
     owner: ChatComposerOwner,
   ) {
-    if (!isCurrentChatComposerOwner(owner)) return
-    pendingAssistantAutoSendMutable.value = null
-    setChatDraft(ChatDraft(text = value, placement = ChatDraftPlacement.BeforeExisting, owner = owner))
+    if (!isCurrentChatComposerOwner(owner) || chatDraftSession.isRetired(owner)) return
+    if (value != null) pendingAssistantAutoSendMutable.value = null
+    chatReplies.set(owner, value)
+    publishChatDrafts()
   }
 
   /** Claims an assistant prompt before sending so Compose effect restarts cannot dispatch it twice. */
@@ -2072,9 +2101,11 @@ class MainViewModel internal constructor(
     selectionGeneration: Long,
   ) {
     if (!isCurrentChatSelection(owner, selectionGeneration)) return
+    val reply = chatMessages.value.firstOrNull { it.entryId == entryId }?.replyTarget
     val ticket = chatComposerState.textDrafts.captureForRestore(owner)
     viewModelScope.launch {
       val result = ensureRuntime().rewindChatAtEntry(entryId, ChatSelection(owner, selectionGeneration)) ?: return@launch
+      if (chatComposerState.textDrafts.isRestorable(ticket) && chatReplies[owner] == null && reply != null) setChatReplyDraft(reply, owner)
       chatComposerState.restoreSessionEditor(ticket, result.editorText, result.editorAttachments, result.editorAttachmentsIncomplete)
     }
   }
@@ -2087,6 +2118,7 @@ class MainViewModel internal constructor(
     thinking: String,
   ) {
     if (!isCurrentChatSelection(owner, selectionGeneration)) return
+    val reply = chatMessages.value.firstOrNull { it.entryId == entryId }?.replyTarget
     val composerSendId = chatComposerState.tryBeginTrackedSend(owner) ?: return
     val ticket = chatComposerState.textDrafts.captureForRestore(owner)
     viewModelScope.launch {
@@ -2098,15 +2130,17 @@ class MainViewModel internal constructor(
         val accepted =
           complete &&
             (prompt.isNotBlank() || attachments.isNotEmpty()) &&
-            ensureRuntime().sendChatForOwnerAwaitAcceptance(
-              owner = owner,
+            ensureRuntime().chat.sendMessageAwaitAcceptance(
+              expectedOwner = owner,
               message = prompt.trim(),
-              thinking = thinking,
+              reply = reply,
+              thinkingLevel = thinking,
               attachments = attachments.map { it.toOutgoingAttachment() },
               idempotencyKey = UUID.randomUUID().toString(),
               canAdmit = { chatComposerState.textDrafts.isRestorable(ticket) && !chatDraftSession.isRetired(owner) },
             )
         if (accepted) return@launch
+        if (chatComposerState.textDrafts.isRestorable(ticket) && chatReplies[owner] == null && reply != null) setChatReplyDraft(reply, owner)
         chatComposerState.restoreSessionEditor(ticket, prompt, result.editorAttachments, result.editorAttachmentsIncomplete)
       } finally {
         chatComposerState.finishTrackedSend(composerSendId)
@@ -2317,7 +2351,9 @@ class MainViewModel internal constructor(
     val (composerSources, operationSource) =
       synchronized(assistantAutoSendLock) {
         // The gate and operation owner must move together so finally releases the migrated key.
+        val repliesMoved = chatReplies.migrate(to, mainSessionKey)
         val sources = chatComposerState.resolveAliases(to = to, mainSessionKey = mainSessionKey)
+        if (repliesMoved) publishChatDrafts()
         val operationSource =
           assistantAutoSendOperation?.let { operation ->
             operation.owner.takeIf { source -> shouldMigrateComposerDraft(source, to, mainSessionKey) }?.also {
@@ -2428,6 +2464,7 @@ class MainViewModel internal constructor(
     thinking: String,
   ): ChatComposerSendStartResult {
     if (!isCurrentChatComposerOwner(owner)) return ChatComposerSendStartResult.Unavailable
+    val reply = chatReplies[owner]
     val start = chatComposerState.beginSend(owner)
     val request = start.request ?: return start.result
     val outgoing = request.attachments.map(PendingAttachment::toOutgoingAttachment)
@@ -2443,16 +2480,18 @@ class MainViewModel internal constructor(
         }
         accepted =
           runCatchingCancellable {
-            ensureRuntime().sendChatForOwnerAwaitAcceptance(
-              owner = request.owner,
+            ensureRuntime().chat.sendMessageAwaitAcceptance(
+              expectedOwner = request.owner,
               message = request.message,
-              thinking = thinking,
+              reply = reply,
+              thinkingLevel = thinking,
               attachments = outgoing,
               idempotencyKey = request.commandId,
               canAdmit = { canAdmitChatComposerSend(request.commandId) },
             )
           }.getOrDefault(false)
       } finally {
+        if (accepted != null) chatReplies.resolve(request.commandId, accepted)
         chatComposerState.completeSend(request, accepted)
       }
       if (accepted == true) chatComposerSendAcceptedMutable.tryEmit(Unit)
@@ -2471,5 +2510,93 @@ class MainViewModel internal constructor(
     id: String,
   ) {
     chatComposerState.acknowledgeSendAdmission(owner, id)
+  }
+}
+
+internal class ChatSpeechBubbles(
+  private val preferences: SharedPreferences,
+) {
+  private val overrides = mutableStateMapOf<ChatComposerOwner, Boolean>()
+
+  private fun key(owner: ChatComposerOwner): String {
+    val identity = listOf(owner.gatewayStableId, owner.agentId, owner.sessionKey).joinToString("\u0000")
+    return "speechBubblesEnabled.${UUID.nameUUIDFromBytes(identity.encodeToByteArray())}"
+  }
+
+  fun speechBubblesEnabled(owner: ChatComposerOwner): Boolean = overrides[owner] ?: preferences.getBoolean(key(owner), true)
+
+  fun setSpeechBubblesEnabled(
+    owner: ChatComposerOwner,
+    enabled: Boolean,
+  ) {
+    overrides[owner] = enabled
+    if (owner.keepsDraftOnDisk()) preferences.edit().putBoolean(key(owner), enabled).apply()
+  }
+}
+
+internal class ChatReplyDrafts(
+  restored: List<StoredChatDraft>,
+) {
+  private val editable = mutableStateMapOf<ChatComposerOwner, ChatReplyTarget>()
+  private val pending = mutableMapOf<String, Pair<ChatComposerOwner, ChatReplyTarget>>()
+  private var pendingIds = restored.mapNotNull { it.pendingCommandId }.toSet()
+  val initialDrafts =
+    restored.mapNotNull { record ->
+      val input = StoredChatInput.decode(record.text)
+      val id = record.pendingCommandId
+      input.reply?.let {
+        if (id == null) editable[record.owner] = it else pending[id] = record.owner to it
+      }
+      record.copy(text = input.text).takeIf { id != null || input.text.isNotEmpty() }
+    }
+
+  operator fun get(owner: ChatComposerOwner): ChatReplyTarget? = editable[owner]
+
+  fun set(
+    owner: ChatComposerOwner,
+    reply: ChatReplyTarget?,
+  ) {
+    if (reply == null) editable.remove(owner) else editable[owner] = reply
+  }
+
+  fun checkpoint(records: List<StoredChatDraft>): List<StoredChatDraft> {
+    val pendingRecords = records.filter { it.pendingCommandId != null }
+    for (record in pendingRecords) {
+      val id = checkNotNull(record.pendingCommandId)
+      if (id !in pendingIds) editable.remove(record.owner)?.let { pending[id] = record.owner to it }
+    }
+    pendingIds = pendingRecords.mapNotNull { it.pendingCommandId }.toSet()
+    val missing = editable.keys - records.filter { it.pendingCommandId == null }.map { it.owner }.toSet()
+    return (records + missing.map { StoredChatDraft(it, "") }).map {
+      val id = it.pendingCommandId
+      val reply = if (id == null) editable[it.owner] else pending[id]?.second
+      it.copy(text = StoredChatInput(it.text, reply).encode())
+    }
+  }
+
+  fun resolve(
+    id: String,
+    admitted: Boolean,
+  ) {
+    val (owner, reply) = pending.remove(id) ?: return
+    if (!admitted && editable[owner] == null) editable[owner] = reply
+  }
+
+  fun removeOwners(matches: (ChatComposerOwner) -> Boolean) {
+    editable.keys.filter(matches).forEach(editable::remove)
+    pending.entries.removeAll { matches(it.value.first) }
+  }
+
+  fun migrate(
+    to: ChatComposerOwner,
+    mainSessionKey: String,
+  ): Boolean {
+    val aliases = editable.keys.filter { shouldMigrateComposerDraft(it, to, mainSessionKey) }
+    for (alias in aliases) {
+      val reply = editable.remove(alias) ?: continue
+      if (editable[to] == null) editable[to] = reply
+    }
+    pending.replaceAll { _, old -> if (shouldMigrateComposerDraft(old.first, to, mainSessionKey)) to to old.second else old }
+    return aliases.isNotEmpty()
   }
 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,14 +45,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 
 private val quickReactions = listOf("👍", "❤️", "🎉", "👀", "🚀", "😂")
 
@@ -118,6 +128,45 @@ private fun ReactionChip(
   }
 }
 
+internal fun activeReactionEmoji(
+  reactions: List<ChatReactionSummary>,
+  viewerId: String?,
+): Set<String> = reactions.filter { reaction -> reaction.identities.any { it.id == viewerId } }.map { it.emoji }.toSet()
+
+private object ReactionPosition : PopupPositionProvider {
+  override fun calculatePosition(
+    anchorBounds: IntRect,
+    windowSize: IntSize,
+    layoutDirection: LayoutDirection,
+    popupContentSize: IntSize,
+  ): IntOffset {
+    val left = anchorBounds.center.x - popupContentSize.width / 2
+    val above = anchorBounds.top - popupContentSize.height
+    val top = if (above >= 0) above else anchorBounds.bottom
+    return IntOffset(
+      left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+      top.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
+    )
+  }
+}
+
+@Composable
+private fun QuickReaction(
+  emoji: String,
+  own: Boolean,
+  select: (String) -> Unit,
+) {
+  Surface(
+    onClick = { select(emoji) },
+    modifier = Modifier.size(48.dp).semantics { selected = own },
+    shape = CircleShape,
+    color = if (own) ClawTheme.colors.fill else Color.Transparent,
+    border = if (own) BorderStroke(1.dp, ClawTheme.colors.text) else null,
+  ) {
+    Box(contentAlignment = Alignment.Center) { Text(emoji, fontSize = 24.sp) }
+  }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChatReactionPicker(
@@ -130,13 +179,35 @@ internal fun ChatReactionPicker(
   var value by remember { mutableStateOf(TextFieldValue()) }
   var invalid by remember { mutableStateOf(false) }
   val focusRequester = remember { FocusRequester() }
-  val activeEmoji = reactions.filter { reaction -> reaction.identities.any { it.id == viewerId } }.map { it.emoji }.toSet()
+  val activeEmoji = activeReactionEmoji(reactions, viewerId)
   val select: (String) -> Unit = { emoji -> onSelect(emoji, emoji in activeEmoji) }
   val applyCustom: () -> Unit = {
     if (value.composition == null) {
       val emoji = value.text.trim()
       if (isReactionEmoji(emoji)) select(emoji) else invalid = emoji.isNotEmpty()
     }
+  }
+  val configuration = LocalConfiguration.current
+  if (!custom && configuration.screenWidthDp >= 360 && configuration.screenHeightDp >= 240 && LocalDensity.current.fontScale <= 1.4f) {
+    Popup(
+      popupPositionProvider = ReactionPosition,
+      onDismissRequest = onDismiss,
+      properties = PopupProperties(focusable = true),
+    ) {
+      Surface(
+        shape = RoundedCornerShape(32.dp),
+        color = ClawTheme.colors.surfaceRaised,
+        border = BorderStroke(1.dp, ClawTheme.colors.hairlineStrongOn(ClawTheme.colors.surfaceRaised)),
+        shadowElevation = 4.dp,
+      ) {
+        val label = nativeStringResource("Quick reactions")
+        Row(Modifier.padding(4.dp).semantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
+          quickReactions.forEach { QuickReaction(it, it in activeEmoji, select) }
+          ClawIconButton(ClawIcons.MoreHorizontal, nativeStringResource("More…"), { custom = true })
+        }
+      }
+    }
+    return
   }
   LaunchedEffect(custom) {
     if (custom) focusRequester.requestFocus()
@@ -184,18 +255,7 @@ internal fun ChatReactionPicker(
         TextButton(onClick = applyCustom, modifier = Modifier.align(Alignment.End)) { Text(nativeStringResource("Add reaction")) }
       } else {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          quickReactions.forEach { emoji ->
-            val own = emoji in activeEmoji
-            Surface(
-              onClick = { select(emoji) },
-              modifier = Modifier.size(48.dp).semantics { selected = own },
-              shape = CircleShape,
-              color = if (own) ClawTheme.colors.fill else Color.Transparent,
-              border = BorderStroke(1.dp, if (own) ClawTheme.colors.text else ClawTheme.colors.hairlineStrongOn(ClawTheme.colors.canvas)),
-            ) {
-              Box(contentAlignment = Alignment.Center) { Text(emoji, fontSize = 26.sp) }
-            }
-          }
+          quickReactions.forEach { QuickReaction(it, it in activeEmoji, select) }
         }
         TextButton(onClick = { custom = true }) { Text(nativeStringResource("More…")) }
       }

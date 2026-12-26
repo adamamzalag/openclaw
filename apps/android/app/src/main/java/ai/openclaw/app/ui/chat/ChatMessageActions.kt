@@ -23,6 +23,7 @@ import android.view.Gravity
 import android.widget.TextView
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,10 +34,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.rememberSelectionState
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -45,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -52,9 +59,18 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -68,12 +84,67 @@ internal fun chatMessagePlainText(content: List<ChatMessageContent>): String =
     .filter(String::isNotBlank)
     .joinToString("\n\n")
 
-internal fun quoteChatMessage(text: String): String {
-  val quoted =
-    text
-      .lineSequence()
-      .joinToString("\n") { line -> if (line.isEmpty()) ">" else "> $line" }
-  return nativeString("\$quoted\n\n", quoted)
+private val LocalChatMessageMenu = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+internal fun AnnotatedString.selectedMarkdown(): String {
+  val links = getLinkAnnotations(0, length)
+  val edges = (spanStyles.flatMap { listOf(it.start, it.end) } + links.flatMap { listOf(it.start, it.end) } + listOf(0, length)).distinct().sorted()
+  return edges.zipWithNext().joinToString("") { (start, end) ->
+    val styles = spanStyles.filter { it.start <= start && it.end >= end }.map { it.item }
+    val link = links.firstOrNull { it.start <= start && it.end >= end }?.item as? LinkAnnotation.Url
+    var value = text.substring(start, end)
+    if (styles.any { it.fontFamily == FontFamily.Monospace }) value = "`$value`"
+    if (styles.any { it.fontWeight?.let { weight -> weight >= FontWeight.SemiBold } == true }) value = "**$value**"
+    if (styles.any { it.fontStyle == FontStyle.Italic }) value = "_${value}_"
+    if (link != null) value = "[$value](${link.url})"
+    value
+  }
+}
+
+@Composable
+internal fun SelectableChatProse(
+  enabled: Boolean,
+  onReply: (String) -> Unit,
+  onRead: ((String) -> Unit)?,
+  content: @Composable () -> Unit,
+) {
+  if (!enabled) {
+    content()
+    return
+  }
+  val selection = rememberSelectionState()
+  val context = LocalContext.current
+  val reply = nativeString("Reply")
+  val copyMarkdown = stringResource(R.string.chat_copy_markdown)
+  val readAloud = stringResource(R.string.chat_read_aloud)
+  SelectionContainer(
+    selection,
+    modifier =
+      Modifier.appendTextContextMenuComponents {
+        val selected = selection.selectedTexts
+        val text = selected.joinToString("\n") { it.text }
+        if (text.isNotBlank()) {
+          item(key = R.string.chat_reply_label, label = reply) {
+            close()
+            selection.clear()
+            onReply(text)
+          }
+          item(key = R.string.chat_copy_markdown, label = copyMarkdown) {
+            copyChatText(context, selected.joinToString("\n") { it.selectedMarkdown() })
+            close()
+            selection.clear()
+          }
+          if (onRead != null) {
+            item(key = R.string.chat_read_aloud, label = readAloud) {
+              close()
+              selection.clear()
+              onRead(text)
+            }
+          }
+        }
+      },
+    content = content,
+  )
 }
 
 @Composable
@@ -103,21 +174,35 @@ internal fun ChatAssistantFooter(
   }
 
   Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-    Text(
-      text = agentName,
-      modifier = Modifier.weight(1f, fill = false),
-      style = ClawTheme.type.caption,
-      color = tint,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
+    val menu = LocalChatMessageMenu.current
+    val menuLabel = nativeString("Message actions")
+    val trigger =
+      if (menu == null) {
+        Modifier
+      } else {
+        Modifier
+          .heightIn(min = 48.dp)
+          .clickable(role = Role.Button, onClickLabel = menuLabel, onClick = menu)
+          .semantics { contentDescription = menuLabel }
+      }
+    Row(Modifier.weight(1f, fill = false).then(trigger), verticalAlignment = Alignment.CenterVertically) {
+      Text(
+        text = agentName,
+        modifier = Modifier.weight(1f, fill = false),
+        style = ClawTheme.type.caption,
+        color = tint,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      if (menu != null) ClawIcon(ClawIcons.MoreHorizontal, contentDescription = null, size = 16.dp, tint = tint)
+    }
     if (timestampMs != null) {
       Box(Modifier.padding(horizontal = 5.dp).size(2.dp).background(tint, CircleShape))
-      ChatMessageTimestamp(timestampMs, metadata, relative = true, compact = !showInlineActions)
+      ChatMessageTimestamp(timestampMs, metadata, relative = true, alwaysInteractive = true)
     }
     if (!showInlineActions) return@Row
     if (text.isNotBlank()) {
-      action(nativeString("Reply"), ClawIcons.Reply) { onReply(quoteChatMessage(text)) }
+      action(nativeString("Reply"), ClawIcons.Reply) { onReply(text) }
       action(nativeString("Copy"), ClawIcons.Copy) { copyChatText(context, text) }
       if (onToggleListen != null) {
         if (listenActive) {
@@ -142,6 +227,9 @@ internal fun ChatMessageActionHost(
   onRetry: (() -> Unit)? = null,
   onFork: (() -> Unit)? = null,
   enabled: Boolean = true,
+  selectableProse: Boolean = false,
+  infoTimestamp: Long? = null,
+  infoMetadata: List<Pair<String, String>> = emptyList(),
   listenActive: Boolean = false,
   onToggleListen: (() -> Unit)? = null,
   onAddReaction: (() -> Unit)? = null,
@@ -156,8 +244,14 @@ internal fun ChatMessageActionHost(
   val launchSheet = rememberChatSheetLauncher()
   var actionsOpen by remember { mutableStateOf(false) }
   var selectText by remember { mutableStateOf(false) }
+  var showInfo by remember(infoTimestamp, infoMetadata) { mutableStateOf(false) }
+  val openActions = { launchSheet { actionsOpen = true } }
+  val selectLabel = if (selectableProse) stringResource(R.string.chat_select_raw) else nativeString("Select text")
   val messageActions =
     buildList {
+      if (hasChatMessageInfo(infoTimestamp, infoMetadata)) {
+        add(ClawSheetAction(stringResource(R.string.chat_message_info), ClawIcons.History) { showInfo = true })
+      }
       onAddReaction?.let { add(ClawSheetAction(nativeString("Add reaction"), ClawIcons.Smile, onAction = it)) }
       if (text.isBlank()) return@buildList
       onToggleListen?.let {
@@ -170,11 +264,24 @@ internal fun ChatMessageActionHost(
         )
       }
       add(ClawSheetAction(nativeString("Copy"), ClawIcons.Copy) { copyChatText(context, text) })
-      add(ClawSheetAction(nativeString("Select text"), ClawIcons.SelectText) { selectText = true })
+      if (selectableProse) add(ClawSheetAction(stringResource(R.string.chat_copy_markdown), ClawIcons.Copy) { copyChatText(context, text) })
+      add(ClawSheetAction(selectLabel, ClawIcons.SelectText) { selectText = true })
       add(ClawSheetAction(nativeString("Share"), ClawIcons.Share) { shareChatMessage(context, text) })
-      add(ClawSheetAction(nativeString("Reply"), ClawIcons.Reply) { onReply(quoteChatMessage(text)) })
+      add(ClawSheetAction(nativeString("Reply"), ClawIcons.Reply) { onReply(text) })
     }
 
+  val menuLabel = nativeString("Message actions")
+  val menuGesture =
+    if (selectableProse) {
+      Modifier.semantics {
+        onLongClick(menuLabel) {
+          openActions()
+          true
+        }
+      }
+    } else {
+      Modifier.combinedClickable(onClick = {}, onLongClick = openActions, onLongClickLabel = menuLabel)
+    }
   Box(
     modifier =
       modifier
@@ -186,13 +293,9 @@ internal fun ChatMessageActionHost(
                 true
               }
             }
-        }.combinedClickable(
-          onClick = {},
-          onLongClick = { launchSheet { actionsOpen = true } },
-          onLongClickLabel = nativeString("Message actions"),
-        ),
+        }.then(menuGesture),
   ) {
-    content()
+    CompositionLocalProvider(LocalChatMessageMenu provides openActions) { content() }
     if (actionsOpen) {
       ClawActionSheet(
         controller = rememberOpenChatSheet { actionsOpen = false },
@@ -216,10 +319,11 @@ internal fun ChatMessageActionHost(
     }
   }
 
+  if (showInfo) ChatMessageInfoSheet(infoTimestamp, infoMetadata) { showInfo = false }
   if (selectText) {
     ChatTextReaderDialog(
       text = text,
-      title = nativeString("Select text"),
+      title = selectLabel,
       dismissLabel = nativeString("Done"),
       onDismiss = { selectText = false },
     )

@@ -44,6 +44,7 @@ import ai.openclaw.app.parseGatewayModelCatalog
 import ai.openclaw.app.providerQualifiedRef
 import ai.openclaw.app.resolveAgentIdFromMainSessionKey
 import ai.openclaw.app.selectedChatModelSendBlockingReason
+import ai.openclaw.app.takeUtf16Safe
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -67,6 +68,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -3937,12 +3939,14 @@ class ChatController internal constructor(
     attachments: List<OutgoingAttachment>,
     expectedOwner: ChatComposerOwner? = null,
     idempotencyKey: String? = null,
+    reply: ChatReplyTarget? = null,
     canAdmit: () -> Boolean = { true },
   ): Boolean {
     val sendCacheScope = currentCacheScope()
     val sendSelectionGeneration = chatSelectionGeneration.value
-    val trimmed = message.trim()
-    if (trimmed.isEmpty() && attachments.isEmpty()) return false
+    val input = message.trim()
+    if (input.isEmpty() && attachments.isEmpty()) return false
+    val trimmed = reply?.fallbackQuote().orEmpty() + input
     val sessionKey = _sessionKey.value
     val effectiveSessionKey = normalizeRequestedSessionKey(sessionKey)
     // Owner-aware UI sends must wait for Android's device-scoped main key. The legacy `main`
@@ -3998,7 +4002,7 @@ class ChatController internal constructor(
         outboxScope = sendCacheScope,
         rename = rename,
         sessionKey = normalizeRequestedSessionKey(sessionKey),
-        text = text,
+        text = StoredChatInput(text, reply?.takeIf { it.sourceId != null }).encode(),
         thinkingLevel = thinking,
         attachments = attachments,
         canPublishUi = ::ownsCapturedUi,
@@ -4060,7 +4064,7 @@ class ChatController internal constructor(
     val projection =
       PendingRunProjection(
         owner = capturedOwner,
-        optimisticMessage = optimisticUserMessage(runId = runId, text = text, attachments = attachments),
+        optimisticMessage = optimisticUserMessage(runId = runId, text = journaled.text, attachments = attachments),
         outboxItem = journaled.copy(status = ChatOutboxStatus.Sending),
       )
     pendingRunProjectionsByRunId[runId] = projection
@@ -4405,9 +4409,11 @@ class ChatController internal constructor(
     text: String,
     attachments: List<OutgoingAttachment>,
   ): ChatMessage {
+    val input = StoredChatInput.decode(text)
     val userContent =
       buildList {
-        add(ChatMessageContent(type = "text", text = text))
+        add(ChatMessageContent(type = "text", text = input.text))
+        input.reply?.let { add(it.contentPart()) }
         for (att in attachments) {
           add(
             ChatMessageContent(
@@ -4439,7 +4445,9 @@ class ChatController internal constructor(
     attachments: List<OutgoingAttachment>,
   ): String =
     sessionRequestParams(sessionKey, ownerAgentId) {
-      put("message", JsonPrimitive(text))
+      val input = StoredChatInput.decode(text)
+      put("message", JsonPrimitive(input.text))
+      input.reply?.sourceId?.let { put("replyToId", JsonPrimitive(it)) }
       put("thinking", JsonPrimitive(thinking))
       // No timeoutMs override: it becomes the server-side run expiry, and agent
       // turns can legitimately run for many minutes. Omitting it applies the
@@ -6523,7 +6531,7 @@ class ChatController internal constructor(
               thinkingLevel = thinkingLevel,
               nowMs = System.currentTimeMillis(),
               attachments = payloads,
-              gatedEpoch = if (text.startsWith("/")) outboxScope.connectionGeneration else null,
+              gatedEpoch = if (StoredChatInput.decode(text).text.startsWith("/")) outboxScope.connectionGeneration else null,
               ownerAgentId = ownerAgentId,
               idempotencyKey = idempotencyKey,
             ).also { queued ->
@@ -6570,7 +6578,7 @@ class ChatController internal constructor(
   fun retryOutboxCommand(id: String) {
     val outboxScope = currentCacheScope() ?: return
     val row = _outboxItems.value.firstOrNull { it.id == id && it.canRetry } ?: return
-    val renameRetry = if (queuedRenameTitle(row.text) != null) QueuedRename(outboxScope.gatewayId, expected = null, explicitlyRetried = true) else null
+    val renameRetry = if (queuedRenameTitle(StoredChatInput.decode(row.text).text) != null) QueuedRename(outboxScope.gatewayId, expected = null, explicitlyRetried = true) else null
     scope.launch {
       val retryOwnerAgentId =
         row.ownerAgentId ?: resolveAgentIdFromMainSessionKey(row.sessionKey)
@@ -7096,7 +7104,7 @@ class ChatController internal constructor(
       val settingsKey = sessionSettingsKey(normalizeRequestedSessionKey(queuedItem.sessionKey), flushScope, ownerAgentId)
       if (!waitForPendingSessionSettings(settingsKey)) return OutboxSendOutcome.Stop
     }
-    val desired = queuedRenameTitle(queuedItem.text)
+    val desired = queuedRenameTitle(StoredChatInput.decode(queuedItem.text).text)
     val rename = desired?.let { historyPublicationMutex.withLock { synchronized(gatewayScopeApplyLock) { queuedRenames[queuedItem.id] } } }
     // A live-intent bypass authorizes only this connection, even if the durable claim suspends.
     val renameLease = rename?.liveIntent?.takeIf { it.isCurrent() }
@@ -9180,7 +9188,7 @@ class ChatController internal constructor(
       if (role == "toolresult") {
         listOfNotNull(parseToolActivityContent(obj, resultBlock = true, topLevel = true))
       } else {
-        parseChatMessageContents(obj)
+        parseChatMessageContents(obj) + listOfNotNull(parseChatReply(obj)?.contentPart())
       }
     // v2026.7.1-2 retains entry IDs but signals display caps with an exact terminal suffix.
     // Native clients can outlive their Gateway; normalize here until the minimum supported
@@ -11085,3 +11093,81 @@ internal data class SelectedTalkTarget(
   val callKey: String,
   val selectedKey: String,
 ) : java.io.Serializable
+
+@Serializable
+internal data class ChatReplyTarget(
+  val sourceId: String?,
+  val author: String? = null,
+  val preview: String? = null,
+  val unavailable: Boolean = false,
+) {
+  fun fallbackQuote(): String? =
+    if (sourceId == null && !preview.isNullOrBlank()) {
+      preview.lineSequence().joinToString("\n", postfix = "\n\n") { if (it.isEmpty()) ">" else "> $it" }
+    } else {
+      null
+    }
+
+  fun contentPart() = ChatMessageContent(type = "reply", alt = Json.encodeToString(this))
+}
+
+internal val ChatMessage.replyTarget: ChatReplyTarget?
+  get() =
+    content.firstOrNull { it.type == "reply" }?.alt?.let {
+      runCatching { Json.decodeFromString<ChatReplyTarget>(it) }.getOrNull()
+    }
+
+internal fun chatReplyPreview(text: String): String = text.trim().takeUtf16Safe(280).replace(Regex("\\s+"), " ")
+
+internal fun parseChatReply(obj: JsonObject): ChatReplyTarget? {
+  val meta = obj["__openclaw"].asObjectOrNull()
+  val delivery = obj["openclawDelivery"].asObjectOrNull()
+  val id =
+    listOf(meta, delivery, obj).firstNotNullOfOrNull {
+      it
+        ?.get("replyToId")
+        .asJsonStringOrNull()
+        ?.trim()
+        ?.takeIf(String::isNotEmpty)
+    } ?: return null
+  val reference = (meta?.get("replyToMessage") ?: obj["replyToMessage"]).asObjectOrNull() ?: return ChatReplyTarget(id)
+  val source = reference["message"].asObjectOrNull()
+  val role = source?.get("role").asJsonStringOrNull()
+  if (reference["ok"] != JsonPrimitive(true) ||
+    source == null ||
+    source["__openclaw"].asObjectOrNull()?.get("id").asJsonStringOrNull() != id ||
+    role !in setOf("user", "assistant") ||
+    source.containsKey("openclawPrivateCommand")
+  ) {
+    return ChatReplyTarget(id, unavailable = true)
+  }
+  val text = parseChatMessageContents(source).firstOrNull { it.type == "text" }?.text
+  val author = if (role == "user") source["senderLabel"].asJsonStringOrNull()?.takeIf { it.isNotBlank() } ?: nativeString("You") else nativeString("OpenClaw")
+  return ChatReplyTarget(id, chatReplyPreview(author), text?.let(::chatReplyPreview))
+}
+
+private const val REPLY_RECORD = "\u001eopenclaw:reply:1:"
+
+internal data class StoredChatInput(
+  val text: String,
+  val reply: ChatReplyTarget? = null,
+) {
+  fun encode(): String =
+    if (reply == null && !text.startsWith(REPLY_RECORD)) {
+      text
+    } else {
+      REPLY_RECORD + Json.encodeToString(reply) + "\n" + text
+    }
+
+  companion object {
+    fun decode(stored: String): StoredChatInput {
+      if (!stored.startsWith(REPLY_RECORD)) return StoredChatInput(stored)
+      val boundary = stored.indexOf('\n')
+      if (boundary < 0) return StoredChatInput(stored)
+      return runCatching {
+        val reply = Json.decodeFromString<ChatReplyTarget?>(stored.substring(REPLY_RECORD.length, boundary))
+        StoredChatInput(stored.substring(boundary + 1), reply)
+      }.getOrElse { StoredChatInput(stored) }
+    }
+  }
+}

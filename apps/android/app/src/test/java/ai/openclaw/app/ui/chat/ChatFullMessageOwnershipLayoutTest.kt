@@ -432,9 +432,17 @@ class ChatFullMessageOwnershipLayoutTest {
     assertFalse(rewind.isCancelled)
     assertEquals("", inputText())
     if (reply) {
+      input.performTextInput("My own words")
+      val selection = input.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
       composeRule.onNodeWithText(other).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
       composeRule.onNodeWithText("Reply").performClick()
-      composeRule.waitUntil(FULL_MESSAGE_READY_TIMEOUT_MS) { inputText() == "> $other\n\n" }
+      composeRule.onNodeWithText("Replying to You · $other").assertIsDisplayed()
+      System.getenv("OPENCLAW_REPLY_FRAME")?.let { name ->
+        val image = composeRule.onRoot().captureToImage().asAndroidBitmap()
+        File(name).outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+      }
+      assertEquals("My own words", inputText())
+      assertEquals(selection, input.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
     }
     gateway.historyTextOverride = "Which project should we plan next?"
     selectChat(FULL_MESSAGE_FIRST_CHAT)
@@ -445,6 +453,7 @@ class ChatFullMessageOwnershipLayoutTest {
       }
     }
     assertEquals("Rewound chat's composer after returning", earlier, inputText())
+    composeRule.onNode(hasContentDescription("Cancel reply")).assertDoesNotExist()
   }
 
   @Test
@@ -1812,7 +1821,6 @@ class ChatFullMessageOwnershipLayoutTest {
     }
 
     fun assertActions(text: String) {
-      // Reply prepends to an existing draft; exercise each content state independently.
       composeRule.onNode(hasSetTextAction()).performTextClearance()
       openMessageActions()
       composeRule.onNodeWithText("Copy").performClick()
@@ -1831,11 +1839,11 @@ class ChatFullMessageOwnershipLayoutTest {
       composeRule.runOnIdle { model.stopChatMessageSpeech() }
       openMessageActions()
       composeRule.onNodeWithText("Reply").performClick()
-      val expectedReply = quoteChatMessage(text)
       composeRule.waitUntil(FULL_MESSAGE_READY_TIMEOUT_MS) {
-        composeRule.onAllNodes(hasSetTextAction() and hasText(expectedReply)).fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodes(hasText("Replying to ", substring = true)).fetchSemanticsNodes().isNotEmpty()
       }
-      composeRule.onNode(hasSetTextAction() and hasText(expectedReply)).assertExists()
+      composeRule.onNode(hasSetTextAction() and hasText("")).assertExists()
+      composeRule.onNode(hasContentDescription("Cancel reply")).performClick()
     }
 
     assertMediaOrder()
@@ -1844,7 +1852,7 @@ class ChatFullMessageOwnershipLayoutTest {
     assertMediaOrder()
     assertActions(full)
     openMessageActions()
-    composeRule.onNodeWithText("Select text").performClick()
+    composeRule.onNodeWithText("Select raw text").performClick()
     awaitSelectionText(full)
     assertNativeTailAndSelection(full, FULL_MESSAGE_MEDIA_TEXT)
     composeRule.onNodeWithText("Done").performClick()

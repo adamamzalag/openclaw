@@ -1,6 +1,7 @@
 package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.chat.ChatMessageContent
+import ai.openclaw.app.chat.ChatReplyTarget
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -18,8 +19,8 @@ class ChatMessageActionsTest {
   }
 
   @Test
-  fun replyQuotesEveryLineAndLeavesComposerSpace() {
-    assertEquals("> first\n>\n> second\n\n", quoteChatMessage("first\n\nsecond"))
+  fun idlessReplyQuotesEveryLineAtSendTime() {
+    assertEquals("> first\n>\n> second\n\n", ChatReplyTarget(null, preview = "first\n\nsecond").fallbackQuote())
   }
 
   @Test
@@ -28,6 +29,6 @@ class ChatMessageActionsTest {
     val content = listOf(ChatMessageContent(type = "text", text = text))
 
     assertEquals(text, chatMessagePlainText(content))
-    assertEquals(">     indented code\n> next line  \n\n", quoteChatMessage(text))
+    assertEquals(">     indented code\n> next line  \n\n", ChatReplyTarget(null, preview = text).fallbackQuote())
   }
 }

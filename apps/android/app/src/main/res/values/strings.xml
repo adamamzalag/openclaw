@@ -20,4 +20,13 @@
     <string name="about_build_timestamp_clipboard_label">OpenClaw build timestamp</string>
     <string name="about_build_commit_copied">Git commit copied</string>
     <string name="about_build_timestamp_copied">Build timestamp copied</string>
+    <string name="chat_reply_label">Replying to %1$s · %2$s</string>
+    <string name="chat_reply_cancel">Cancel reply</string>
+    <string name="chat_reply_unavailable">Original message unavailable</string>
+    <string name="chat_reply_open">Go to original message</string>
+    <string name="chat_message_info">Message info</string>
+    <string name="chat_message_info_cue">ⓘ</string>
+    <string name="chat_copy_markdown">Copy as markdown</string>
+    <string name="chat_select_raw">Select raw text</string>
+    <string name="chat_read_aloud">Read aloud</string>
 </resources>
