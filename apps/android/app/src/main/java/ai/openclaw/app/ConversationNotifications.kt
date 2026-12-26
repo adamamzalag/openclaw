@@ -573,7 +573,7 @@ internal class ConversationReplyNotifier(
           it.tag == target.notificationTag && it.id == conversationNotificationId
         }?.notification ?: return
     if (BundleCompat.getParcelable(posted.extras, extraPublicationGeneration, PendingIntent::class.java) != publication.generation) return
-    val builder = Notification.Builder.recoverBuilder(context, posted)
+    val builder = Notification.Builder.recoverBuilder(context, posted.clone())
     val original = builder.style as? Notification.MessagingStyle ?: return
     val messages = original.messages
     if (messages.size != history.lines.size || messages.last().timestamp != last.timestamp) return
@@ -587,11 +587,12 @@ internal class ConversationReplyNotifier(
     val updated =
       builder
         .setOnlyAlertOnce(true)
+        .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         .setStyle(style)
         .setContentText(text)
         .build()
     updated.extras.putCharSequence(Notification.EXTRA_TEXT, text)
-    if (!isCurrent() || publication.connection?.isCurrent() != true) return
+    if (!isCurrent() || publication.connection?.lease?.isCurrent() != true) return
     notificationManager().notify(target.notificationTag, conversationNotificationId, updated)
     histories[digest] = history.copy(lines = history.lines.dropLast(1) + last.copy(text = text), awaitingBrief = null)
   }
@@ -742,6 +743,7 @@ internal class ConversationReplyNotifier(
           dismissedRuns[dismissed.key] = runs
           if (dismissedRuns.size > 64) dismissedRuns.remove(dismissedRuns.keys.first())
         }
+        notificationManager().cancel(target.notificationTag, conversationNotificationId)
         return null
       }
       if (publication.retired) {
