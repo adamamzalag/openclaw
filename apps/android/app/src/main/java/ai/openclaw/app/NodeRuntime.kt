@@ -1463,7 +1463,8 @@ class NodeRuntime internal constructor(
 
   @Volatile private var nodePresenceAliveLastSuccessAtMs: Long? = null
   private var nodeHostStatsJob: Job? = null
-  private var operatorConnected = false
+
+  @Volatile private var operatorConnected = false
   private var operatorStatusText: String = "Offline"
   private var nodeStatusText: String = "Offline"
   private var operatorConnectionProblem: GatewayConnectionProblem? = null

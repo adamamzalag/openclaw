@@ -147,7 +147,7 @@ class GatewayPushService : PushService() {
     val attention = payload.route is PushRoute.Question || payload.route is PushRoute.Approval
     val channel = if (attention) conversationAttentionChannelId else conversationChannelId
     if (manager.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE) return
-    if (payload.route != null && !pushDedupe().claim(id, payload.tag, push = true, liveReady = live)) return
+    if (payload.route != null && !pushDedupe().claimPush(id, payload, liveReady = live)) return
     val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     payload.path?.let { intent.setAction(pushAction).setIdentifier(prefs.pushTaps.mint(id, it, viewer)) }
     val open = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)

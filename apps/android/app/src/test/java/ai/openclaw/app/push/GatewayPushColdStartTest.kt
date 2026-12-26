@@ -44,6 +44,26 @@ class GatewayPushColdStartTest {
   }
 
   @Test
+  fun changedApprovalReplacesPendingPushEvenAfterRestartAndReconnect() {
+    fun approval(body: String) =
+      requireNotNull(
+        GatewayPushPayload.parse("""{"title":"Approval","body":"$body","tag":"openclaw-approval-1","url":"approve/1"}""".toByteArray()),
+      )
+
+    val pending = approval("Review this request in OpenClaw.")
+    val resolved = approval("This approval is no longer pending.")
+    assertEquals(pending.tag, resolved.tag)
+    assertTrue(GatewayPushDedupe(prefs).claimPush("gw", pending, liveReady = false))
+    val cold = GatewayPushDedupe(prefs)
+    assertFalse(cold.claimPush("gw", pending, liveReady = false))
+    assertFalse(cold.claim("gw", pending.tag, push = false))
+    assertTrue(cold.claimPush("gw", resolved, liveReady = true))
+    assertFalse(cold.claimPush("gw", resolved, liveReady = false))
+    assertFalse(cold.claimPush("gw", pending, liveReady = false))
+    assertFalse(prefs.all.toString().contains(resolved.body))
+  }
+
+  @Test
   fun coldDeliveryStillDeduplicatesWithoutSavingPlaintextTags() {
     val gateway = "private-gateway"
     val tag = "openclaw-question-private"

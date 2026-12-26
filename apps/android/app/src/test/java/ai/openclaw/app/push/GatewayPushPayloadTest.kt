@@ -19,6 +19,15 @@ class GatewayPushPayloadTest {
   }
 
   @Test
+  fun decodesEscapedSessionSegmentsOnlyOnce() {
+    assertEquals(PushRoute.Chat("main", "agent:main:cron:.:..:run"), parsePushRoute("chat/main/cron/~dot/~dotdot/run"))
+    assertEquals(PushRoute.Chat("main", "agent:main:~key"), parsePushRoute("chat/main/~~key"))
+    assertEquals(PushRoute.Chat("main", "agent:main:~dot"), parsePushRoute("chat/main/~~dot"))
+    assertEquals(PushRoute.Chat("main", "agent:main:~dot"), parsePushRoute("chat/main/%7Edot"))
+    assertEquals(PushRoute.Approval("~dot"), parsePushRoute("approve/~dot"))
+  }
+
+  @Test
   fun rejectsExternalAndAmbiguousNavigation() {
     listOf(
       "",
@@ -77,6 +86,36 @@ class GatewayPushPayloadTest {
     assertFalse(payload.allowed(ChatNotificationPreferences(mutedSessionKeys = setOf("agent:a:b"))))
     assertFalse(payload.allowed(ChatNotificationPreferences(repliesEnabled = false)))
     assertTrue(payload.allowed(ChatNotificationPreferences()))
+  }
+
+  @Test
+  fun appliesAttentionFiltersOnlyToProvidedScope() {
+    val policy = ChatNotificationPreferences(allowedAgentIds = setOf("a"), mutedSessionKeys = setOf("agent:a:muted"))
+    for (path in listOf("ask/id", "approve/id")) {
+      fun allowed(scope: String) = requireNotNull(parse("""{"title":"a","body":"b","tag":"x","url":"$path"$scope}""")).allowed(policy)
+
+      assertTrue(allowed(""))
+      assertTrue(allowed(""","agentId":"a""""))
+      assertTrue(allowed(""","sessionKey":"agent:b:other""""))
+      assertFalse(allowed(""","agentId":"b""""))
+      assertFalse(allowed(""","sessionKey":"agent:a:muted""""))
+      assertFalse(allowed(""","sessionKey":"muted","agentId":"a""""))
+    }
+  }
+
+  @Test
+  fun plainAppTapsNeverCarryUnrecognizedPaths() {
+    fun notice(url: String) = parse("""{"title":"Recovery kit used","body":"Check access","tag":"security","url":"$url"}""")
+
+    listOf("access", "?openclawId=123", "automations?id=1", "sessions", "access#gatewayUrl=wss%3A%2F%2Fgw.test").forEach {
+      val notice = requireNotNull(notice(it))
+      assertNull(notice.route)
+      assertNull(notice.path)
+      assertEquals("Recovery kit used", notice.title)
+    }
+    listOf("https://evil.example", "http://evil.example", "javascript:alert(1)", "intent:bad", "//evil.example", "chat/a/%2E%2E", "ask/a/b", "access#bad").forEach {
+      assertNull(it, notice(it))
+    }
   }
 
   @Test

@@ -147,9 +147,8 @@ internal class GatewayPushRegistrar(
     val old = store.read().gateways[id]?.takeIf { it.enabled } ?: return@update
     require(validSubscription(url, publicKey, auth))
     val connection = lease(id) ?: return@update
-    val retired = (old.retired + listOfNotNull(old.endpoint)).distinct().filterNot { it == url }.takeLast(8)
-    val pending = old.copy(endpoint = url, subscription = null, retired = retired)
-    save(id, pending)
+    // Track a possible orphan for cleanup without replacing the confirmed delivery binding.
+    if (url != old.endpoint) save(id, old.copy(retired = (old.retired - url + url).takeLast(8)))
     val params =
       buildJsonObject {
         put("endpoint", url)
@@ -170,6 +169,8 @@ internal class GatewayPushRegistrar(
         put("endpoint", url)
         put("scope", "device")
         putJsonObject("preferences") {
+          put("enabled", true)
+          put("label", "")
           put("detailLevel", "private")
           putJsonObject("categories") {
             put("agentFinished", true)
@@ -187,9 +188,12 @@ internal class GatewayPushRegistrar(
           ?.get("id")
           ?.jsonPrimitive
           ?.content
-      }.getOrNull()?.takeIf { it.isNotBlank() }
+      }.getOrElse { old.viewer }?.takeIf { it.isNotBlank() }
     check(connection.isCurrent())
-    cleanRetired(id, pending.copy(subscription = subscription, viewer = viewer))
+    val retired = (old.retired + listOfNotNull(old.endpoint)).distinct().filterNot { it == url }.takeLast(8)
+    val confirmed = old.copy(endpoint = url, subscription = subscription, viewer = viewer, retired = retired)
+    save(id, confirmed)
+    if (retired.isNotEmpty()) cleanRetired(id, confirmed)
     attempts.remove(id)
     statuses[id] = PushStatus.Connected
   }
@@ -272,7 +276,12 @@ internal class GatewayPushRegistrar(
       }
     }
 
-  fun registration(id: String) = store.read().gateways[id]?.takeIf { it.enabled && it.subscription != null }
+  // Cleanup bookkeeping must not invalidate an in-flight push for the same subscription.
+  fun registration(id: String): PushRegistration? {
+    val current = store.read().gateways[id] ?: return null
+    if (!current.enabled || current.subscription == null) return null
+    return current.copy(retired = emptyList())
+  }
 
   suspend fun liveReady(id: String): Boolean {
     val connection = connections[id] ?: return false
