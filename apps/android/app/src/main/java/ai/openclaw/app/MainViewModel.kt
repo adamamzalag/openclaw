@@ -54,6 +54,7 @@ import ai.openclaw.app.gateway.browserOrigin
 import ai.openclaw.app.gateway.gatewayProxyDestination
 import ai.openclaw.app.i18n.NativeText
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.push.resolvePushDestination
 import ai.openclaw.app.systemagent.SystemAgentChatState
 import ai.openclaw.app.ui.GatewayConnectPlan
 import ai.openclaw.app.ui.GatewayProxyAuthAction
@@ -1234,6 +1235,40 @@ class MainViewModel internal constructor(
   fun notificationForwardingSessionKey(): String? = ensureRuntime().notificationForwardingSessionKey()
 
   fun setNotificationForwardingSessionKey(value: String?): Unit = ensureRuntime().setNotificationForwardingSessionKey(value)
+
+  internal val backgroundPush get() = prefs.gatewayPush
+
+  internal fun openGatewayPush(tap: ai.openclaw.app.push.PushTap) {
+    val route =
+      ai.openclaw.app.push
+        .parsePushRoute(tap.path) ?: return
+    setInitialChatEligible(false)
+    launchNotificationNavigation { runtime, operation ->
+      val selection = runtime.switchToGateway(tap.gateway, operation)
+      if (selection !is GatewayTargetSelection.Selected || !selection.awaitReady()) {
+        if (selection != GatewayTargetSelection.Retired) showUnavailableGateway(operation)
+        return@launchNotificationNavigation
+      }
+      val destination = runtime.resolvePushDestination(tap, route)
+
+      fun current() = operation() && selection.isCurrent() && runtime.chatNotificationSettings.value?.scope == ChatNotificationScope(tap.gateway, tap.viewer)
+      if (destination == null || !current()) {
+        if (operation() && selection.isCurrent()) {
+          withContext(Dispatchers.Main) {
+            Toast.makeText(nodeApp, nativeString("Notification no longer available."), Toast.LENGTH_SHORT).show()
+          }
+        }
+        return@launchNotificationNavigation
+      }
+      val owner = destination.owner
+      if (owner != null && !selection.selectSession(owner.sessionKey, owner.agentId, ::current)) return@launchNotificationNavigation
+      if (current()) {
+        runtime.finishGatewayConnectionOperation(operation, unlessHandedOff = true)
+        requestedSettingsRouteState.value = if (owner == null) SettingsRoute.Approvals else null
+        _requestedHomeDestination.value = if (owner == null) HomeDestination.Settings else HomeDestination.Chat
+      }
+    }
+  }
 
   internal val chatNotificationSettings: StateFlow<ChatNotificationSettings?> = runtimeState(initial = null) { it.chatNotificationSettings }
 

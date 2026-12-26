@@ -3,6 +3,7 @@ package ai.openclaw.app
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.push.pushDedupe
 import ai.openclaw.app.ui.isHomeSession
 import ai.openclaw.app.ui.sessionPresentationTitle
 import android.Manifest
@@ -59,7 +60,7 @@ private const val notificationIntentOpenPath = "open"
 private const val notificationIntentReplyPath = "reply-v2"
 private const val legacyNotificationIntentReplyPath = "reply"
 private const val conversationChannelGroupId = "openclaw.chat.group"
-private const val conversationChannelId = "openclaw.chat.replies"
+internal const val conversationChannelId = "openclaw.chat.replies"
 internal const val conversationAttentionChannelId = "openclaw.chat.attention"
 private const val conversationNotificationId = 1
 private const val conversationNotificationTagPrefix = "openclaw.chat."
@@ -428,6 +429,15 @@ internal class ConversationReplyNotifier(
       val lines = prior?.lines.orEmpty().toMutableList()
       val index = lines.indexOfFirst { it.runId == target.runId }
       if (index < 0 && (target.runId in prior?.seen.orEmpty() || target.runId in dismissedRuns[key].orEmpty())) {
+        return@synchronized false
+      }
+      if (!context.pushDedupe().claim(
+          target.gatewayStableId,
+          ai.openclaw.app.push
+            .replyTag(runId),
+          push = false,
+        )
+      ) {
         return@synchronized false
       }
       val bounded = text.take(2_048)

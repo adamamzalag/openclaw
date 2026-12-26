@@ -571,6 +571,12 @@ dependencies {
 
   implementation(project(":wear-shared"))
   implementation(libs.play.services.wearable)
+  // Share the Android implementation with security-crypto instead of packaging duplicate JVM Tink classes.
+  implementation(libs.tink.android)
+  implementation(libs.unifiedpush.connector) {
+    exclude(group = "com.google.crypto.tink", module = "tink")
+  }
+  implementation(libs.unifiedpush.fcm)
 
   implementation(libs.androidx.core.ktx)
   // AppCompat owns per-app locale persistence and Activity recreation on API 31-32.
