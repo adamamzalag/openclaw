@@ -6,31 +6,27 @@ import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ActivityPill
 import ai.openclaw.app.ui.design.ClawActivityPill
-import ai.openclaw.app.ui.design.ClawActivityPillStrip
 import ai.openclaw.app.ui.design.ClawChatPill
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.fill
-import ai.openclaw.app.ui.design.hairlineOn
 import ai.openclaw.app.ui.design.hairlineStrongOn
 import ai.openclaw.app.ui.design.selectionMarker
 import ai.openclaw.app.ui.design.tabularNumerals
-import ai.openclaw.app.ui.relativeSessionTime
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,11 +34,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -60,13 +54,13 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 private val ATTACHMENT_PILL_MAX_WIDTH = 240.dp
 private val PILL_TEXT_MAX_WIDTH = 200.dp
+private const val PROGRESS_PILL_SHARED_FRACTION = 0.5f
 
 internal fun chatComposerStripVisible(
   attachments: List<PendingAttachment>,
@@ -86,19 +80,32 @@ internal fun ChatComposerPillStrip(
   progressCard: ChatProgressCard?,
   hasActiveRun: Boolean,
   progressCardPaused: Boolean,
-  progressExpanded: Boolean,
-  onProgressExpandedChange: (Boolean) -> Unit,
+  progressOpen: Boolean,
+  onOpenProgress: () -> Unit,
 ) {
   BoxWithConstraints(Modifier.fillMaxWidth()) {
     // Capture the composer width before horizontal scrolling makes the row unbounded.
     val pillMaxWidth = minOf(ATTACHMENT_PILL_MAX_WIDTH, maxWidth)
-    ClawActivityPillStrip(Modifier.testTag("chat-activity-strip")) {
-      attachments.forEach { attachment ->
-        key(attachment.id) { AttachmentPill(attachment, pillMaxWidth, onRemove = { onRemoveAttachment(attachment.id) }) }
+    val scrollingPills = attachments.isNotEmpty() || activity?.visible == true || pills.isNotEmpty()
+    // Progress sits outside the scrolling part, so no number of other pills can push it off screen.
+    val progressMaxWidth = if (scrollingPills) maxWidth * PROGRESS_PILL_SHARED_FRACTION else maxWidth
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
+      if (scrollingPills) {
+        Row(
+          modifier = Modifier.weight(1f, fill = false).testTag("chat-activity-strip").horizontalScroll(rememberScrollState()),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
+        ) {
+          attachments.forEach { attachment ->
+            key(attachment.id) { AttachmentPill(attachment, pillMaxWidth, onRemove = { onRemoveAttachment(attachment.id) }) }
+          }
+          activity?.let { ActivityPills(it) }
+          pills.forEach { pill -> key(pill.key) { ActivityPill(pill) } }
+        }
       }
-      activity?.let { ActivityPills(it) }
-      pills.forEach { pill -> key(pill.key) { ActivityPill(pill) } }
-      progressCard?.let { card -> ProgressPill(card, hasActiveRun, progressCardPaused, progressExpanded) { onProgressExpandedChange(!progressExpanded) } }
+      progressCard?.let { card ->
+        ProgressPill(card, hasActiveRun, progressCardPaused, progressOpen, Modifier.widthIn(max = progressMaxWidth), onOpenProgress)
+      }
     }
   }
 }
@@ -108,7 +115,9 @@ internal data class ChatComposerActivityState(
   val partialTranscript: String,
   val preparingAttachments: Boolean,
   val queuingMessage: Boolean,
-)
+) {
+  val visible: Boolean get() = dictation.isActive || preparingAttachments || queuingMessage
+}
 
 @Composable
 private fun ActivityPills(activity: ChatComposerActivityState) {
@@ -273,13 +282,13 @@ internal fun progressCardIsPaused(
     activeRunCount == 0 &&
     session?.hasActiveSubagentRun != true
 
-private data class ProgressPosition(
+internal data class ProgressPosition(
   val complete: Boolean,
   val step: ai.openclaw.app.chat.ChatPlanStep?,
   val position: Int,
 )
 
-private fun progressPosition(
+internal fun progressPosition(
   card: ChatProgressCard,
   hasActiveRun: Boolean,
 ): ProgressPosition {
@@ -297,25 +306,26 @@ private fun ProgressPill(
   card: ChatProgressCard,
   hasActiveRun: Boolean,
   paused: Boolean,
-  expanded: Boolean,
-  onToggle: () -> Unit,
+  open: Boolean,
+  modifier: Modifier = Modifier,
+  onOpen: () -> Unit,
 ) {
   val progress = progressPosition(card, hasActiveRun)
   val interactionSource = remember { MutableInteractionSource() }
   ClawChatPill(
     modifier =
-      Modifier
+      modifier
         .testTag("chat-progress-pill")
-        .clickable(interactionSource = interactionSource, indication = null, role = Role.Button, onClick = onToggle),
+        .clickable(interactionSource = interactionSource, indication = null, role = Role.Button, onClick = onOpen),
     contentColor = ClawTheme.colors.captionColorOn(ClawTheme.colors.surface),
   ) {
     when {
       progress.complete -> ClawIcon(ClawIcons.Check, contentDescription = nativeString("Completed"), tint = ClawTheme.colors.success, size = 14.dp)
-      progress.step != null -> PlanStepMarker(progress.step.status, paused = paused, announcePause = !expanded)
+      progress.step != null -> PlanStepMarker(progress.step.status, paused = paused, announcePause = !open)
     }
     Text(
       text = progress.step?.step ?: nativeString("Progress note"),
-      modifier = Modifier.widthIn(max = PILL_TEXT_MAX_WIDTH),
+      modifier = Modifier.weight(1f, fill = false).widthIn(max = PILL_TEXT_MAX_WIDTH),
       style = ClawTheme.type.sectionQuiet,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
@@ -328,98 +338,15 @@ private fun ProgressPill(
       )
     }
     ClawIcon(
-      if (expanded) ClawIcons.ChevronDown else ChatIcons.ChevronUp,
-      contentDescription = if (expanded) nativeString("Collapse progress card") else nativeString("Expand progress card"),
+      ChatIcons.ChevronUp,
+      contentDescription = nativeString("Expand progress card"),
       size = ClawTheme.spacing.iconChevron,
     )
   }
 }
 
-/** Full plan behind the progress pill. It grows upward, so the composer never moves. */
 @Composable
-internal fun ChatProgressPanel(
-  card: ChatProgressCard,
-  hasActiveRun: Boolean,
-  paused: Boolean,
-  modifier: Modifier = Modifier,
-) {
-  val steps = card.steps
-  val progress = progressPosition(card, hasActiveRun)
-  val activityTime = relativeSessionTime(card.updatedAt.takeIf { it > 0L } ?: System.currentTimeMillis())
-  val activityLabel =
-    if (progress.complete) {
-      nativeString("Completed \$activityTime", activityTime)
-    } else {
-      nativeString("Updated \$activityTime", activityTime)
-    }
-  val surface = ClawTheme.colors.surface
-  val shape = RoundedCornerShape(ClawTheme.radii.group)
-  Column(
-    modifier =
-      modifier
-        .fillMaxWidth()
-        .heightIn(max = 240.dp)
-        .testTag("chat-progress-card")
-        .clip(shape)
-        .background(surface)
-        .border(1.dp, ClawTheme.colors.hairlineOn(surface), shape),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Text(
-        text = nativeString("Task progress"),
-        modifier = Modifier.weight(1f),
-        style = ClawTheme.type.sectionQuiet,
-        color = ClawTheme.colors.text,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Text(
-        text =
-          if (steps.isEmpty()) {
-            activityLabel
-          } else {
-            nativeString("\$activityLabel \u00b7 \$currentPosition/\${steps.size}", activityLabel, progress.position, steps.size)
-          },
-        style = ClawTheme.type.caption.tabularNumerals(),
-        color = ClawTheme.colors.captionColorOn(surface),
-        maxLines = 1,
-      )
-    }
-    Column(
-      modifier =
-        Modifier
-          .weight(1f, fill = false)
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState())
-          .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      card.markdown?.let { markdown ->
-        CompositionLocalProvider(LocalChatMarkdownSurface provides surface) {
-          ChatMarkdown(text = markdown, textColor = ClawTheme.colors.text, isStreaming = false, progressBars = true)
-        }
-      }
-      steps.forEach { step ->
-        val current = step.status == ChatPlanStepStatus.InProgress && !paused
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          PlanStepMarker(status = step.status, paused = paused)
-          Text(
-            text = step.step,
-            style = if (current) ClawTheme.type.rowCaption.copy(fontWeight = FontWeight.SemiBold) else ClawTheme.type.rowCaption,
-            color = if (current) ClawTheme.colors.text else ClawTheme.colors.captionColorOn(surface),
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun PlanStepMarker(
+internal fun PlanStepMarker(
   status: ChatPlanStepStatus,
   paused: Boolean,
   announcePause: Boolean = true,

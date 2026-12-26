@@ -31,6 +31,10 @@ internal fun UnifiedChatShellScreen(
   consumeStartTalk: () -> Unit = {},
   minimizedTalkStart: Long? = null,
   onReturnToTalk: () -> Unit = {},
+  chatOrigin: ChatOrigin? = null,
+  onReturnToOrigin: () -> Unit = {},
+  onChatParentResolved: ((ChatOrigin, ChatDestination) -> Unit)? = null,
+  onOpenLinkedChat: (ChatOrigin, ChatDestination) -> Unit = { _, chat -> viewModel.switchChatSession(chat.sessionKey, chat.agentId) },
 ) {
   val talkModeEnabled by viewModel.talkModeEnabled.collectAsState()
   val startTalk = rememberChatRealtimeTalkLauncher(viewModel)
@@ -66,6 +70,10 @@ internal fun UnifiedChatShellScreen(
       allowDesktopHandoffPresentation = allowDesktopHandoffPresentation,
       tabletopPanes = tabletopPanes,
       features = features,
+      chatOrigin = chatOrigin,
+      onReturnToOrigin = onReturnToOrigin,
+      onChatParentResolved = onChatParentResolved,
+      onOpenLinkedChat = onOpenLinkedChat,
     )
   }
 }

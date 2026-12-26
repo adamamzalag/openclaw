@@ -223,6 +223,7 @@ fun ShellScreen(
         // HomeDestination is a one-shot command from launch intents and settings
         // actions; consume it after translating to local shell state.
         val route = viewModel.requestedSettingsRoute.value
+        val deepLinked = viewModel.takeRequestedChatDeepLink()
         if (route != null) {
           // Detail requests must retain their origin before any top-level tab selection.
           nav.openSettingsRoute(route)
@@ -235,6 +236,9 @@ fun ShellScreen(
               HomeDestination.Settings -> Tab.Settings
             },
           )
+          if (deepLinked && nav.activeTab == Tab.Chat) {
+            nav.openDeepLinkedChat(ChatDestination(viewModel.activeGatewayStableId.value, viewModel.chatSessionOwnerAgentId.value, viewModel.chatSessionKey.value))
+          }
         }
         closeSidebar()
         viewModel.clearRequestedHomeDestination()
@@ -261,7 +265,21 @@ fun ShellScreen(
         onPauseOrDispose { viewModel.setChatVisible(false) }
       }
 
-      val routeBack = rememberPredictiveBackPreview(enabled = shellUnobstructed && nav.activeTab != Tab.Overview, onBack = nav::back)
+      val activeGatewayId by viewModel.activeGatewayStableId.collectAsState()
+      LaunchedEffect(activeGatewayId, chatSessionKey) {
+        // No Gateway means one is still being restored; that proves nothing about the open chat.
+        val gatewayId = activeGatewayId ?: return@LaunchedEffect
+        nav.retainChatOrigins(ChatDestination(gatewayId, viewModel.chatSessionOwnerAgentId.value, viewModel.chatSessionKey.value))
+      }
+      val returnToChatOrigin: () -> Boolean = {
+        val origin = nav.popChatOrigin()
+        if (origin != null) viewModel.switchChatSession(origin.chat.sessionKey, origin.chat.agentId)
+        origin != null
+      }
+      val routeBack =
+        rememberPredictiveBackPreview(enabled = shellUnobstructed && nav.activeTab != Tab.Overview) {
+          if (!returnToChatOrigin()) nav.back()
+        }
       // Material owns Back once fully open; consume it while the drawer is in transit too.
       BackHandler(enabled = !drawerAtRest, onBack = closeSidebar)
 
@@ -387,6 +405,13 @@ fun ShellScreen(
                       consumeStartTalk = { startTalkRequested = false },
                       minimizedTalkStart = talkStarted.takeIf { talkActive && showTranscript },
                       onReturnToTalk = { showTranscript = false },
+                      chatOrigin = nav.chatOrigin,
+                      onReturnToOrigin = { returnToChatOrigin() },
+                      onChatParentResolved = if (nav.awaitsChatParent) nav::adoptChatParent else null,
+                      onOpenLinkedChat = { origin, chat ->
+                        nav.openLinkedChat(origin, chat)
+                        viewModel.switchChatSession(chat.sessionKey, chat.agentId)
+                      },
                     )
                   }
 

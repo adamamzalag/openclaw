@@ -167,6 +167,7 @@ import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -1845,9 +1846,8 @@ class ChatComposerLayoutTest {
     assertAuxiliaryReachableInShortPanes(
       prepare = { model ->
         showProgressCard(model, List(6) { "Short pane step ${it + 1}" })
-        composeRule.onNodeWithContentDescription(nativeString("Expand progress card")).performScrollTo().performClick()
       },
-      auxiliary = { composeRule.onNodeWithTag("chat-progress-card") },
+      auxiliary = { composeRule.onNodeWithTag("chat-progress-pill") },
     )
 
   /** Sweeps the pane through the compact boundary: content is either usable in place or behind Details, never gone. */
@@ -2789,8 +2789,9 @@ class ChatComposerLayoutTest {
       composeRule.onNodeWithContentDescription(nativeString("Remove attachment")).performScrollTo().performClick()
       composeRule.onNodeWithText("draft-note.txt").assertDoesNotExist()
       composeRule.onNodeWithContentDescription(nativeString("Expand progress card")).performScrollTo().performClick()
-      composeRule.onNodeWithTag("chat-progress-card").performScrollTo()
       composeRule.onNodeWithText(steps.last()).performScrollTo().assertIsDisplayed()
+      backFromSheet()
+      composeRule.onNodeWithTag("chat-progress-card").assertDoesNotExist()
       composeRule.onNodeWithContentDescription(nativeString("Close")).assertIsDisplayed().performClick()
       editor.assertTextEquals(edited)
       composeRule.onNodeWithContentDescription(nativeString("Details")).performClick()
@@ -6588,33 +6589,37 @@ class ChatComposerLayoutTest {
     showProgressCard(viewModel, steps)
 
     assertComposerControlsVisible()
-    if (composeRule.onAllNodesWithContentDescription("Expand progress card").fetchSemanticsNodes().isNotEmpty()) {
-      composeRule.onNodeWithContentDescription("Expand progress card").performClick()
-    }
-    assertComposerControlsVisible()
+    composeRule.onNodeWithContentDescription("Expand progress card").performClick()
     composeRule.onNodeWithText(steps.last()).performScrollTo().assertIsDisplayed()
+    backFromSheet()
     assertComposerControlsVisible()
   }
 
   @Test
-  fun childReplyAndProgressShareOneScrollableRowAboveBothComposerStates() {
+  fun workersCollapseIntoOnePillBesideAnAlwaysVisibleProgressPill() {
     val model = showChat(viewportWidth = 360.dp, viewportHeight = { 640.dp })
     val key = model.chatSessionKey.value
     showProgressCard(model, listOf("Check the final layout"))
-    val chat = ChatSessionEntry(key, 2, label = "Reply destination", parentSessionKey = "parent")
-    val worker = ChatSessionEntry("agent:main:subagent:worker", 1, label = "Investigating the layout", parentSessionKey = key, hasActiveRun = true)
+    val parent = ChatSessionEntry("agent:main:parent", 3, label = "Release planning", ownerAgentId = "main")
+    val chat = ChatSessionEntry(key, 2, label = "Current thread", parentSessionKey = parent.key)
+    val running =
+      List(4) { index ->
+        ChatSessionEntry("agent:main:subagent:worker-$index", 1, label = "Investigating part $index", parentSessionKey = key, hasActiveRun = true, activeRunIds = listOf("run-$index"))
+      }
+    val finished = ChatSessionEntry("agent:main:subagent:finished", 1, label = "Finished report", parentSessionKey = key, status = "done", endedAt = System.currentTimeMillis())
+    val rows = listOf(parent, chat, finished) + running
     composeRule.runOnIdle {
       ReflectionHelpers.callInstanceMethod<Unit>(
         controller,
         "publishSessions",
-        ClassParameter.from(List::class.java, listOf(chat, worker)),
+        ClassParameter.from(List::class.java, rows),
         ClassParameter.from(Boolean::class.javaPrimitiveType, false),
       )
     }
-    composeRule.waitUntil { model.chatSessions.value.containsAll(listOf(chat, worker)) }
+    composeRule.waitUntil { model.chatSessions.value.containsAll(rows) }
     val strip = composeRule.onNodeWithTag("chat-activity-strip")
-    val target = composeRule.onNode(hasText("Reply destination") and hasAnyAncestor(hasTestTag("chat-activity-strip")))
-    val child = composeRule.onNode(hasText("Investigating the layout") and hasAnyAncestor(hasTestTag("chat-activity-strip")))
+    val back = composeRule.onNode(hasText(nativeString("Parent: \$title", "Release planning")) and hasAnyAncestor(hasTestTag("chat-activity-strip")))
+    val workers = composeRule.onNode(hasText(nativeString("\$count working", 4)) and hasAnyAncestor(hasTestTag("chat-activity-strip")))
     val progress = composeRule.onNodeWithTag("chat-progress-pill")
     for (editing in listOf(false, true)) {
       if (editing) composerEditor().performTextReplacement("Keep this draft")
@@ -6622,7 +6627,8 @@ class ChatComposerLayoutTest {
       val composer = composeRule.onNodeWithTag("chat-composer-surface").getUnclippedBoundsInRoot()
       assertTrue("The strip must be immediately above the composer", composer.top - row.bottom in 0.dp..8.dp)
       assertTrue(strip.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange].maxValue() > 0f)
-      for (pill in listOf(target, child, progress)) {
+      composeRule.onNodeWithText("Investigating part 0").assertDoesNotExist()
+      for (pill in listOf(back, workers)) {
         val bounds =
           pill
             .performScrollTo()
@@ -6630,14 +6636,77 @@ class ChatComposerLayoutTest {
             .assertHasClickAction()
             .getUnclippedBoundsInRoot()
         assertTrue("Each pill belongs to the same row", bounds.top >= row.top && bounds.bottom <= row.bottom)
+        // Wherever the other pills are scrolled, progress stays whole and in view.
+        val fixed = progress.assertIsDisplayed().assertHasClickAction().getUnclippedBoundsInRoot()
+        assertTrue("Progress stays inside the composer width: $fixed in $composer", fixed.left >= row.right && fixed.right <= composer.right)
       }
     }
-    target.performScrollTo().performClick()
-    composeRule.onNodeWithText("Chat info").assertIsDisplayed()
+
+    workers.performClick()
+    composeRule.onNodeWithTag("chat-workers-list").assertIsDisplayed()
+    composeRule.onNodeWithTag("chat-workers-list").performScrollToNode(hasText("Finished report"))
+    composeRule.onNodeWithText("Finished report").assertIsDisplayed().performClick()
+    composeRule.onNodeWithTag("chat-worker-detail").assertIsDisplayed()
+    composeRule.onNodeWithText(nativeString("Stop")).assertDoesNotExist()
+    backFromSheet()
+    composeRule.onNodeWithTag("chat-workers-list").assertIsDisplayed()
+    backFromSheet()
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+    assertEquals("Looking at workers never leaves the chat", key, model.chatSessionKey.value)
+    composerEditor().assertTextEquals("Keep this draft")
+
+    back.performScrollTo().performClick()
+    composeRule.waitUntil { model.chatSessionKey.value == parent.key }
   }
 
   @Test
-  fun progressPillOpensItsPlanAboveTheStripWithoutMovingTheComposer() {
+  fun stopWithOnlyWorkersRunningAsksWhichWorkerInsteadOfAbortingTheChat() {
+    val model = showChat(viewportWidth = 360.dp, viewportHeight = { 640.dp })
+    val key = model.chatSessionKey.value
+    val worker =
+      ChatSessionEntry("agent:main:subagent:worker", 1, label = "Investigating the layout", parentSessionKey = key, hasActiveRun = true, activeRunIds = listOf("run-worker"), status = "running")
+
+    fun publish(vararg rows: ChatSessionEntry) {
+      composeRule.runOnIdle {
+        ReflectionHelpers.callInstanceMethod<Unit>(
+          controller,
+          "publishSessions",
+          ClassParameter.from(List::class.java, rows.toList()),
+          ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+      }
+      composeRule.waitUntil { model.chatSessions.value.containsAll(rows.toList()) }
+    }
+    publish(ChatSessionEntry(key, 2, label = "Current thread"), worker)
+    assertComposerControlsVisible(primaryAction = "Stop")
+    composeRule.runOnIdle {
+      controller.handleGatewayEvent(
+        "agent",
+        """{"sessionKey":"${AndroidScreenshotFixture.mainSessionKey}","runId":"android-screenshot-active-run","seq":1,"stream":"lifecycle","data":{"phase":"end"}}""",
+      )
+    }
+    val stopWorker = nativeString("Stop a worker")
+    composeRule.onNodeWithContentDescription(nativeString("Start Talk")).assertDoesNotExist()
+    composeRule.onNodeWithContentDescription(stopWorker).assertIsDisplayed().assertHasClickAction()
+    composerEditor().performTextReplacement("Steer it")
+    composeRule.onNodeWithContentDescription(nativeString("Send")).assertIsDisplayed()
+    composeRule.onNodeWithContentDescription(stopWorker).assertDoesNotExist()
+    composerEditor().performTextReplacement("")
+
+    composeRule.onNodeWithContentDescription(stopWorker).performClick()
+    composeRule.onNodeWithTag("chat-workers-list").assertIsDisplayed()
+    composeRule.onNodeWithText("Investigating the layout").performClick()
+    composeRule.onNodeWithTag("chat-worker-detail").assertIsDisplayed()
+    backFromSheet()
+    backFromSheet()
+
+    publish(ChatSessionEntry(key, 3, label = "Current thread"), worker.copy(hasActiveRun = false, activeRunIds = emptyList(), status = "done", endedAt = System.currentTimeMillis()))
+    composeRule.onNodeWithContentDescription(stopWorker).assertDoesNotExist()
+    assertComposerControlsVisible(primaryAction = "Start Talk")
+  }
+
+  @Test
+  fun progressPillOpensItsPlanInASheetWithoutMovingTheComposer() {
     prefs.gatewayRegistry.upsert(
       GatewayRegistryEntry(stableId = AndroidScreenshotFixture.gatewayId, kind = GatewayRegistryEntryKind.MANUAL, name = "Test gateway"),
     )
@@ -6657,8 +6726,9 @@ class ChatComposerLayoutTest {
     assertTrue("The pill keeps a full touch target", pillBefore.bottom - pillBefore.top >= 48.dp)
     composeRule.onNodeWithContentDescription(nativeString("Expand progress card")).performClick()
 
-    val panel = composeRule.onNodeWithTag("chat-progress-card").assertIsDisplayed().getUnclippedBoundsInRoot()
-    assertTrue("The plan opens above the pill strip: $panel $pillBefore", panel.bottom <= pillBefore.top)
+    composeRule.onNodeWithTag("chat-progress-card").assertIsDisplayed().assert(hasAnyAncestor(isDialog()))
+    // The fixture Gateway offers no refresh, so the sheet must not show a button that cannot work.
+    composeRule.onNodeWithText(nativeString("Refresh")).assertDoesNotExist()
     assertEquals("Expanding progress must not move the pill", pillBefore.top.value, pill.getUnclippedBoundsInRoot().top.value, 0.5f)
     assertEquals("Expanding progress must not move the composer", composerBefore, composer.getUnclippedBoundsInRoot())
     assertEquals("Expanding progress must not move the editor", editorBefore, editor.getUnclippedBoundsInRoot())
@@ -6675,8 +6745,8 @@ class ChatComposerLayoutTest {
     }
     assertComposerControlsVisible(primaryAction = "Start Talk")
     composeRule.onNodeWithContentDescription(nativeString("Paused")).assertIsDisplayed()
-    composeRule.onNodeWithContentDescription(nativeString("Collapse progress card")).performClick()
-    composeRule.onNodeWithTag("chat-progress-card").assertDoesNotExist()
+    composeRule.onNodeWithText(nativeString("Close")).performClick()
+    composeRule.waitUntil { composeRule.onAllNodesWithTag("chat-progress-card").fetchSemanticsNodes().isEmpty() }
     composeRule.onNodeWithContentDescription(nativeString("Paused")).assertIsDisplayed()
     assertEquals(savedCard, viewModel.chatProgressCard.value)
 

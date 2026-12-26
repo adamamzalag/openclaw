@@ -1,9 +1,44 @@
 package ai.openclaw.app.ui
 
+import ai.openclaw.app.resolveAgentIdFromMainSessionKey
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+/** Back remembers this many linked threads; the oldest origins fall off first. */
+internal const val MAX_CHAT_ORIGINS = 16
+
+/** One chat on one Gateway. Its key can be written with or without the agent prefix. */
+@Serializable
+internal data class ChatDestination(
+  val gatewayId: String?,
+  val agentId: String?,
+  val sessionKey: String,
+) {
+  private val owner: String? get() = (resolveAgentIdFromMainSessionKey(sessionKey) ?: agentId)?.lowercase()
+  private val bareKey: String
+    get() = if (resolveAgentIdFromMainSessionKey(sessionKey) == null) sessionKey else sessionKey.split(":", limit = 3).last()
+
+  fun isSameChatAs(other: ChatDestination): Boolean = gatewayId == other.gatewayId && bareKey == other.bareKey && (owner == other.owner || owner == null || other.owner == null)
+}
+
+/** The chat a linked thread was opened from. */
+@Serializable
+internal data class ChatOrigin(
+  val chat: ChatDestination,
+  val title: String,
+)
+
+@Serializable
+private data class SavedChatOrigins(
+  val origins: List<ChatOrigin>,
+  val current: ChatDestination?,
+  val deepLinked: ChatDestination? = null,
+)
 
 internal fun initialShellTab(
   eligible: Boolean,
@@ -21,6 +56,9 @@ internal class ShellNavigation(
   returnTab: Tab? = null,
   settingsRouteFromHome: Boolean = false,
   dashboardSessionKey: String = "main",
+  chatOrigins: List<ChatOrigin> = emptyList(),
+  linkedChat: ChatDestination? = null,
+  deepLinkedChat: ChatDestination? = null,
 ) {
   var activeTab by mutableStateOf(activeTab)
     private set
@@ -38,8 +76,71 @@ internal class ShellNavigation(
   // Home) from one opened cross-tab (Back leaves the Settings tab entirely).
   private var settingsRouteFromHome by mutableStateOf(settingsRouteFromHome)
 
+  // Only opening a linked thread adds an origin. The history describes [linkedChat] alone, so reaching
+  // any other chat by another route ends it.
+  private var chatOrigins by mutableStateOf(chatOrigins)
+  private var linkedChat by mutableStateOf(linkedChat)
+
+  // Opened from outside the app, so nothing was left behind; its verified parent becomes the origin.
+  private var deepLinkedChat by mutableStateOf(deepLinkedChat)
+
+  val awaitsChatParent: Boolean get() = deepLinkedChat != null
+
+  /** Where Back and the return pill lead from the open linked thread. */
+  val chatOrigin: ChatOrigin? get() = chatOrigins.lastOrNull()
+
+  /** Records an explicit step from [origin] into one of its linked threads. */
+  fun openLinkedChat(
+    origin: ChatOrigin,
+    destination: ChatDestination,
+  ) {
+    if (origin.chat.isSameChatAs(destination)) return
+    val history = if (linkedChat?.isSameChatAs(origin.chat) == true) chatOrigins else emptyList()
+    // Going back to a chat already on the path unwinds to it instead of looping.
+    val revisited = history.indexOfFirst { it.chat.isSameChatAs(destination) }
+    chatOrigins = if (revisited >= 0) history.take(revisited) else (history + origin).takeLast(MAX_CHAT_ORIGINS)
+    linkedChat = destination.takeIf { chatOrigins.isNotEmpty() }
+    deepLinkedChat = null
+  }
+
+  /** Records that [destination] was opened by a notification rather than from another chat. */
+  fun openDeepLinkedChat(destination: ChatDestination) {
+    if (linkedChat?.isSameChatAs(destination) == true) return
+    clearChatOrigins()
+    deepLinkedChat = destination
+  }
+
+  /** Lets Back from the deep-linked [child] lead to its verified [parent]. */
+  fun adoptChatParent(
+    parent: ChatOrigin,
+    child: ChatDestination,
+  ) {
+    if (deepLinkedChat?.isSameChatAs(child) == true) openLinkedChat(parent, child)
+  }
+
+  /** Drops the history once the open chat is no longer the linked thread it belongs to. */
+  fun retainChatOrigins(current: ChatDestination) {
+    if ((linkedChat ?: deepLinkedChat)?.isSameChatAs(current) == false) clearChatOrigins()
+  }
+
+  /** Takes the origin of the visible linked thread; null leaves Back to the tabs. */
+  fun popChatOrigin(): ChatOrigin? {
+    if (activeTab != Tab.Chat) return null
+    val origin = chatOrigins.lastOrNull() ?: return null
+    chatOrigins = chatOrigins.dropLast(1)
+    linkedChat = origin.chat.takeIf { chatOrigins.isNotEmpty() }
+    return origin
+  }
+
+  private fun clearChatOrigins() {
+    chatOrigins = emptyList()
+    linkedChat = null
+    deepLinkedChat = null
+  }
+
   /** Tab-bar-style switch: Back from the selected tab returns to Overview. */
   fun selectTab(tab: Tab) {
+    if (tab != Tab.Chat || activeTab != Tab.Chat) clearChatOrigins()
     if (tab == Tab.Settings) settingsRoute = SettingsRoute.Home
     settingsRouteFromHome = false
     returnTab = null
@@ -94,21 +195,30 @@ internal class ShellNavigation(
     val Saver =
       listSaver<ShellNavigation, String>(
         save = { nav ->
-          listOf(
+          listOfNotNull(
             nav.activeTab.name,
             nav.settingsRoute.name,
             nav.returnTab?.name.orEmpty(),
             nav.settingsRouteFromHome.toString(),
             nav.dashboardSessionKey,
+            if (nav.chatOrigins.isEmpty() && nav.deepLinkedChat == null) {
+              null
+            } else {
+              Json.encodeToString(SavedChatOrigins(nav.chatOrigins, nav.linkedChat, nav.deepLinkedChat))
+            },
           )
         },
         restore = { saved ->
+          val chats = saved.getOrNull(5)?.let { runCatching { Json.decodeFromString<SavedChatOrigins>(it) }.getOrNull() }
           ShellNavigation(
             activeTab = restoreTab(saved[0]),
             settingsRoute = SettingsRoute.valueOf(saved[1]),
             returnTab = saved[2].takeIf { it.isNotEmpty() }?.let(::restoreTab),
             settingsRouteFromHome = saved[3].toBoolean(),
             dashboardSessionKey = saved.getOrNull(4) ?: "main",
+            chatOrigins = chats?.origins.orEmpty(),
+            linkedChat = chats?.current,
+            deepLinkedChat = chats?.deepLinked,
           )
         },
       )
