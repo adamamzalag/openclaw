@@ -20,4 +20,13 @@
     <string name="about_build_timestamp_clipboard_label">OpenClaw build timestamp</string>
     <string name="about_build_commit_copied">Git commit copied</string>
     <string name="about_build_timestamp_copied">Build timestamp copied</string>
+    <string name="usage_all_agents">All agents</string>
+    <string name="usage_current_agent">Current agent</string>
+    <string name="usage_current_range">%1$s · %2$s · %3$s</string>
+    <string name="usage_fetched">Session usage fetched %1$s</string>
+    <string name="usage_month">30d</string>
+    <string name="usage_permission">You need permission to view session usage.</string>
+    <string name="usage_stale">Session usage is stale. Refresh failed. Try again.</string>
+    <string name="usage_today">Today</string>
+    <string name="usage_week">7d</string>
 </resources>

@@ -1,5 +1,6 @@
 package ai.openclaw.app.ui.usage
 
+import ai.openclaw.app.R
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.providerDisplayName
 import ai.openclaw.app.ui.SettingsMessagePanel
@@ -10,7 +11,7 @@ import ai.openclaw.app.ui.design.ClawPill
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.tabularNumerals
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,43 +20,62 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.text.DateFormat
 import java.text.NumberFormat
+import java.util.Date
 import java.util.Locale
+
+private data class UsageSnapshot(
+  val report: SessionUsage,
+  val fetchedAt: Date,
+)
+
+private enum class UsageFailure {
+  Unsupported,
+  Permission,
+  Temporary,
+}
 
 @Composable
 internal fun UsageCostSection(
   revision: Long,
   refresh: Int,
+  activeAgentId: String,
   load: suspend (JsonObject) -> JsonObject?,
 ) {
   var period by rememberSaveable { mutableStateOf(UsagePeriod.Month) }
-  val query = remember(revision, period, refresh) { period.params() }
-  var report by remember(revision, query) { mutableStateOf<SessionUsage?>(null) }
-  var notice by remember(revision, query) { mutableStateOf<String?>(null) }
-  LaunchedEffect(revision, period, refresh) {
-    notice = null
+  var allAgents by rememberSaveable { mutableStateOf(true) }
+  val agentId = activeAgentId.takeUnless { allAgents }
+  val query = remember(revision, period, agentId, refresh) { period.params(agentId = agentId) }
+  var snapshot by remember(revision, query) { mutableStateOf<UsageSnapshot?>(null) }
+  var failure by remember(revision, query) { mutableStateOf<UsageFailure?>(null) }
+  LaunchedEffect(revision, query, refresh) {
+    if (snapshot == null) failure = null
     try {
-      val result = load(query)?.let(::parseSessionUsage)
-      if (result == null) {
-        report = null
-        notice = nativeString("This gateway does not support session usage.")
-      } else {
-        report = result
-      }
+      snapshot = load(query)?.let { UsageSnapshot(parseSessionUsage(it), Date()) }
+      failure = if (snapshot == null) UsageFailure.Unsupported else null
     } catch (cancelled: CancellationException) {
       throw cancelled
+    } catch (_: SecurityException) {
+      snapshot = null
+      failure = UsageFailure.Permission
     } catch (_: Exception) {
-      notice = nativeString("Could not load usage. Refresh to try again.")
+      failure = UsageFailure.Temporary
     }
   }
 
-  Row(horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
     UsagePeriod.entries.forEach { option ->
-      ClawPill(text = option.label, selected = option == period, onClick = { period = option })
+      ClawPill(text = stringResource(option.label), selected = option == period, onClick = { period = option })
     }
+  }
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
+    ClawPill(text = stringResource(R.string.usage_all_agents), selected = allAgents, onClick = { allAgents = true })
+    ClawPill(text = stringResource(R.string.usage_current_agent), selected = !allAgents, onClick = { allAgents = false })
   }
   val range =
     if (period == UsagePeriod.Day) {
@@ -64,11 +84,27 @@ internal fun UsageCostSection(
       "${query.getValue("startDate").jsonPrimitive.content} – ${query.getValue("endDate").jsonPrimitive.content}"
     }
   val zone = query.getValue("timeZone").jsonPrimitive.content
-  Text(nativeString("\$range · \$zone", range, zone), style = ClawTheme.type.caption.tabularNumerals(), color = ClawTheme.colors.textMuted)
-  notice?.let { SettingsMessagePanel(text = it) }
-  val usage = report
+  Text(
+    if (agentId == null) nativeString("\$range · \$zone", range, zone) else stringResource(R.string.usage_current_range, agentId, range, zone),
+    style = ClawTheme.type.caption.tabularNumerals(),
+    color = ClawTheme.colors.textMuted,
+  )
+  val result = snapshot
   when {
-    usage == null -> if (notice == null) SettingsMessagePanel(text = nativeString("Loading usage…"))
+    failure == UsageFailure.Unsupported -> SettingsMessagePanel(text = nativeString("This gateway does not support session usage."))
+    failure == UsageFailure.Permission -> SettingsMessagePanel(text = stringResource(R.string.usage_permission))
+    failure == UsageFailure.Temporary && result != null -> SettingsMessagePanel(text = stringResource(R.string.usage_stale), color = ClawTheme.colors.warning)
+    failure == UsageFailure.Temporary -> SettingsMessagePanel(text = nativeString("Could not load usage. Refresh to try again."))
+    result == null -> SettingsMessagePanel(text = nativeString("Loading usage…"))
+  }
+  if (result == null) return
+  Text(
+    stringResource(R.string.usage_fetched, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(result.fetchedAt)),
+    style = ClawTheme.type.caption.tabularNumerals(),
+    color = ClawTheme.colors.textMuted,
+  )
+  val usage = result.report
+  when {
     usage.warning != null && !usage.hasUsage -> SettingsMessagePanel(text = usage.warning, color = ClawTheme.colors.warning)
     !usage.hasUsage && usage.sessions == 0L -> SettingsMessagePanel(text = nativeString("No usage in this date range."))
     else -> UsageReportCards(usage)

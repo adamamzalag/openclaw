@@ -52,13 +52,11 @@ class SessionUsageTest {
         """.trimIndent(),
       )
     assertEquals(week, UsagePeriod.Week.params(zone, date))
-    assertEquals(
-      "2024-03-11",
-      UsagePeriod.Day
-        .params(zone, date)
-        .getValue("startDate")
-        .jsonPrimitive.content,
-    )
+    val today = UsagePeriod.Day.params(zone, date, agentId = "coder")
+    assertEquals("2024-03-11", today.getValue("startDate").jsonPrimitive.content)
+    assertEquals("2024-03-11", today.getValue("endDate").jsonPrimitive.content)
+    assertEquals("coder", today.getValue("agentId").jsonPrimitive.content)
+    assertFalse(today.containsKey("agentScope"))
     assertEquals(
       "2024-02-11",
       UsagePeriod.Month

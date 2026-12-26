@@ -41,6 +41,7 @@ class UsageSettingsScreenTest {
           usageState = GatewaySummaryState(summary = GatewayUsageSummary(null, listOf(provider))),
           isConnected = true,
           revision = 1L,
+          activeAgentId = "coder",
           refreshUsage = { quotaRefreshes++ },
           load = load,
           onBack = {},
@@ -62,15 +63,51 @@ class UsageSettingsScreenTest {
       ui.onNodeWithText(it).assertExists()
     }
     ui.onNodeWithText("7d").performClick().assertIsSelected()
-    ui.onNodeWithText("24h").performClick().assertIsSelected()
+    ui.onNodeWithText("Today").performClick().assertIsSelected()
     ui.onNodeWithText("Today since midnight", substring = true).assertExists()
     assertEquals(listOf(UsagePeriod.Month.params(), UsagePeriod.Week.params(), UsagePeriod.Day.params()), calls)
+    ui.onNodeWithText("All agents").assertIsSelected()
+    ui.onNodeWithText("Current agent").performClick().assertIsSelected()
+    ui.onNodeWithText("coder · Today since midnight", substring = true).assertExists()
+    assertEquals(UsagePeriod.Day.params(agentId = "coder"), calls.last())
+    ui.onNodeWithText("All agents").performClick().assertIsSelected()
+    assertEquals(UsagePeriod.Day.params(), calls.last())
     assertEquals(1, quotaRefreshes)
     ui.onNodeWithText("Refresh").performScrollTo().performClick()
     ui.waitForIdle()
     assertEquals(2, quotaRefreshes)
-    assertEquals(4, calls.size)
+    assertEquals(6, calls.size)
     assertEquals(UsagePeriod.Day.params(), calls.last())
+  }
+
+  @Test
+  fun failedRefreshMarksRetainedReportStaleUntilRecoveryAndPermissionLossClearsIt() {
+    var attempt = 0
+    render {
+      when (++attempt) {
+        2 -> error("offline")
+        4 -> throw SecurityException()
+        else -> reportFixture()
+      }
+    }
+
+    fun refresh() {
+      ui.onNodeWithText("Refresh").performScrollTo().performClick()
+      ui.waitForIdle()
+    }
+
+    ui.onNodeWithText("Session usage fetched", substring = true).assertExists()
+    refresh()
+    ui.onNodeWithText("Session usage is stale", substring = true).assertExists()
+    ui.onNodeWithText("Session usage fetched", substring = true).assertExists()
+    ui.onNodeWithText("$1.25").assertExists()
+    refresh()
+    ui.onNodeWithText("Session usage is stale", substring = true).assertDoesNotExist()
+    refresh()
+    ui.onNodeWithText("You need permission to view session usage.").assertExists()
+    ui.onNodeWithText("$1.25").assertDoesNotExist()
+    ui.onNodeWithText("Session usage fetched", substring = true).assertDoesNotExist()
+    ui.onNodeWithText("Example AI").assertExists()
   }
 
   @Test
@@ -128,6 +165,18 @@ class UsageSettingsScreenTest {
   }
 
   @Test
+  fun partialZeroTotalsAreNotReportedAsEmpty() {
+    render {
+      Json
+        .parseToJsonElement(
+          """{"totals":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0},"aggregates":{"sessionCount":0},"partial":{"reason":"time-budget"}}""",
+        ).jsonObject
+    }
+    ui.onNodeWithText("Usage data may be incomplete.").assertExists()
+    ui.onNodeWithText("No usage in this date range.").assertDoesNotExist()
+  }
+
+  @Test
   fun unsupportedEmptyAndFailedQueriesLeaveProviderLimitsVisible() {
     var attempt = 0
     render {
@@ -152,7 +201,7 @@ class UsageSettingsScreenTest {
     ui.onNodeWithText("Example AI").assertExists()
     ui.onNodeWithText("7d").performClick()
     ui.onNodeWithText("No usage in this date range.").assertExists()
-    ui.onNodeWithText("24h").performClick()
+    ui.onNodeWithText("Today").performClick()
     ui.onNodeWithText("Could not load usage. Refresh to try again.").assertExists()
     ui.onNodeWithText("Total cost").assertDoesNotExist()
     ui.onNodeWithText("Example AI").assertExists()

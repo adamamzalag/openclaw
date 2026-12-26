@@ -3170,13 +3170,18 @@ class NodeRuntime internal constructor(
   ): JsonObject? {
     val owner = checkNotNull(captureGatewayDataScope())
     check(operatorConnected && revision == gatewayMethodsEpoch.value)
-    if (gatewayAdvertisesMethod("sessions.usage") == false) return null
     return try {
       val report = requestGatewayObject(owner, "sessions.usage", params.toString(), timeoutMs = 60_000)
       check(revision == gatewayMethodsEpoch.value)
       checkNotNull(report)
     } catch (failure: GatewayRequestRejected) {
-      if (failure.isUnsupportedGatewayMethod("sessions.usage")) null else throw failure
+      check(revision == gatewayMethodsEpoch.value && isGatewayDataScopeCurrent(owner))
+      val error = failure.gatewayError
+      when {
+        error.code in setOf("FORBIDDEN", "UNAUTHORIZED", "PERMISSION_DENIED") || error.missingScope() != null -> throw SecurityException(failure)
+        failure.isUnsupportedGatewayMethod("sessions.usage") -> null
+        else -> throw failure
+      }
     }
   }
 
