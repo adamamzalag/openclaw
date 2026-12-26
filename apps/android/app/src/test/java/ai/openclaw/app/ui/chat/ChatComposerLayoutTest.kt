@@ -7978,7 +7978,7 @@ class ChatComposerLayoutTest {
     val transcript = readerTranscript().fetchSemanticsNode().boundsInRoot
     with(composeRule.density) {
       assertTrue("Jump keeps a 48dp touch height: ${node.touchBoundsInRoot}", node.touchBoundsInRoot.height.roundToInt() >= 48.dp.roundToPx())
-      assertEquals("Jump aligns its circle with the composer", composer.right, node.boundsInRoot.right - 4.dp.toPx(), 1.5f)
+      assertEquals("Jump is centered over the composer", composer.center.x, node.boundsInRoot.center.x, 1.5f)
       assertTrue("Jump overlays the transcript: ${node.boundsInRoot} in $transcript", node.boundsInRoot.top >= transcript.top && node.boundsInRoot.bottom <= transcript.bottom)
       assertTrue("Jump sits directly above the composer: ${node.boundsInRoot} over $composer", composer.top - node.boundsInRoot.bottom in 0f..32.dp.toPx())
     }
