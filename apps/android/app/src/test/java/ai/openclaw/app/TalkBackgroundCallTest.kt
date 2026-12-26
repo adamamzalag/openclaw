@@ -43,7 +43,6 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAudioRecord
-import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowService
 import org.robolectric.shadows.ShadowSpeechRecognizer
 import org.robolectric.util.ReflectionHelpers
@@ -620,7 +619,8 @@ class TalkBackgroundCallTest {
     assertFalse(runtime.talkModeEnabled.value)
   }
 
-  private fun callWakeLock(): PowerManager.WakeLock? = ShadowPowerManager.getLatestWakeLock()
+  /** Reconnect holds its own lock, so the most recently created lock is not always the call's. */
+  private fun callWakeLock(): PowerManager.WakeLock? = ReflectionHelpers.getField<Lazy<PowerManager.WakeLock>>(service.get(), "talkWakeLock\$delegate").value
 
   private fun awaitNotification(title: String) = await { notification().title() == title }
 

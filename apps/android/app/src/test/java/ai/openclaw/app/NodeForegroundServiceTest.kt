@@ -18,6 +18,7 @@ import ai.openclaw.app.ui.GatewayConnectPlan
 import ai.openclaw.app.ui.GatewaySavedAuthAction
 import ai.openclaw.app.ui.SettingsRoute
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -96,6 +97,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowApplication
 import org.robolectric.shadows.ShadowBroadcastPendingResult
 import org.robolectric.shadows.ShadowBroadcastReceiver
+import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowSpeechRecognizer
 import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
@@ -150,6 +152,50 @@ class NodeForegroundServiceTest {
       assertEquals("Paused", runtime.voiceWakeStatusText.value)
       assertFalse(source.fileDescriptor.valid())
       assertTrue(recognizer.isDestroyed)
+    } finally {
+      closeNodeServiceTestFixture(controller, app)
+    }
+  }
+
+  @Test
+  @Config(shadows = [ServiceRuntimePrefsShadow::class])
+  fun destroyingTheServiceReleasesTheReconnectWakeAndIgnoresLateFailures() {
+    val app = RuntimeEnvironment.getApplication() as NodeApp
+    val runtime = app.ensureRuntime()
+    val controller = Robolectric.buildService(NodeForegroundService::class.java).create()
+    try {
+      controller.get().onStartCommand(null, 0, 1)
+      drainWithMainLooper {
+        withTimeout(5_000) {
+          while (ReflectionHelpers.getField<NodeRuntime?>(controller.get(), "observedRuntime") == null) yield()
+        }
+      }
+      val alarms = Shadows.shadowOf(app.getSystemService(AlarmManager::class.java))
+      // The callbacks the runtime's own sessions use to report each retry.
+      val reports =
+        listOf("operatorSession", "nodeSession").map {
+          ReflectionHelpers.getField<(Boolean) -> Unit>(ReflectionHelpers.getField<GatewaySession>(runtime, it), "onReconnectWakeNeeded")
+        }
+      reports.first()(true)
+      val lock = checkNotNull(ShadowPowerManager.getLatestWakeLock())
+      assertTrue(lock.isHeld)
+      assertEquals(1, alarms.scheduledAlarms.size)
+
+      controller.destroy()
+
+      assertFalse(lock.isHeld)
+      assertEquals(0, alarms.scheduledAlarms.size)
+
+      // The application still owns the runtime, so a retry in progress can end after the service.
+      assertSame(runtime, app.peekRuntime())
+      reports.forEach { report ->
+        report(false)
+        report(true)
+      }
+      runtime.onGatewayReconnectAlarm()
+      assertSame("No new wake lock", lock, ShadowPowerManager.getLatestWakeLock())
+      assertFalse(lock.isHeld)
+      assertEquals(0, alarms.scheduledAlarms.size)
     } finally {
       closeNodeServiceTestFixture(controller, app)
     }

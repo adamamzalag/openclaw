@@ -42,6 +42,7 @@ import ai.openclaw.app.gateway.GatewayMethod
 import ai.openclaw.app.gateway.GatewayProxyCredentials
 import ai.openclaw.app.gateway.GatewayProxySaveResult
 import ai.openclaw.app.gateway.GatewayRealtimeOfferTransportUnavailable
+import ai.openclaw.app.gateway.GatewayReconnectWake
 import ai.openclaw.app.gateway.GatewayRegistryEntry
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.gateway.GatewayRequestDefinitiveFailure
@@ -62,6 +63,7 @@ import ai.openclaw.app.gateway.NetworkMonitor
 import ai.openclaw.app.gateway.NodeEventSendOutcome
 import ai.openclaw.app.gateway.QuestionRecord
 import ai.openclaw.app.gateway.ReverseProxyBrowserSessions
+import ai.openclaw.app.gateway.awaitGatewayReconnectSignal
 import ai.openclaw.app.gateway.browserOrigin
 import ai.openclaw.app.gateway.browserSessionOrigin
 import ai.openclaw.app.gateway.buildNativeControlUiConnectAuth
@@ -69,6 +71,7 @@ import ai.openclaw.app.gateway.decideGatewayTlsTrust
 import ai.openclaw.app.gateway.formatGatewayAuthority
 import ai.openclaw.app.gateway.gatewayNetworkConnectError
 import ai.openclaw.app.gateway.gatewayProxyDestination
+import ai.openclaw.app.gateway.gatewayReconnectDelayMs
 import ai.openclaw.app.gateway.gatewaySetupTlsMismatchError
 import ai.openclaw.app.gateway.isGatewayTlsSystemTrustCandidate
 import ai.openclaw.app.gateway.isTailscaleGatewayHost
@@ -853,6 +856,12 @@ class NodeRuntime internal constructor(
     val operatorReady = MutableStateFlow<GatewaySession.RequestLease?>(null)
     var operation: GatewayConnectionOperation? = null
     var browserTrust: CompletableDeferred<Boolean>? = null
+
+    // An automatic connect keeps its target while the gateway restarts. The handoff is already
+    // over by then, so offline chat and Gateway switching stay available between checks.
+    @Volatile var retryingTls = false
+    var tlsRetryCount = 0
+    val tlsRetrySignal = Channel<Unit>(Channel.CONFLATED)
   }
 
   private val acceptedConnectAttempt = MutableStateFlow<GatewayConnectAttempt?>(null)
@@ -970,6 +979,7 @@ class NodeRuntime internal constructor(
   private val appContext = context.applicationContext
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val tlsProbeRunner = GatewayTlsProbeRunner(scope, tlsFingerprintProbe)
+  private val reconnectWake = GatewayReconnectWake(appContext)
   private val deviceAuthStore = DeviceAuthStore(prefs)
   val camera =
     CameraCaptureManager(
@@ -1501,6 +1511,9 @@ class NodeRuntime internal constructor(
     var browserTarget: okhttp3.HttpUrl? = null
     var awaitBrowserTrust: suspend () -> Boolean = { false }
 
+    // Nobody is waiting on startup or foreground recovery, so it may outlast a gateway restart.
+    var automatic = false
+
     // Set by the timeout recovery action: open manual pin entry instead of re-probing a handshake that stalls.
     var manualTlsTrust = false
 
@@ -1587,6 +1600,7 @@ class NodeRuntime internal constructor(
       onEvent = ::handleGatewayEvent,
       customHeadersProvider = prefs::loadGatewayCustomHeaders,
       ingressAuthorizationProvider = ::gatewayIngressAuthorization,
+      onReconnectWakeNeeded = { reconnectWake.setNeeded(GatewayReconnectWake.Role.Operator, it) },
     )
 
   private fun publishOperatorConnection(
@@ -2032,6 +2046,7 @@ class NodeRuntime internal constructor(
       },
       customHeadersProvider = prefs::loadGatewayCustomHeaders,
       ingressAuthorizationProvider = ::gatewayIngressAuthorization,
+      onReconnectWakeNeeded = { reconnectWake.setNeeded(GatewayReconnectWake.Role.Node, it) },
     )
 
   /**
@@ -2045,8 +2060,16 @@ class NodeRuntime internal constructor(
       operatorSession.retryAfterNetworkRestore()
       nodeSession.retryAfterNetworkRestore()
       secondaryOperatorSessions.values.toList().forEach { it.session.retryAfterNetworkRestore() }
+      acceptedConnectAttempt.value?.tlsRetrySignal?.trySend(Unit)
     }
   }
+
+  /** The alarm only cuts the existing sessions' backoff short, exactly like a restored network. */
+  internal fun onGatewayReconnectAlarm() {
+    if (reconnectWake.onAlarm()) retryGatewaySessionsAfterNetworkRestore()
+  }
+
+  internal fun setReconnectWakeServiceRunning(running: Boolean) = reconnectWake.setServiceRunning(running)
 
   private val notificationOutbox: NotificationNodeEventOutbox by lazy {
     NotificationNodeEventOutbox(
@@ -2873,7 +2896,7 @@ class NodeRuntime internal constructor(
         )
       _gatewayConnectionDisplay.value =
         display.copy(
-          targetStableId = (connectingEndpoint ?: connectedEndpoint)?.stableId,
+          targetStableId = (connectingEndpoint ?: connectedEndpoint ?: retryingTlsEndpoint())?.stableId,
           nodeConnected = _nodeConnected.value,
         )
       refreshGatewayDiscovery()
@@ -4130,8 +4153,8 @@ class NodeRuntime internal constructor(
     if (didAutoConnect) return
     if (gatewayConnectionDisplay.value.isConnected) return
     val endpoint = resolvePreferredGatewayEndpoint() ?: return
-    // Only attempt the stored preferred gateway once per runtime lifetime; users
-    // can still reconnect explicitly from the UI after a failed auto attempt.
+    // Only claim the stored preferred gateway once per runtime lifetime. That claim
+    // retries an unreachable TLS endpoint itself; users can still reconnect from the UI.
     didAutoConnect = true
     // Cold-start fallback only: discovery can emit late, so atomically claim the very first
     // lifecycle intent. If any explicit connect/disconnect/switch intent already exists, stand
@@ -4141,7 +4164,7 @@ class NodeRuntime internal constructor(
     val operation =
       synchronized(gatewayLifecycleIntentLock) {
         if (gatewayLifecycleIntentSeq.get() != 1L) return
-        createGatewayConnectionOperation(gatewayLifecycleIntent(1L))
+        createGatewayConnectionOperation(gatewayLifecycleIntent(1L)).also { it.automatic = true }
       }
     launchConnect(endpoint, explicitAuth = null, intent = operation)
   }
@@ -4161,8 +4184,11 @@ class NodeRuntime internal constructor(
       } else {
         val preferred = prefs.gatewayRegistry.activeEntry() ?: return@synchronized
         val endpoint = resolveRegistryEndpoint(preferred)
-        if (endpoint != null) {
-          connect(endpoint)
+        val attempt = acceptedConnectAttempt.value
+        if (endpoint != null && attempt?.retryingTls == true && attempt.endpoint == endpoint) {
+          attempt.tlsRetrySignal.trySend(Unit)
+        } else if (endpoint != null) {
+          connectAutomatically(endpoint)
         } else if (waitForDiscovery && _isForeground.value &&
           gatewayConnectionOperation == null && gatewayLifecycleIntentSeq.get() != 0L &&
           preferred.kind == GatewayRegistryEntryKind.DISCOVERED
@@ -4187,9 +4213,17 @@ class NodeRuntime internal constructor(
       }
       val endpoint = resolveRegistryEndpoint(preferred) ?: return
       foregroundDiscoveryReconnectId = null
-      connect(endpoint)
+      connectAutomatically(endpoint)
     }
   }
+
+  private fun connectAutomatically(endpoint: GatewayEndpoint) {
+    val intent = beginGatewayReplacementOperation { true } ?: return
+    intent.automatic = true
+    launchConnect(endpoint, explicitAuth = null, intent = intent)
+  }
+
+  private fun retryingTlsEndpoint(): GatewayEndpoint? = acceptedConnectAttempt.value?.takeIf { it.retryingTls }?.endpoint
 
   /**
    * Reconnect a live node only when Android authority changed since its last connect.
@@ -5539,7 +5573,9 @@ class NodeRuntime internal constructor(
   private fun advanceGatewayLifecycleIntent(retiringGatewayId: String? = null): Long =
     synchronized(gatewayLifecycleIntentLock) {
       val sequence = advanceGatewayRequestIntent()
-      if (retiringGatewayId == null || connectedEndpoint?.stableId == retiringGatewayId || connectingEndpoint?.stableId == retiringGatewayId) {
+      if (retiringGatewayId == null || connectedEndpoint?.stableId == retiringGatewayId || connectingEndpoint?.stableId == retiringGatewayId ||
+        retryingTlsEndpoint()?.stableId == retiringGatewayId
+      ) {
         clearAcceptedConnectAttempt()
         activeGatewayConnection?.bootstrapHandoff?.invalidate()
       }
@@ -5770,7 +5806,8 @@ class NodeRuntime internal constructor(
                   // Actual TLS probing has its own network deadline. Keep this operation's
                   // admission budget for the lifecycle queue after the probe returns.
                   intent.waitingForAdmission = false
-                  setStandaloneGatewayStatus("Verify gateway TLS fingerprint…", operation = intent)
+                  // Background retries keep the failure visible instead of flashing progress.
+                  if (retryingTlsEndpoint() == null) setStandaloneGatewayStatus("Verify gateway TLS fingerprint…", operation = intent)
                 }
               }
             } catch (error: Throwable) {
@@ -5789,8 +5826,13 @@ class NodeRuntime internal constructor(
           launchGatewayLifecycle({ isCurrentConnectAttempt(connectAttemptId) }) {
             finishGatewayConnectionOperation(intent)
             if (!isCurrentConnectAttempt(connectAttemptId)) return@launchGatewayLifecycle
+            // A restarting gateway can accept the connection and close it before showing a certificate.
+            // That leaves nothing to approve, so automatic recovery waits instead of asking.
+            val retryWithoutCertificate = intent.automatic && tlsProbe.failure != null && tlsProbe.fingerprintSha256 == null
             val decision =
-              if (browserTarget != null && storedFingerprint != null && tlsProbe.fingerprintSha256 == null) {
+              if ((retryWithoutCertificate && storedFingerprint.isNullOrBlank()) ||
+                (browserTarget != null && storedFingerprint != null && tlsProbe.fingerprintSha256 == null)
+              ) {
                 GatewayTlsTrustDecision.Failed(tlsProbe.failure ?: GatewayTlsProbeFailure.TLS_UNAVAILABLE)
               } else {
                 decideGatewayTlsTrust(
@@ -5802,6 +5844,10 @@ class NodeRuntime internal constructor(
                       .any { it.stableId == endpoint.stableId && it.lastConnectedAtMs > 0L },
                 )
               }
+            if (decision !is GatewayTlsTrustDecision.Failed && retryingTlsEndpoint() != null) {
+              acceptedConnectAttempt.value?.retryingTls = false
+              connectingEndpoint = endpoint
+            }
             when (decision) {
               GatewayTlsTrustDecision.SystemTrusted -> {
                 // Automatic platform trust only applies where no user-accepted pin exists.
@@ -5841,12 +5887,16 @@ class NodeRuntime internal constructor(
               }
 
               is GatewayTlsTrustDecision.Failed -> {
-                clearAcceptedConnectAttempt()
+                if (retryWithoutCertificate) {
+                  scheduleTlsRetry(endpoint, auth, intent, connectAttemptId)
+                } else {
+                  clearAcceptedConnectAttempt()
+                }
                 val problem =
                   when (decision.reason) {
                     GatewayTlsProbeFailure.ENDPOINT_UNREACHABLE -> gatewayConnectionProblem(gatewayNetworkConnectError(), false, endpoint)
                     GatewayTlsProbeFailure.TLS_HANDSHAKE_TIMEOUT -> gatewayConnectionProblem(gatewayNetworkConnectError(timedOut = true).copy(message = gatewayTlsTimeoutText.source), false, endpoint).copy(reason = GATEWAY_TLS_HANDSHAKE_TIMEOUT_REASON)
-                    GatewayTlsProbeFailure.TLS_UNAVAILABLE -> null
+                    GatewayTlsProbeFailure.TLS_UNAVAILABLE -> if (retryWithoutCertificate) gatewayConnectionProblem(gatewayNetworkConnectError(), false, endpoint) else null
                   }
                 setStandaloneGatewayStatus(problem?.message ?: gatewayTlsProbeFailureMessage(decision.reason), problem, operation = intent)
               }
@@ -5858,6 +5908,26 @@ class NodeRuntime internal constructor(
 
     finishGatewayConnectionOperation(intent)
     connectAfterTlsCheckLocked(endpoint = endpoint, auth = auth, connectAttemptId = connectAttemptId)
+  }
+
+  /** Caller holds the lifecycle lock. Any newer connect, disconnect, or removal clears the attempt and cancels this. */
+  private fun scheduleTlsRetry(
+    endpoint: GatewayEndpoint,
+    auth: GatewayConnectAuth,
+    intent: GatewayConnectionOperation,
+    connectAttemptId: Long,
+  ) {
+    val attempt = acceptedConnectAttempt.value ?: return
+    attempt.retryingTls = true
+    attempt.tlsRetryCount = (attempt.tlsRetryCount + 1).coerceAtMost(10)
+    connectingEndpoint = null
+    tlsProbeJob =
+      scope.launch {
+        if (awaitGatewayReconnectSignal(attempt.tlsRetrySignal, gatewayReconnectDelayMs(attempt.tlsRetryCount))) attempt.tlsRetryCount = 0
+        launchGatewayLifecycle({ isCurrentConnectAttempt(connectAttemptId) }) {
+          beginGatewayTlsCheck(endpoint, auth, intent, connectAttemptId)
+        }
+      }
   }
 
   private fun beginConnectAttempt(
@@ -6196,7 +6266,7 @@ class NodeRuntime internal constructor(
     val retiring =
       synchronized(gatewayLifecycleIntentLock) {
         if (operation != null && !operation()) return
-        val primary = matches(connectedEndpoint) || matches(connectingEndpoint)
+        val primary = matches(connectedEndpoint) || matches(connectingEndpoint) || matches(retryingTlsEndpoint())
         if (primary) {
           preferredGatewayReconnectSuppressed = true
           if (operation == null) advanceGatewayLifecycleIntent()
