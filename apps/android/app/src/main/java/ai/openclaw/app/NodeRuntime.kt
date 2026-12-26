@@ -1463,7 +1463,8 @@ class NodeRuntime internal constructor(
 
   @Volatile private var nodePresenceAliveLastSuccessAtMs: Long? = null
   private var nodeHostStatsJob: Job? = null
-  private var operatorConnected = false
+
+  @Volatile private var operatorConnected = false
   private var operatorStatusText: String = "Offline"
   private var nodeStatusText: String = "Offline"
   private var operatorConnectionProblem: GatewayConnectionProblem? = null
@@ -1528,6 +1529,9 @@ class NodeRuntime internal constructor(
         synchronized(gatewayDataScopeLock) { appearancePreferenceScopeOwner = null }
         retireChatNotificationViewer()
         chatNotificationActiveLease = operatorSession.captureRequestLease()
+        chatNotificationActiveLease?.let { lease ->
+          prefs.gatewayPush.ready(lease) { operatorConnected && chatNotificationActiveLease === lease }
+        }
         replaceGatewayMethods(hello.methods)
         replaceGatewayCapabilities(hello.capabilities, personalPinGrant(hello, operatorScopes))
         // Pairing capabilities require positive hello advertisement; an unknown catalog grants none.
@@ -3853,6 +3857,7 @@ class NodeRuntime internal constructor(
                               resolveGatewaySwitchEndpoint(stableId) == publication.endpoint
                             ) {
                               prefs.gatewayRegistry.markConnected(stableId, System.currentTimeMillis())
+                              created.captureRequestLease(stableId)?.let { prefs.gatewayPush.ready(it) { false } }
                             }
                           }
                         }
@@ -6424,6 +6429,7 @@ class NodeRuntime internal constructor(
     if (normalized.isEmpty()) return false
     val wasActive = prefs.gatewayRegistry.activeStableId.value == normalized
     return withGatewayAuthReset {
+      prefs.gatewayPush.forget(normalized)
       disconnectSecondaryGatewayConnection(normalized)?.disconnectAndJoin()
       if (connectedEndpoint?.stableId == normalized) {
         disconnectAndJoin()

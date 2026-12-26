@@ -236,6 +236,10 @@ class MainActivity : AppCompatActivity() {
       viewModel.handleShareLaunchIntent(intent)
       return
     }
+    (application as NodeApp).prefs.pushTaps.take(intent)?.let { tap ->
+      viewModel.openGatewayPush(tap)
+      return
+    }
     (application as NodeApp).peekRuntime()?.attention?.take(intent)?.let { target ->
       viewModel.openAttentionNotification(target)
       return

@@ -16,6 +16,7 @@ import ai.openclaw.app.gateway.StoredGatewayProxyCredentials
 import ai.openclaw.app.gateway.gatewayProxyDestination
 import ai.openclaw.app.gateway.hasGatewayDeviceTokens
 import ai.openclaw.app.node.parseHexColorArgb
+import ai.openclaw.app.push.cancelPushNotices
 import ai.openclaw.app.ui.sessions.SessionViewOptions
 import ai.openclaw.app.voice.TalkChime
 import ai.openclaw.app.voice.VoiceWakePreferences
@@ -106,6 +107,23 @@ class SecurePrefs(
   context: Context,
   private val securePrefsOverride: SharedPreferences? = null,
 ) {
+  internal val pushTaps by lazy {
+    ai.openclaw.app.push
+      .PushTapStore { securePrefs }
+  }
+  internal val gatewayPush by lazy {
+    ai.openclaw.app.push.GatewayPushRegistrar(
+      ai.openclaw.app.push
+        .EncryptedPushStore { securePrefs },
+      ai.openclaw.app.push
+        .AndroidPushDistributor(appContext),
+      clearNotices = { id ->
+        pushTaps.forget(id)
+        appContext.cancelPushNotices(id)
+      },
+    )
+  }
+
   private val gatewayCredentialLock = Any()
   private val gatewayCredentialRevisions = mutableMapOf<String, Long>()
 

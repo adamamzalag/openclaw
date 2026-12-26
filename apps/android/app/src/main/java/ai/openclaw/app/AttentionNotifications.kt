@@ -5,6 +5,7 @@ import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatQuestionStatus
 import ai.openclaw.app.chat.resolveChatComposerRoutingOwner
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.push.pushDedupe
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -238,6 +239,10 @@ internal class AttentionNotifications(
         .setAutoCancel(true)
         .addAction(0, nativeString("Review"), open)
         .build()
+    val tag =
+      ai.openclaw.app.push
+        .attentionTag(target.request.id, target.request.kind == null)
+    if (!context.pushDedupe().claim(target.gateway, tag, push = false)) return
     manager.notify(target.tag, attentionId, notice)
     posted[uri.toString()] = target
   }

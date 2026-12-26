@@ -1,4 +1,7 @@
 [versions]
+tink = "1.24.0"
+unifiedpush-connector = "3.3.6"
+unifiedpush-fcm = "3.1.0"
 agp = "9.5.1"
 androidx-activity = "1.13.0"
 androidx-appcompat = "1.8.0"
@@ -42,6 +45,9 @@ room = "3.0.3"
 serialization-json = "1.12.0"
 
 [libraries]
+tink-android = { module = "com.google.crypto.tink:tink-android", version.ref = "tink" }
+unifiedpush-connector = { module = "org.unifiedpush.android:connector", version.ref = "unifiedpush-connector" }
+unifiedpush-fcm = { module = "org.unifiedpush.android:embedded-fcm-distributor", version.ref = "unifiedpush-fcm" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
 androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "androidx-appcompat" }
 androidx-benchmark-macro-junit4 = { module = "androidx.benchmark:benchmark-macro-junit4", version.ref = "androidx-benchmark" }

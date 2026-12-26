@@ -7,6 +7,7 @@ import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.push.PushStatus
 import ai.openclaw.app.selectableAgents
 import ai.openclaw.app.ui.design.ClawGroupedCard
 import ai.openclaw.app.ui.design.ClawGroupedRow
@@ -28,12 +29,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.launch
 
 private typealias ChatNotificationEdit = ((ChatNotificationPreferences) -> ChatNotificationPreferences) -> Unit
 
@@ -62,6 +65,7 @@ internal fun ChatNotificationSettingsSection(
     ChatNotificationDeliveryPanel(preferences, edit)
     ChatNotificationScopePanel(preferences, current.canVerifyInvolvement, edit)
   }
+  BackgroundPushPanel(viewModel)
   ClawGroupedCard(header = nativeString("More")) {
     if (current != null) {
       val preferences = current.preferences
@@ -312,4 +316,94 @@ private fun openAppNotificationSettings(context: Context) {
     )
   val opened = destinations.any { intent -> runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
   if (!opened) Toast.makeText(context, nativeString("Could not open Android notification settings."), Toast.LENGTH_LONG).show()
+}
+
+@Composable
+private fun BackgroundPushPanel(viewModel: MainViewModel) {
+  val gateway by viewModel.activeGatewayStableId.collectAsState()
+  val id = gateway ?: return
+  val push = viewModel.backgroundPush
+  val states by push.settings.collectAsState()
+  val connected by viewModel.isConnected.collectAsState()
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  var choosing by remember(id) { mutableStateOf(false) }
+  var sending by remember(id) { mutableStateOf(false) }
+  var feedback by remember(id) { mutableStateOf<String?>(null) }
+  LaunchedEffect(id, connected) { push.refresh(id) }
+  RefreshOnResume(LocalLifecycleOwner.current, id) { push.refresh(id) }
+  val state = states[id] ?: return
+
+  fun label(service: String?): String =
+    when (service) {
+      context.packageName -> {
+        nativeString("Built-in Google Push")
+      }
+
+      null -> {
+        nativeString("Select a service")
+      }
+
+      else -> {
+        runCatching {
+          val pm = context.packageManager
+          pm.getApplicationLabel(pm.getApplicationInfo(service, 0)).toString().take(64)
+        }.getOrDefault(service)
+      }
+    }
+
+  val status =
+    when (state.status) {
+      PushStatus.Off -> nativeString("Off")
+      PushStatus.Unavailable -> nativeString("Choose an installed UnifiedPush service.")
+      PushStatus.Idle -> nativeString("Not registered")
+      PushStatus.Registering -> nativeString("Registering…")
+      PushStatus.Connected -> listOf(nativeString("Connected"), label(state.selected)).joinToString(" · ")
+      PushStatus.Failed -> nativeString("Registration failed. Select a service to retry.")
+    }
+  ClawGroupedCard(header = nativeString("Background push")) {
+    ClawGroupedSwitchRow(
+      title = nativeString("Background push"),
+      subtitle = status,
+      checked = state.enabled,
+      onCheckedChange = {
+        feedback = null
+        push.setEnabled(id, it)
+      },
+    )
+    ClawGroupedRow(
+      title = nativeString("Push service"),
+      subtitle = nativeString("Used for all Gateways on this phone."),
+      value = label(state.selected),
+      enabled = state.services.isNotEmpty(),
+      onClick = { choosing = !choosing },
+    )
+    if (choosing) {
+      state.services.forEach { service ->
+        ClawGroupedSelectionRow(
+          title = label(service),
+          subtitle = service.takeUnless { it == context.packageName },
+          selected = service == state.selected,
+          onClick = {
+            choosing = false
+            feedback = null
+            push.select(id, service)
+          },
+        )
+      }
+    }
+    ClawGroupedRow(
+      title = nativeString("Send test push"),
+      subtitle = feedback ?: nativeString("Sends a test to all subscribed devices on this Gateway."),
+      enabled = connected && state.canTest && !sending,
+      onClick = {
+        sending = true
+        feedback = nativeString("Sending…")
+        scope.launch {
+          feedback = if (push.test(id)) nativeString("Test sent to push service.") else nativeString("Test failed. Check the Gateway connection.")
+          sending = false
+        }
+      },
+    )
+  }
 }
