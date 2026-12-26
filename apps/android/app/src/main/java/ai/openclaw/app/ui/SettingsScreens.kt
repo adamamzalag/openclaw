@@ -30,6 +30,7 @@ import ai.openclaw.app.appearanceAccentPalette
 import ai.openclaw.app.appearanceAccentPreferenceValue
 import ai.openclaw.app.chat.ChatPendingToolCall
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.chat.resolveChatComposerOwner
 import ai.openclaw.app.currentAppLanguage
 import ai.openclaw.app.currentSystemLanguageTag
 import ai.openclaw.app.gateway.GatewayEndpoint
@@ -233,7 +234,25 @@ private fun UsageSettingsScreen(
   val usageState by viewModel.usageState.collectAsState()
   val isConnected by viewModel.isConnected.collectAsState()
   val revision by viewModel.gatewayCatalogRevision.collectAsState()
-  UsageSettingsScreen(usageState, isConnected, revision, viewModel::refreshUsage, { viewModel.sessionUsage(revision, it) }, onBack)
+  val sessionOwner by viewModel.chatSessionOwnerAgentId.collectAsState()
+  val defaultAgent by viewModel.gatewayDefaultAgentId.collectAsState()
+  val owner =
+    resolveChatComposerOwner(
+      gatewayStableId = viewModel.activeGatewayStableId.collectAsState().value,
+      gatewayDefaultAgentId = sessionOwner ?: defaultAgent,
+      lastVerifiedOwner = viewModel.gatewayComposerDefaultAgentOwner.collectAsState().value,
+      sessionKey = viewModel.chatSessionKey.collectAsState().value,
+      mainSessionKey = viewModel.mainSessionKey.collectAsState().value,
+    )
+  UsageSettingsScreen(
+    usageState = usageState,
+    isConnected = isConnected,
+    revision = revision,
+    currentAgentId = owner.agentId.takeIf { owner.routingVerified },
+    refreshUsage = viewModel::refreshUsage,
+    load = { viewModel.sessionUsage(revision, it) },
+    onBack = onBack,
+  )
 }
 
 @Composable
@@ -241,6 +260,7 @@ internal fun UsageSettingsScreen(
   usageState: GatewaySummaryState<GatewayUsageSummary>,
   isConnected: Boolean,
   revision: Long,
+  currentAgentId: String?,
   refreshUsage: () -> Unit,
   load: suspend (JsonObject) -> JsonObject?,
   onBack: () -> Unit,
@@ -250,7 +270,7 @@ internal fun UsageSettingsScreen(
   SettingsRefreshOnConnect(isConnected, refreshUsage)
 
   SettingsDetailFrame(subtitle = "", route = SettingsRoute.Usage, onBack = onBack) {
-    if (isConnected) UsageCostSection(revision, refresh, load)
+    if (isConnected) UsageCostSection(revision, refresh, currentAgentId, load)
     Text(nativeString("Provider limits and quota health."), style = ClawTheme.type.sectionQuiet, color = ClawTheme.colors.captionColor)
     SettingsRefreshControls(isConnected, usageConverging, usageState.errorText, onRefresh = {
       refresh++

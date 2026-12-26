@@ -24,6 +24,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "en-rUS-w390dp-h860dp-mdpi")
@@ -33,7 +36,10 @@ class UsageSettingsScreenTest {
   val ui = createComposeRule()
   private var quotaRefreshes = 0
 
-  private fun render(load: suspend (JsonObject) -> JsonObject?) {
+  private fun render(
+    currentAgentId: String? = "coder",
+    load: suspend (JsonObject) -> JsonObject?,
+  ) {
     val provider = GatewayUsageProviderSummary("Example AI", "Team", null, emptyList())
     ui.setContent {
       ClawDesignTheme {
@@ -41,6 +47,7 @@ class UsageSettingsScreenTest {
           usageState = GatewaySummaryState(summary = GatewayUsageSummary(null, listOf(provider))),
           isConnected = true,
           revision = 1L,
+          currentAgentId = currentAgentId,
           refreshUsage = { quotaRefreshes++ },
           load = load,
           onBack = {},
@@ -62,15 +69,92 @@ class UsageSettingsScreenTest {
       ui.onNodeWithText(it).assertExists()
     }
     ui.onNodeWithText("7d").performClick().assertIsSelected()
-    ui.onNodeWithText("24h").performClick().assertIsSelected()
+    ui.onNodeWithText("Today").performClick().assertIsSelected()
     ui.onNodeWithText("Today since midnight", substring = true).assertExists()
     assertEquals(listOf(UsagePeriod.Month.params(), UsagePeriod.Week.params(), UsagePeriod.Day.params()), calls)
+    ui.onNodeWithText("All agents").assertIsSelected()
+    ui.onNodeWithText("Current agent").performClick().assertIsSelected()
+    ui.onNodeWithText("coder · Today since midnight", substring = true).assertExists()
+    assertEquals(UsagePeriod.Day.params(agentId = "coder"), calls.last())
+    ui.onNodeWithText("All agents").performClick().assertIsSelected()
+    assertEquals(UsagePeriod.Day.params(), calls.last())
     assertEquals(1, quotaRefreshes)
     ui.onNodeWithText("Refresh").performScrollTo().performClick()
     ui.waitForIdle()
     assertEquals(2, quotaRefreshes)
-    assertEquals(4, calls.size)
+    assertEquals(6, calls.size)
     assertEquals(UsagePeriod.Day.params(), calls.last())
+  }
+
+  @Test
+  fun unverifiedRoutingOnlyOffersAllAgents() {
+    val calls = mutableListOf<JsonObject>()
+    render(currentAgentId = null) {
+      calls.add(it)
+      reportFixture()
+    }
+    ui.onNodeWithText("All agents").assertIsSelected()
+    ui.onNodeWithText("Current agent").assertDoesNotExist()
+    assertEquals(listOf(UsagePeriod.Month.params()), calls)
+  }
+
+  @Test
+  fun lateAllAgentsResponseDoesNotReplaceCurrentAgentReport() {
+    lateinit var allAgents: Continuation<JsonObject>
+    var lateResponseReturned = false
+    render { query ->
+      if ("agentScope" in query) {
+        suspendCoroutine<JsonObject> { allAgents = it }.also { lateResponseReturned = true }
+      } else {
+        assertEquals(UsagePeriod.Month.params(agentId = "coder"), query)
+        reportFixture()
+      }
+    }
+    ui.onNodeWithText("Loading usage…").assertExists()
+    ui.onNodeWithText("Current agent").performClick().assertIsSelected()
+    ui.onNodeWithText("$1.25").assertExists()
+
+    val lateReport =
+      Json
+        .parseToJsonElement(
+          """{"totals":{"input":40,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":42,"totalCost":9.99},"aggregates":{"sessionCount":1}}""",
+        ).jsonObject
+    ui.runOnIdle { allAgents.resume(lateReport) }
+    ui.waitForIdle()
+    assertTrue(lateResponseReturned)
+    ui.onNodeWithText("Current agent").assertIsSelected()
+    ui.onNodeWithText("$1.25").assertExists()
+    ui.onNodeWithText("$9.99").assertDoesNotExist()
+  }
+
+  @Test
+  fun failedRefreshMarksRetainedReportStaleUntilRecoveryAndPermissionLossClearsIt() {
+    var attempt = 0
+    render {
+      when (++attempt) {
+        2 -> error("offline")
+        4 -> throw SecurityException()
+        else -> reportFixture()
+      }
+    }
+
+    fun refresh() {
+      ui.onNodeWithText("Refresh").performScrollTo().performClick()
+      ui.waitForIdle()
+    }
+
+    ui.onNodeWithText("Session usage fetched", substring = true).assertExists()
+    refresh()
+    ui.onNodeWithText("Session usage is stale", substring = true).assertExists()
+    ui.onNodeWithText("Session usage fetched", substring = true).assertExists()
+    ui.onNodeWithText("$1.25").assertExists()
+    refresh()
+    ui.onNodeWithText("Session usage is stale", substring = true).assertDoesNotExist()
+    refresh()
+    ui.onNodeWithText("You need permission to view session usage.").assertExists()
+    ui.onNodeWithText("$1.25").assertDoesNotExist()
+    ui.onNodeWithText("Session usage fetched", substring = true).assertDoesNotExist()
+    ui.onNodeWithText("Example AI").assertExists()
   }
 
   @Test
@@ -128,6 +212,18 @@ class UsageSettingsScreenTest {
   }
 
   @Test
+  fun partialZeroTotalsAreNotReportedAsEmpty() {
+    render {
+      Json
+        .parseToJsonElement(
+          """{"totals":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0},"aggregates":{"sessionCount":0},"partial":{"reason":"time-budget"}}""",
+        ).jsonObject
+    }
+    ui.onNodeWithText("Usage data may be incomplete.").assertExists()
+    ui.onNodeWithText("No usage in this date range.").assertDoesNotExist()
+  }
+
+  @Test
   fun unsupportedEmptyAndFailedQueriesLeaveProviderLimitsVisible() {
     var attempt = 0
     render {
@@ -152,7 +248,7 @@ class UsageSettingsScreenTest {
     ui.onNodeWithText("Example AI").assertExists()
     ui.onNodeWithText("7d").performClick()
     ui.onNodeWithText("No usage in this date range.").assertExists()
-    ui.onNodeWithText("24h").performClick()
+    ui.onNodeWithText("Today").performClick()
     ui.onNodeWithText("Could not load usage. Refresh to try again.").assertExists()
     ui.onNodeWithText("Total cost").assertDoesNotExist()
     ui.onNodeWithText("Example AI").assertExists()

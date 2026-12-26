@@ -14,21 +14,21 @@ import java.time.ZoneId
 
 internal enum class UsagePeriod(
   val days: Long,
-  val label: String,
 ) {
-  Day(1, "24h"),
-  Week(7, "7d"),
-  Month(30, "30d"),
+  Day(1),
+  Week(7),
+  Month(30),
   ;
 
   fun params(
     zone: ZoneId = ZoneId.systemDefault(),
     today: LocalDate = LocalDate.now(zone),
+    agentId: String? = null,
   ): JsonObject =
     buildJsonObject {
       put("startDate", today.minusDays(days - 1).toString())
       put("endDate", today.toString())
-      put("agentScope", "all")
+      if (agentId == null) put("agentScope", "all") else put("agentId", agentId)
       put("mode", "specific")
       put("timeZone", zone.id)
       put("groupBy", "family")
@@ -85,9 +85,10 @@ internal fun parseSessionUsage(root: JsonObject): SessionUsage {
   val aggregates = requireNotNull(root["aggregates"] as? JsonObject)
   val count = (root["overview"] as? JsonObject)?.number("selectedSessionCount") ?: aggregates.number("sessionCount")
   val status = (root["cacheStatus"] as? JsonObject)?.string("status")
+  val partial = root["partial"] as? JsonObject
   val warning =
-    (root["partial"] as? JsonObject)?.string("message")
-      ?: if (status != null && status != "fresh") nativeString("Usage data may be incomplete.") else null
+    partial?.string("message")
+      ?: if (partial != null || (status != null && status != "fresh")) nativeString("Usage data may be incomplete.") else null
   return SessionUsage(
     input = requireNotNull(totals.number("input")),
     output = requireNotNull(totals.number("output")),
