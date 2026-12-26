@@ -2306,13 +2306,13 @@ class NodeRuntime internal constructor(
       if (allowed?.preferences?.compactPreviewsEnabled == false) {
         text
       } else {
-        NotificationBriefFormatter.format(text, facts?.runSummary?.takeIf { it.runId == runId }?.text)
+        facts?.briefFor(runId) ?: NotificationBriefFormatter.format(text, facts?.runSummary?.takeIf { it.runId == runId }?.text)
       }
     val live = isChatNotificationOriginCurrent(origin)
     val event = ChatNotificationEvent(category, owner.agentId, owner.sessionKey)
     var blocked: NotificationSkip? = null
     val posted =
-      notifier.show(owner, runId, preview, session, conversationAgentName(owner), connection, facts, arrival) {
+      notifier.show(owner, runId, preview, session, conversationAgentName(owner), connection, facts, arrival, allowed) {
         // Runs under the notifier's publication lock, so nothing here may take another lock.
         blocked =
           when {
@@ -6928,7 +6928,11 @@ class NodeRuntime internal constructor(
       val source = notificationConnection
       if (source != null) {
         val update = parseJsonParamsObject(payloadJson)?.notificationSessionChange(source.lease.endpointStableId)
-        if (update != null) ConversationReplyNotifier(appContext).syncRead(source, update) { notificationConnection === source }
+        if (update != null) {
+          ConversationReplyNotifier(appContext).syncSession(source, update, settings = { chatNotificationSettingsState.value.takeUnless { _isForeground.value } }) {
+            notificationConnection === source
+          }
+        }
       }
     }
     if (event == "update.available") {

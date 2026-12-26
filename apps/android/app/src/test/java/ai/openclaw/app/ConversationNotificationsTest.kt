@@ -56,6 +56,9 @@ import org.robolectric.shadows.ShadowPendingIntent
 import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], shadows = [ConversationNotificationPendingIntentShadow::class])
@@ -1032,6 +1035,164 @@ class ConversationNotificationsTest {
       assertEquals(NotificationMarkResult.Read, notifier.markRead(requireNotNull(notifier.claim(publish()))))
       assertFalse(isPosted(target))
       assertEquals(3, patches)
+    }
+
+  private fun ConversationReplyNotifier.syncRecap(
+    gatewayDataScopeLock: Any = Any(),
+    leaseCurrent: () -> Boolean = { true },
+    beforeNotify: () -> Unit,
+  ) {
+    shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val lease = GatewaySession.RequestLease(target.gatewayStableId, isCurrentImpl = leaseCurrent) { _, _, _, _ -> error("Unexpected request") }
+    val source = NotificationConnection("viewer", lease) { synchronized(gatewayDataScopeLock) { true } }
+    val owner = target.toComposerOwner()
+    val facts = NotificationSession(owner, "session", markedUnreadAt = null, unread = true, lastRunId = target.runId)
+    val settings = ChatNotificationSettings(ChatNotificationScope(target.gatewayStableId, source.viewer), ChatNotificationPreferences())
+    assertTrue(show(owner, target.runId, "Preview", connection = source, facts = facts, settings = settings))
+    var checkedPublication = false
+    syncSession(source, facts.copy(activityBrief = "Recap"), settings = { settings }) {
+      if (checkedPublication) beforeNotify()
+      checkedPublication = true
+      true
+    }
+  }
+
+  @Test
+  fun recapFinishesWhileAnotherThreadHoldsGatewayDataScopeLock() {
+    val gatewayDataScopeLock = Any()
+    val inPublication = CountDownLatch(1)
+    val scopeLocked = CountDownLatch(1)
+    val upgrade =
+      FutureTask {
+        ConversationReplyNotifier(context).syncRecap(gatewayDataScopeLock) {
+          inPublication.countDown()
+          check(scopeLocked.await(5, TimeUnit.SECONDS))
+        }
+      }
+    Thread(upgrade).start()
+    assertTrue(inPublication.await(5, TimeUnit.SECONDS))
+    synchronized(gatewayDataScopeLock) {
+      scopeLocked.countDown()
+      upgrade.get(5, TimeUnit.SECONDS)
+      assertEquals("Recap", postedText())
+    }
+  }
+
+  @Test
+  fun recapRejectsLeaseRetiredAfterConnectionCheck() {
+    var current = true
+    ConversationReplyNotifier(context).syncRecap(leaseCurrent = { current }) { current = false }
+    assertEquals("Preview", postedText())
+  }
+
+  @Test
+  fun delayedDismissCancelsRacedRecapButNotItsReplacement() {
+    val notifier = ConversationReplyNotifier(context)
+    lateinit var dismiss: Intent
+    notifier.syncRecap {
+      val posted = notificationManager().activeNotifications.single()
+      dismiss = shadowOf(posted.notification.deleteIntent).savedIntent
+      notificationManager().cancel(posted.tag, posted.id)
+    }
+    assertEquals("Recap", postedText())
+    notifier.claim(dismiss)
+    assertFalse(isPosted(target))
+    postAssistantReply(target.copy(runId = "new"), "New reply")
+    notifier.claim(dismiss)
+    assertEquals("New reply", postedText())
+  }
+
+  private suspend fun NodeRuntimeGatewayTestFixture.recap(
+    run: String,
+    text: String = "Tests passed",
+    sessionId: String = "v",
+    extra: String = "",
+    unread: Boolean = true,
+  ) {
+    val row = """{"key":"$markReadKey","sessionId":"$sessionId","lastRunId":"$run","status":"done","endedAt":20,"unread":$unread,"hiddenFromInvolvingMe":false,"activitySummary":{"state":"current","text":"$text","updatedAt":21}$extra}"""
+    val payload = """{"reason":"activity-summary","sessionKey":"$markReadKey","agentId":"main","session":$row}"""
+    requests.first { it.method == "connect" }.socket.send("""{"type":"event","event":"sessions.changed","payload":$payload}""")
+    awaitWire()
+  }
+
+  @Test
+  fun recapEditsOnlyLastMessageSilentlyAndKeepsActionsAndReadSync() =
+    withMarkReadGateway { gateway, state ->
+      state.unread = true
+      gateway.finishReply("first")
+      gateway.await { markReadActions().size == 1 }
+      gateway.finishReply("second")
+      gateway.await { postedText() == "second" }
+      val before = notificationManager().activeNotifications.single()
+      gateway.recap("first")
+      gateway.recap("second", sessionId = "other")
+      assertEquals("second", postedText())
+      gateway.recap("second", "Tests\\npassed\\u202e")
+      gateway.await { postedText() == "Tests passed" }
+      val after = notificationManager().activeNotifications.single()
+      assertEquals(before.tag, after.tag)
+      assertEquals(before.id, after.id)
+      val changed = after.notification
+      assertTrue(changed.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+      assertNotNull(changed.group)
+      assertEquals(0, changed.flags and Notification.FLAG_GROUP_SUMMARY)
+      assertEquals(Notification.GROUP_ALERT_SUMMARY, changed.groupAlertBehavior)
+      assertEquals(before.notification.actions.map { it.actionIntent }, changed.actions.map { it.actionIntent })
+      assertEquals(listOf("Reply", "Mark as read"), changed.actions.map { it.title.toString() })
+      assertTrue(changed.actions[0].remoteInputs.isNotEmpty())
+      assertEquals(before.notification.deleteIntent, changed.deleteIntent)
+      assertEquals(before.notification.contentIntent, changed.contentIntent)
+      assertRedacted(changed.publicVersion)
+      val messages = messagingStyle(changed).messages
+      assertEquals(listOf("first", "Tests passed"), messages.map { it.text.toString() })
+      assertEquals(messagingStyle(before.notification).messages.map { it.timestamp }, messages.map { it.timestamp })
+      gateway.recap("second", "Duplicate")
+      assertEquals("Tests passed", postedText())
+      gateway.finishReply("third")
+      gateway.await { postedText() == "third" }
+      assertEquals(listOf("first", "Tests passed", "third"), messagingStyle(notificationManager().activeNotifications.single().notification).messages.map { it.text.toString() })
+      gateway.recap("third", unread = false)
+      gateway.await { notificationManager().activeNotifications.isEmpty() }
+      gateway.recap("third")
+      assertTrue(notificationManager().activeNotifications.isEmpty())
+    }
+
+  @Test
+  fun recapCannotRestoreADismissedNotificationOrOverridePreferences() =
+    withMarkReadGateway { gateway, state ->
+      state.unread = true
+      gateway.finishReply("first")
+      gateway.await { markReadActions().size == 1 }
+      notificationManager().cancelAll()
+      gateway.recap("first")
+      assertTrue(notificationManager().activeNotifications.isEmpty())
+      gateway.finishReply("second")
+      gateway.await { markReadActions().size == 1 }
+      val runtime = gateway.runtime
+      val scope = requireNotNull(runtime.chatNotificationSettings.value).scope
+      runtime.updateChatNotificationPreferences(scope) { it.copy(mutedSessionKeys = setOf(markReadKey)) }
+      gateway.recap("second")
+      assertEquals("second", postedText())
+      runtime.updateChatNotificationPreferences(scope) { it.copy(mutedSessionKeys = emptySet(), compactPreviewsEnabled = false) }
+      gateway.finishReply("**third**")
+      gateway.await { postedText() == "**third**" }
+      gateway.recap("**third**")
+      assertEquals("**third**", postedText())
+      runtime.updateChatNotificationPreferences(scope) { it.copy(compactPreviewsEnabled = true) }
+      gateway.finishReply("fourth")
+      gateway.await { postedText() == "fourth" }
+      gateway.recap("fourth", extra = ""","isBackground":true""")
+      assertEquals("fourth", postedText())
+      gateway.finishReply("fifth")
+      gateway.await { postedText() == "fifth" }
+      val mark = shadowOf(markReadActions().single().actionIntent).savedIntent
+      val notifier = ConversationReplyNotifier(context)
+      val claimed = requireNotNull(notifier.claim(mark))
+      gateway.recap("fifth")
+      assertEquals("fifth", postedText())
+      assertEquals(NotificationMarkResult.Read, notifier.markRead(claimed))
+      gateway.recap("fifth")
+      assertTrue(notificationManager().activeNotifications.isEmpty())
     }
 
   @Test

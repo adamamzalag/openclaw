@@ -26,6 +26,7 @@ private const val BRIEF_SOURCE_MAX_CHARS = 32_000
 private const val FILLER_MAX_CHARS = 80
 
 private val whitespace = Regex("\\s+")
+private val summaryControls = Regex("[\\p{Cc}\\p{Z}\\p{Cf}&&[^\\u200C\\u200D]]+")
 private val htmlTag = Regex("<[^>]*>")
 private val rawUrl = Regex("https?://(?:[^\\s/@]+@)?(?:www\\.)?([^\\s/?#)]+?)(?:[/?#][^\\s)]*?)?(?=[.,;:!?]*(?:[\\s)]|$))", RegexOption.IGNORE_CASE)
 private val deepPath = Regex("(?<![\\w/.:~-])(?:~|\\.{1,2})?/?(?:[\\w.@+-]+/){3,}([\\w.@+-]+)")
@@ -66,6 +67,13 @@ internal object NotificationBriefFormatter {
     // The Gateway may only cut the reply short, which can hide a closing question.
     if (summary.isNotEmpty() && !original.startsWith(summary)) return summary.toBrief()
     return text.toBrief()
+  }
+
+  fun activityBrief(text: String): String? {
+    if (text.length > 900) return null
+    val plain = text.replace(summaryControls, " ").trim()
+    if (plain.none { it.isLetterOrDigit() }) return null
+    return plain.toBrief().takeIf { it.isNotBlank() }
   }
 
   private fun String.toBrief(): String {

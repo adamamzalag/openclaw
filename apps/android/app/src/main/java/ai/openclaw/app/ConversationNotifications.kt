@@ -31,6 +31,7 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.net.toUri
+import androidx.core.os.BundleCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -390,6 +391,7 @@ private data class ConversationHistory(
   val key: ConversationHistoryKey,
   val lines: List<NotificationLine>,
   val seen: List<String>,
+  val awaitingBrief: ChatNotificationSettings?,
 )
 
 internal class ConversationReplyNotifier(
@@ -404,6 +406,7 @@ internal class ConversationReplyNotifier(
     connection: NotificationConnection? = null,
     facts: NotificationSession? = null,
     arrival: Long? = null,
+    settings: ChatNotificationSettings? = null,
     isCurrent: () -> Boolean = { true },
   ): Boolean =
     synchronized(publicationLock) {
@@ -479,7 +482,13 @@ internal class ConversationReplyNotifier(
         )
         histories.remove(target.conversationDigest)
         histories[target.conversationDigest] =
-          ConversationHistory(publication, key, history, (prior?.seen.orEmpty() + target.runId).distinct().takeLast(32))
+          ConversationHistory(
+            publication,
+            key,
+            history,
+            (prior?.seen.orEmpty() + target.runId).distinct().takeLast(32),
+            settings?.takeIf { it.preferences.compactPreviewsEnabled && facts != null && facts.briefFor(runId) == null },
+          )
         if (histories.size > 64) histories.remove(histories.keys.first())
         true
       } catch (err: Throwable) {
@@ -509,9 +518,10 @@ internal class ConversationReplyNotifier(
     }
   }
 
-  fun syncRead(
+  fun syncSession(
     source: NotificationConnection,
     update: NotificationSession,
+    settings: () -> ChatNotificationSettings?,
     isCurrent: () -> Boolean,
   ) {
     val owner = update.owner
@@ -524,12 +534,67 @@ internal class ConversationReplyNotifier(
       val initial = publication.session ?: return
       val sameRun = !update.endsWithAnotherRun(publication.target.runId)
       if (sameRun && update.unread == true) publication.observedUnread = true
-      if (!update.isRead) return
+      if (!update.isRead) {
+        val policy = history.awaitingBrief ?: return
+        if (publication.connection !== source || publication.claimed || publication.retired || digest in repliesInFlight) return
+        if (settings() != policy || (update.worker && !policy.preferences.helperWorkerAlertsEnabled) ||
+          (update.startedAt != null && initial.startedAt != null && update.startedAt > initial.startedAt && update.lastRunId != publication.target.runId)
+        ) {
+          histories[digest] = history.copy(awaitingBrief = null)
+          return
+        }
+        val brief = update.briefFor(publication.target.runId) ?: return
+        histories[digest] = history.copy(awaitingBrief = null)
+        runCatching { upgradeBrief(history, brief) { isCurrent() && settings() == policy } }
+        return
+      }
       val advanced = update.lastReadAt != null && update.lastReadAt > (initial.lastReadAt ?: 0) && update.lastReadAt >= (initial.startedAt ?: 0)
       val readAfterReply = advanced && (sameRun || initial.lastRunId == publication.target.runId)
       val transitioned = sameRun && publication.observedUnread && update.lastReadAt == null && initial.lastReadAt == null
       if (readAfterReply || transitioned) cancel(owner, isCurrent)
     }
+  }
+
+  private fun upgradeBrief(
+    history: ConversationHistory,
+    text: String,
+    isCurrent: () -> Boolean,
+  ) {
+    val publication = history.publication
+    val target = publication.target
+    val digest = target.conversationDigest
+    val last = history.lines.last()
+    if (last.runId != target.runId || last.text == text) return
+    if (!canPostNotifications() || publicationGeneration(target, PendingIntent.FLAG_NO_CREATE) != publication.generation) return
+    val posted =
+      notificationManager()
+        .activeNotifications
+        .singleOrNull {
+          it.tag == target.notificationTag && it.id == conversationNotificationId
+        }?.notification ?: return
+    if (BundleCompat.getParcelable(posted.extras, extraPublicationGeneration, PendingIntent::class.java) != publication.generation) return
+    val builder = Notification.Builder.recoverBuilder(context, posted.clone())
+    val original = builder.style as? Notification.MessagingStyle ?: return
+    val messages = original.messages
+    if (messages.size != history.lines.size || messages.last().timestamp != last.timestamp) return
+    val style =
+      Notification
+        .MessagingStyle(original.user)
+        .setConversationTitle(original.conversationTitle)
+        .setGroupConversation(original.isGroupConversation)
+    messages.dropLast(1).forEach { style.addMessage(it) }
+    style.addMessage(text, last.timestamp, messages.last().senderPerson)
+    val updated =
+      builder
+        .setOnlyAlertOnce(true)
+        .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        .setStyle(style)
+        .setContentText(text)
+        .build()
+    updated.extras.putCharSequence(Notification.EXTRA_TEXT, text)
+    if (!isCurrent() || publication.connection?.lease?.isCurrent() != true) return
+    notificationManager().notify(target.notificationTag, conversationNotificationId, updated)
+    histories[digest] = history.copy(lines = history.lines.dropLast(1) + last.copy(text = text), awaitingBrief = null)
   }
 
   fun beginReply(target: ConversationNotificationTarget) {
@@ -678,6 +743,7 @@ internal class ConversationReplyNotifier(
           dismissedRuns[dismissed.key] = runs
           if (dismissedRuns.size > 64) dismissedRuns.remove(dismissedRuns.keys.first())
         }
+        notificationManager().cancel(target.notificationTag, conversationNotificationId)
         return null
       }
       if (publication.retired) {

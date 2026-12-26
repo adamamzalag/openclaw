@@ -122,5 +122,16 @@ class NotificationBriefFormatterTest {
     assertEquals(brief(ask), NotificationBriefFormatter.format(ask, "  "))
   }
 
+  @Test
+  fun activityRecapIsBoundedPlainText() {
+    assertEquals("Report ready", NotificationBriefFormatter.activityBrief("**Report**\u0000\t\u202Eready"))
+    assertEquals(null, NotificationBriefFormatter.activityBrief(" \r\n\u200F\u0000 "))
+    assertEquals(null, NotificationBriefFormatter.activityBrief("x".repeat(901)))
+    val brief = requireNotNull(NotificationBriefFormatter.activityBrief("x".repeat(198) + "😀" + "x".repeat(70)))
+    assertTrue(brief.length <= 200)
+    assertTrue(brief.endsWith("…"))
+    assertFalse(brief.any { it.isSurrogate() })
+  }
+
   private fun brief(text: String) = NotificationBriefFormatter.format(text)
 }
