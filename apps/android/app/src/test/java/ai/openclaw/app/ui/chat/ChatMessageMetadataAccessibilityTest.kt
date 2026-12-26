@@ -3,7 +3,6 @@ package ai.openclaw.app.ui.chat
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import android.widget.Magnifier
-import androidx.activity.ComponentDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -18,6 +17,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -39,7 +39,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
-import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w1000dp-h1000dp-mdpi")
@@ -162,13 +161,15 @@ class ChatMessageMetadataAccessibilityTest {
     assertTrue("Native selection handles should appear", composeRule.onAllNodes(isPopup()).fetchSemanticsNodes().isNotEmpty())
     composeRule.onNodeWithContentDescription("Message actions").performClick()
     composeRule.onNodeWithText("Select raw text").assertIsDisplayed()
-    composeRule.onNodeWithText("Copy as markdown").assertIsDisplayed()
-    composeRule.onNodeWithText("Message info").performClick()
+    composeRule.onNodeWithText("Copy").assertIsDisplayed()
+    composeRule.onNodeWithText("Copy as markdown").assertDoesNotExist()
+    composeRule.onNode(hasAnyAncestor(isDialog()) and hasText("Message info")).performClick()
+    composeRule.onNode(isDialog()).assertDoesNotExist()
     composeRule.onNodeWithText("Model: earlier-model").assertIsDisplayed()
   }
 
   @Test
-  fun timestampAnnouncesSheetStateAcrossOpeningDismissalAndReopening() {
+  fun timestampAnnouncesInlineStateAcrossOpeningCollapseAndReopening() {
     composeRule.setContent {
       ClawDesignTheme {
         ChatMessageTimestamp(1_789_776_060_000, listOf("Model" to "example-model"))
@@ -184,9 +185,9 @@ class ChatMessageMetadataAccessibilityTest {
     timestamp.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Expanded")))
     composeRule.onNodeWithText("Model: example-model").assertIsDisplayed()
 
-    composeRule.runOnIdle {
-      (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
-    }
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+    composeRule.onNodeWithText("ⓘ").assertDoesNotExist()
+    timestamp.performClick()
     composeRule.waitForIdle()
     timestamp.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, nativeString("Collapsed")))
     composeRule.onNodeWithText("Model: example-model").assertDoesNotExist()
@@ -198,7 +199,7 @@ class ChatMessageMetadataAccessibilityTest {
   }
 
   @Test
-  fun removingMetadataRetiresSheetStateAndRestoringMetadataStartsCollapsed() {
+  fun removingMetadataRetiresInlineStateAndRestoringMetadataStartsCollapsed() {
     val metadata = mutableStateOf(listOf("Model" to "example-model"))
     composeRule.setContent {
       ClawDesignTheme {

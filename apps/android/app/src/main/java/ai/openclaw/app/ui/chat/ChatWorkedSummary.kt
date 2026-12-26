@@ -135,7 +135,7 @@ internal fun prepareCompletedWorkSpans(
       }
     }
 
-  fun hasMedia(message: ChatMessage) = message.content.any { it.toolActivity == null && it.type != "text" }
+  fun hasMedia(message: ChatMessage) = message.content.any { it.toolActivity == null && it.type != "text" && it.type != "reply" }
 
   fun hasReplyContent(message: ChatMessage) = hasMedia(message) || message.content.any { it.type == "text" && !it.text.isNullOrBlank() }
 

@@ -1,6 +1,5 @@
 package ai.openclaw.app.ui.chat
 
-import ai.openclaw.app.R
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatReplyTarget
 import ai.openclaw.app.chat.chatReplyPreview
@@ -22,7 +21,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,9 +55,9 @@ private fun ChatMessage.asReplyTarget(agentName: String?): ChatReplyTarget {
 @Composable
 private fun replyLabel(target: ChatReplyTarget): String =
   if (target.unavailable || target.author.isNullOrBlank()) {
-    stringResource(R.string.chat_reply_unavailable)
+    nativeString("Original message unavailable")
   } else {
-    stringResource(R.string.chat_reply_label, target.author, target.preview?.takeIf(String::isNotBlank) ?: nativeString("Attachment"))
+    nativeString("Replying to \$author · \$preview", target.author, target.preview?.takeIf(String::isNotBlank) ?: nativeString("Attachment"))
   }
 
 @Composable
@@ -76,7 +74,7 @@ internal fun ChatReplyBanner(
     ) {
       ClawIcon(ClawIcons.Reply, contentDescription = null, size = 16.dp, tint = colors.captionColorOn(colors.surfaceRaised))
       Text(replyLabel(target), Modifier.weight(1f), style = ClawTheme.type.caption, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      ClawIconButton(ClawIcons.Close, stringResource(R.string.chat_reply_cancel), onDismiss)
+      ClawIconButton(ClawIcons.Close, nativeString("Cancel reply"), onDismiss)
     }
   }
 }
@@ -92,7 +90,7 @@ internal fun ChatReplyHeader(
     if (onOpen == null) {
       Modifier
     } else {
-      Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_reply_open), onClick = onOpen)
+      Modifier.clickable(role = Role.Button, onClickLabel = nativeString("Go to original message"), onClick = onOpen)
     }
   Row(
     modifier = action.heightIn(min = 32.dp),

@@ -542,6 +542,26 @@ class ChatControllerOutboxTest {
     }
 
   @Test
+  fun selectedReplySendsTheExactPassageAlongsideTheSourceId() =
+    outboxTest {
+      val chat = controller()
+      chat.load("main")
+      advanceUntilIdle()
+      val original = "Intro ".repeat(400) + "Selected text\n  indented line\n" + "x".repeat(600)
+      val passage = original.substringAfter("Intro ".repeat(400))
+      val selected = ChatReplyTarget.forMessage("source", "Alex", passage, selected = true)
+      val restored = StoredChatInput.decode(StoredChatInput("My reply", selected).encode())
+      assertTrue(chat.sendMessageAwaitAcceptance(restored.text, "off", emptyList(), reply = restored.reply))
+      assertTrue(chat.sendMessageAwaitAcceptance("Whole reply", "off", emptyList(), reply = ChatReplyTarget.forMessage("source", "Alex", original)))
+      gateway.online = true
+      chat.handleGatewayEvent("health", null)
+      advanceUntilIdle()
+      assertEquals(listOf("source", "source"), gateway.sentReplyIds)
+      val quoted = passage.take(500).lineSequence().joinToString("\n") { "> $it" }
+      assertEquals(listOf("$quoted\n\nMy reply", "Whole reply"), gateway.sentMessages)
+    }
+
+  @Test
   fun historyDecodesUserAndAssistantReferencesWithoutExposingUnavailableMessages() =
     outboxTest {
       gateway.historyMessagesJson =

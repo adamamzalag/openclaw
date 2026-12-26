@@ -110,6 +110,16 @@ class ChatReplySurfaceTest {
   }
 
   @Test
+  fun latencyUsesOnlyMatchingCompletedRunTimes() {
+    val prompt = ChatMessage("u", "user", emptyList(), 100L, runId = "turn")
+    val answer = ChatMessage("a", "assistant", emptyList(), 550L, runId = "turn")
+    val history = listOf(prompt, answer, answer.copy(timestampMs = 999L, runId = "other"))
+    assertTrue(chatRunDurations(history, "turn").isEmpty())
+    assertEquals(mapOf("turn" to 450L), chatRunDurations(history, null))
+    assertEquals(listOf("Latency" to "450ms"), chatMessageMetadata(answer, 450L))
+  }
+
+  @Test
   fun selectedMarkdownPreservesFormattingAndActionsRespectViewerAndMetadata() {
     val passage =
       buildAnnotatedString {

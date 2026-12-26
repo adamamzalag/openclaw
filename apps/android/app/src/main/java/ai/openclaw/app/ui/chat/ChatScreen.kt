@@ -49,7 +49,6 @@ import ai.openclaw.app.chat.SessionBranch
 import ai.openclaw.app.chat.StoredChatInput
 import ai.openclaw.app.chat.VoiceNoteRecorderState
 import ai.openclaw.app.chat.chatOutboxQueueFailureText
-import ai.openclaw.app.chat.chatReplyPreview
 import ai.openclaw.app.chat.desktopHandoffQuestion
 import ai.openclaw.app.chat.isSessionRunActive
 import ai.openclaw.app.chat.isTranscriptOnlyOpenClawAssistant
@@ -2327,6 +2326,7 @@ private fun ChatMessageList(
       highlightedSource = null
     }
   }
+  val runDurations = remember(messages, activeRunId) { chatRunDurations(messages, activeRunId) }
   val latestReplyIndex =
     remember(timeline.items, historyPaging.hasNewer) {
       if (historyPaging.hasNewer) {
@@ -2375,7 +2375,7 @@ private fun ChatMessageList(
             }
           val browserInset = if (browser == null || measuredDockInset == 0.dp) 0.dp else measuredDockInset + ChatDockClearance
           val dockInset = if (browser == null) measuredDockInset else 0.dp
-          val bottomPadding = if (dockInset > 0.dp) dockInset + ChatDockClearance + 8.dp else 12.dp
+          val bottomPadding = if (dockInset > 0.dp) dockInset + ChatDockClearance else 3.dp
           ChatBrowserLayout(
             browser = { height -> if (browser != null) Box(Modifier.padding(horizontal = 20.dp)) { browser(height) } },
             modifier = Modifier.fillMaxSize().padding(bottom = browserInset),
@@ -2395,7 +2395,7 @@ private fun ChatMessageList(
                   .onGloballyPositioned(readerScroll.navigation.anchors::viewportPlaced),
               state = readerScroll.listState,
               reverseLayout = true,
-              contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, bottom = bottomPadding),
+              contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = bottomPadding),
             ) {
               if (historyPaging.hasNewer) {
                 item(key = "history-newer") {
@@ -2442,7 +2442,7 @@ private fun ChatMessageList(
                             onOpenReply = {
                               val source = reply?.rowIndex
                               if (source == null) {
-                                Toast.makeText(replyContext, R.string.chat_reply_unavailable, Toast.LENGTH_SHORT).show()
+                                Toast.makeText(replyContext, nativeString("Original message unavailable"), Toast.LENGTH_SHORT).show()
                               } else {
                                 readerScroll.navigation.launch(replyScope) {
                                   val indexOffset = if (historyPaging.hasNewer) 1 else 0
@@ -2460,7 +2460,7 @@ private fun ChatMessageList(
                             live = false,
                             content = visibleContent(item.message).filter { it.toolActivity == null },
                             timestampMs = item.message.timestampMs,
-                            metadata = chatMessageMetadata(item.message),
+                            metadata = chatMessageMetadata(item.message, runDurations[item.message.runId]),
                             reactions = messageReactions[item.message.entryId].orEmpty(),
                             reactionViewerId = reactionViewerId,
                             onReact = onReact,
@@ -2505,7 +2505,7 @@ private fun ChatMessageList(
                               ChatBubbleContainer(
                                 user = false,
                                 speaker = label,
-                                messageActions = { modifier, body -> ChatMessageActionHost(answer, { onReplyMessage(ChatReplyTarget(null, label, chatReplyPreview(it))) }, modifier, content = body) },
+                                messageActions = { modifier, body -> ChatMessageActionHost(answer, { onReplyMessage(ChatReplyTarget.forMessage(null, label, it)) }, modifier, content = body) },
                               ) {
                                 Text(label, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
                                 ChatMarkdown(text = answer, textColor = ClawTheme.colors.text, bodyStyle = ClawTheme.type.reading)
@@ -2925,11 +2925,16 @@ internal fun ChatBubble(
   val messageText = chatMessagePlainText(displayableContent)
   // Copy, Select text, Share and Reply act on what the bubble shows, transcript included.
   val actionText = listOfNotNull(messageText.takeIf(String::isNotBlank), transcript).joinToString("\n\n")
-  val reply: (String) -> Unit = { passage ->
+
+  fun replyTo(
+    passage: String,
+    selected: Boolean,
+  ) {
     val author = if (normalizedRole == "assistant") agentName ?: speaker else speaker
     val id = entryId?.takeIf(String::isNotBlank)
-    onReplyMessage(if (hideReplyPreview) ChatReplyTarget(id, unavailable = true) else ChatReplyTarget(id, chatReplyPreview(author), chatReplyPreview(passage)))
+    onReplyMessage(if (hideReplyPreview) ChatReplyTarget(id, unavailable = true) else ChatReplyTarget.forMessage(id, author, passage, selected))
   }
+  val reply: (String) -> Unit = { replyTo(it, selected = false) }
   val selectableProse = normalizedRole == "assistant" && !live && actionText.isNotBlank()
   val reactionMessageId = entryId?.takeIf { !live && (isUser || normalizedRole == "assistant") }
   val canReact = reactionMessageId != null && onReact != null
@@ -3031,7 +3036,7 @@ internal fun ChatBubble(
                 CompositionLocalProvider(LocalChatCodeReaderHandoff provides codeReaders.takeIf { partIndex == firstTextIndex }) {
                   SelectableChatProse(
                     enabled = selectableProse,
-                    onReply = reply,
+                    onReply = { replyTo(it, selected = true) },
                     onRead = messageId?.let { id -> { passage -> onToggleListen(id, passage) } },
                   ) {
                     ChatMarkdown(

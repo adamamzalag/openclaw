@@ -302,7 +302,7 @@ private fun buildTranscriptTimeline(
       val knownRunIds = tools.mapNotNull { it.runId }.toSet()
       val unresolvedTools = tools.any { it.pending || it.activity.requiresReply }
       val lastFailure = tools.maxOfOrNull { it.lastFailureMessageIndex } ?: -1
-      val hasVisibleContent = message.content.any { it.toolActivity == null }
+      val hasVisibleContent = message.content.any { it.toolActivity == null && it.type != "reply" }
       // Empty or consumed result envelopes must not erase a pending turn boundary.
       if (tools.isEmpty() && !hasVisibleContent && message.transcriptMarker == null) return@forEachIndexed
       val key = message.entryId ?: message.idempotencyKey ?: message.id

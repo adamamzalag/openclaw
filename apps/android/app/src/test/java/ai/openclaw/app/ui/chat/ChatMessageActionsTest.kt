@@ -24,6 +24,14 @@ class ChatMessageActionsTest {
   }
 
   @Test
+  fun idlessAndSelectedQuotesRespectTheSameUnicodeSafeLimit() {
+    val prefix = "a".repeat(499)
+    val body = prefix + "😀more"
+    assertEquals("> $prefix\n\n", ChatReplyTarget.forMessage(null, "Alex", body).fallbackQuote())
+    assertEquals("> $prefix\n\n", ChatReplyTarget.forMessage("id", "Alex", body, selected = true).fallbackQuote())
+  }
+
+  @Test
   fun copyAndReplyPreserveWhitespaceSensitiveContent() {
     val text = "    indented code\nnext line  "
     val content = listOf(ChatMessageContent(type = "text", text = text))

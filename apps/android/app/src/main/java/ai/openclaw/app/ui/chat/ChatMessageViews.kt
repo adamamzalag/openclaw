@@ -124,7 +124,7 @@ internal fun ChatBubbleContainer(
       if (separateContent) {
         Column(
           horizontalAlignment = if (user) Alignment.End else Alignment.Start,
-          verticalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(if (user) 8.dp else 4.dp),
           content = content,
         )
       } else {
@@ -165,7 +165,7 @@ internal fun ChatMessageTextSurface(
             horizontal = chatMessageTextInset(user || assistantAnswer),
             vertical =
               if (assistantAnswer) {
-                12.dp
+                6.dp
               } else if (user) {
                 8.dp
               } else {

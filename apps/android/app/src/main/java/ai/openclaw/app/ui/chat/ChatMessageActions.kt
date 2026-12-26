@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.contextmenu.builder.item
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
@@ -59,7 +60,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -83,6 +83,12 @@ internal fun chatMessagePlainText(content: List<ChatMessageContent>): String =
     .mapNotNull(ChatMessageContent::text)
     .filter(String::isNotBlank)
     .joinToString("\n\n")
+
+private enum class SelectionAction {
+  Reply,
+  CopyMarkdown,
+  ReadAloud,
+}
 
 private val LocalChatMessageMenu = staticCompositionLocalOf<(() -> Unit)?> { null }
 
@@ -115,8 +121,8 @@ internal fun SelectableChatProse(
   val selection = rememberSelectionState()
   val context = LocalContext.current
   val reply = nativeString("Reply")
-  val copyMarkdown = stringResource(R.string.chat_copy_markdown)
-  val readAloud = stringResource(R.string.chat_read_aloud)
+  val copyMarkdown = nativeString("Copy as markdown")
+  val readAloud = nativeString("Read aloud")
   SelectionContainer(
     selection,
     modifier =
@@ -124,18 +130,18 @@ internal fun SelectableChatProse(
         val selected = selection.selectedTexts
         val text = selected.joinToString("\n") { it.text }
         if (text.isNotBlank()) {
-          item(key = R.string.chat_reply_label, label = reply) {
+          item(key = SelectionAction.Reply, label = reply) {
             close()
             selection.clear()
             onReply(text)
           }
-          item(key = R.string.chat_copy_markdown, label = copyMarkdown) {
+          item(key = SelectionAction.CopyMarkdown, label = copyMarkdown) {
             copyChatText(context, selected.joinToString("\n") { it.selectedMarkdown() })
             close()
             selection.clear()
           }
           if (onRead != null) {
-            item(key = R.string.chat_read_aloud, label = readAloud) {
+            item(key = SelectionAction.ReadAloud, label = readAloud) {
               close()
               selection.clear()
               onRead(text)
@@ -181,7 +187,7 @@ internal fun ChatAssistantFooter(
         Modifier
       } else {
         Modifier
-          .heightIn(min = 48.dp)
+          .sizeIn(minWidth = 48.dp, minHeight = if (showInlineActions || hasChatMessageInfo(timestampMs, metadata)) 48.dp else 24.dp)
           .clickable(role = Role.Button, onClickLabel = menuLabel, onClick = menu)
           .semantics { contentDescription = menuLabel }
       }
@@ -196,7 +202,7 @@ internal fun ChatAssistantFooter(
       )
       if (menu != null) ClawIcon(ClawIcons.MoreHorizontal, contentDescription = null, size = 16.dp, tint = tint)
     }
-    if (timestampMs != null) {
+    if (hasChatMessageInfo(timestampMs, metadata)) {
       Box(Modifier.padding(horizontal = 5.dp).size(2.dp).background(tint, CircleShape))
       ChatMessageTimestamp(timestampMs, metadata, relative = true, alwaysInteractive = true)
     }
@@ -244,13 +250,13 @@ internal fun ChatMessageActionHost(
   val launchSheet = rememberChatSheetLauncher()
   var actionsOpen by remember { mutableStateOf(false) }
   var selectText by remember { mutableStateOf(false) }
-  var showInfo by remember(infoTimestamp, infoMetadata) { mutableStateOf(false) }
+  val infoExpanded = remember(infoTimestamp, infoMetadata) { mutableStateOf(false) }
   val openActions = { launchSheet { actionsOpen = true } }
-  val selectLabel = if (selectableProse) stringResource(R.string.chat_select_raw) else nativeString("Select text")
+  val selectLabel = if (selectableProse) nativeString("Select raw text") else nativeString("Select text")
   val messageActions =
     buildList {
       if (hasChatMessageInfo(infoTimestamp, infoMetadata)) {
-        add(ClawSheetAction(stringResource(R.string.chat_message_info), ClawIcons.History) { showInfo = true })
+        add(ClawSheetAction(nativeString("Message info"), ClawIcons.History) { infoExpanded.value = !infoExpanded.value })
       }
       onAddReaction?.let { add(ClawSheetAction(nativeString("Add reaction"), ClawIcons.Smile, onAction = it)) }
       if (text.isBlank()) return@buildList
@@ -264,7 +270,6 @@ internal fun ChatMessageActionHost(
         )
       }
       add(ClawSheetAction(nativeString("Copy"), ClawIcons.Copy) { copyChatText(context, text) })
-      if (selectableProse) add(ClawSheetAction(stringResource(R.string.chat_copy_markdown), ClawIcons.Copy) { copyChatText(context, text) })
       add(ClawSheetAction(selectLabel, ClawIcons.SelectText) { selectText = true })
       add(ClawSheetAction(nativeString("Share"), ClawIcons.Share) { shareChatMessage(context, text) })
       add(ClawSheetAction(nativeString("Reply"), ClawIcons.Reply) { onReply(text) })
@@ -295,7 +300,13 @@ internal fun ChatMessageActionHost(
             }
         }.then(menuGesture),
   ) {
-    CompositionLocalProvider(LocalChatMessageMenu provides openActions) { content() }
+    val info = infoExpanded.takeIf { hasChatMessageInfo(infoTimestamp, infoMetadata) }
+    CompositionLocalProvider(LocalChatMessageMenu provides openActions, LocalChatInfoExpanded provides info) {
+      Column {
+        content()
+        if (infoExpanded.value) ChatMessageInfoRow(infoTimestamp, infoMetadata)
+      }
+    }
     if (actionsOpen) {
       ClawActionSheet(
         controller = rememberOpenChatSheet { actionsOpen = false },
@@ -319,7 +330,6 @@ internal fun ChatMessageActionHost(
     }
   }
 
-  if (showInfo) ChatMessageInfoSheet(infoTimestamp, infoMetadata) { showInfo = false }
   if (selectText) {
     ChatTextReaderDialog(
       text = text,

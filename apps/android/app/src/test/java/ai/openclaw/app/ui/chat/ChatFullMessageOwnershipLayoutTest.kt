@@ -615,8 +615,8 @@ class ChatFullMessageOwnershipLayoutTest {
     gateway.historyMessagesOverride =
       Json.parseToJsonElement(
         """[
-        {"role":"user","content":"Summarize the garden plan.","timestamp":1789776000000,"__openclaw":{"id":"metadata-user"}},
-        {"role":"assistant","content":"Plant herbs in the sunny bed and keep the shaded corner for leafy greens.","timestamp":1789776060000,"model":"example/garden-model","usage":{"input":1200,"output":240,"cacheRead":800,"cacheWrite":120,"cost":{"total":0.012}},"__openclaw":{"id":"metadata-answer"}}
+        {"role":"user","content":"Summarize the garden plan.","timestamp":1789776000000,"__openclaw":{"id":"metadata-user","runId":"garden"}},
+        {"role":"assistant","content":"Plant herbs in the sunny bed and keep the shaded corner for leafy greens.","timestamp":1789776060000,"model":"example/garden-model","usage":{"input":1200,"output":240,"cacheRead":800,"cacheWrite":120,"cost":{"total":0.012}},"__openclaw":{"id":"metadata-answer","runId":"garden"}}
       ]""",
       ) as JsonArray
     composeRule.runOnIdle { model.refreshChat() }
@@ -633,13 +633,15 @@ class ChatFullMessageOwnershipLayoutTest {
     composeRule.waitForIdle()
     composeRule.onNodeWithText("Input tokens: 1.2k").assertDoesNotExist()
     captureMessageMetadata("closed")
-    val timestamp = composeRule.onNode(hasContentDescription("Message information for", substring = true) and hasClickAction())
+    val timestamp = composeRule.onNode(hasContentDescription("Message information for", substring = true) and hasClickAction() and hasAnyAncestor(hasContentDescription("OpenClaw")))
     timestamp.assertIsDisplayed().performClick()
-    listOf("Input tokens: 1.2k", "Output tokens: 240", "Cache read: 800", "Cache write: 120", "Est. cost: $0.012", "Model: garden-model").forEach {
+    listOf("Input tokens: 1.2k", "Output tokens: 240", "Cache read: 800", "Cache write: 120", "Est. cost: $0.012", "Model: garden-model", "Latency: 1m").forEach {
       composeRule.onNodeWithText(it).assertIsDisplayed()
     }
+    composeRule.onNode(isDialog()).assertDoesNotExist()
     captureMessageMetadata("opened")
-    composeRule.onNodeWithText("Done").performClick()
+    timestamp.performClick()
+    composeRule.onNodeWithText("Input tokens: 1.2k").assertDoesNotExist()
     composeRule.onNode(isDialog()).assertDoesNotExist()
     // The metadata action must not replace the bubble's existing long-press actions.
     composeRule
@@ -651,7 +653,7 @@ class ChatFullMessageOwnershipLayoutTest {
 
   private fun captureMessageMetadata(state: String) {
     val directory = System.getenv("OPENCLAW_MESSAGE_METADATA_CAPTURE_DIR") ?: return
-    val node = if (state == "opened") composeRule.onNode(isDialog()) else composeRule.onRoot()
+    val node = composeRule.onRoot()
     val image = node.captureToImage().asAndroidBitmap()
     assertTrue(image.width > 0 && image.height > 0)
     val output = File(directory).apply { mkdirs() }.resolve("message-metadata-$state.png")

@@ -4002,7 +4002,7 @@ class ChatController internal constructor(
         outboxScope = sendCacheScope,
         rename = rename,
         sessionKey = normalizeRequestedSessionKey(sessionKey),
-        text = StoredChatInput(text, reply?.takeIf { it.sourceId != null }).encode(),
+        text = StoredChatInput(text, reply?.takeIf { it.sourceId != null }?.copy(quoteSelection = false)).encode(),
         thinkingLevel = thinking,
         attachments = attachments,
         canPublishUi = ::ownsCapturedUi,
@@ -11100,10 +11100,25 @@ internal data class ChatReplyTarget(
   val author: String? = null,
   val preview: String? = null,
   val unavailable: Boolean = false,
+  val quoteSelection: Boolean = false,
 ) {
+  companion object {
+    private const val QUOTE_LIMIT = 500
+
+    fun forMessage(
+      sourceId: String?,
+      author: String,
+      passage: String,
+      selected: Boolean = false,
+    ): ChatReplyTarget {
+      val preview = if (selected || sourceId == null) passage.takeUtf16Safe(QUOTE_LIMIT) else chatReplyPreview(passage)
+      return ChatReplyTarget(sourceId, chatReplyPreview(author), preview, quoteSelection = selected)
+    }
+  }
+
   fun fallbackQuote(): String? =
-    if (sourceId == null && !preview.isNullOrBlank()) {
-      preview.lineSequence().joinToString("\n", postfix = "\n\n") { if (it.isEmpty()) ">" else "> $it" }
+    if (!unavailable && (sourceId == null || quoteSelection) && !preview.isNullOrBlank()) {
+      preview.takeUtf16Safe(QUOTE_LIMIT).lineSequence().joinToString("\n", postfix = "\n\n") { if (it.isEmpty()) ">" else "> $it" }
     } else {
       null
     }
