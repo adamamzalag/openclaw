@@ -450,6 +450,8 @@ internal val defaultChatThinkingLevelSelection =
 internal data class ChatActiveRunPresentation(
   val count: Int = 0,
   val runId: String? = null,
+  /** The only live run. Null when several runs, or one without an id, leave no single run that Stop could name. */
+  val exactRunId: String? = null,
   val clockKey: String? = null,
   val outputTokens: Long? = null,
 )

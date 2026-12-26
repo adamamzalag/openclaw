@@ -113,8 +113,8 @@ internal fun ChatWorkersInspectorSheet(
   }
   val pending = pendingStop
   if (pending != null) {
-    val target = workers.all.firstOrNull { it.key == pending.workerKey && it.stopRunId == pending.runId }
-    // The question names one run. Once that run ends there is nothing left to confirm.
+    val target = workers.all.firstOrNull { it.key == pending.workerKey && it.stopRunId == pending.runId && canStop(it) }
+    // The question names one run. Once that run ends, or may not be stopped any more, there is nothing left to confirm.
     LaunchedEffect(pending, target == null, controller.isOpen) {
       if (target == null || !controller.isOpen) pendingStop = null
     }
@@ -124,7 +124,8 @@ internal fun ChatWorkersInspectorSheet(
         confirmLabel = nativeString("Stop"),
         onConfirm = {
           pendingStop = null
-          onStop(target, pending.runId)
+          // Permission can end between this frame and the tap.
+          if (canStop(target)) onStop(target, pending.runId)
         },
         onDismiss = { pendingStop = null },
         text = { Text(nativeString("“\$title” stops where it is. This chat and its other workers keep going.", pending.title)) },

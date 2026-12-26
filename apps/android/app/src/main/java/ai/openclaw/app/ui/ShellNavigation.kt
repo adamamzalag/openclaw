@@ -23,7 +23,11 @@ internal data class ChatDestination(
   private val bareKey: String
     get() = if (resolveAgentIdFromMainSessionKey(sessionKey) == null) sessionKey else sessionKey.split(":", limit = 3).last()
 
-  fun isSameChatAs(other: ChatDestination): Boolean = gatewayId == other.gatewayId && bareKey == other.bareKey && (owner == other.owner || owner == null || other.owner == null)
+  /** The same bare key names a different chat for every agent, so an unknown agent matches nothing. */
+  fun isSameChatAs(other: ChatDestination): Boolean = gatewayId == other.gatewayId && bareKey == other.bareKey && owner != null && owner == other.owner
+
+  /** Whether switching to this chat from [current] is sure to open it: same Gateway, known agent. */
+  fun isReachableFrom(current: ChatDestination): Boolean = gatewayId == current.gatewayId && owner != null
 }
 
 /** The chat a linked thread was opened from. */
@@ -123,10 +127,18 @@ internal class ShellNavigation(
     if ((linkedChat ?: deepLinkedChat)?.isSameChatAs(current) == false) clearChatOrigins()
   }
 
-  /** Takes the origin of the visible linked thread; null leaves Back to the tabs. */
-  fun popChatOrigin(): ChatOrigin? {
-    if (activeTab != Tab.Chat) return null
+  /**
+   * Takes the origin of the visible linked thread; null leaves Back to the tabs. [current] is the chat open at this
+   * moment: history that does not belong to it is dropped, and nothing is taken while it is unknown.
+   */
+  fun popChatOrigin(current: ChatDestination?): ChatOrigin? {
+    if (activeTab != Tab.Chat || current == null) return null
+    retainChatOrigins(current)
     val origin = chatOrigins.lastOrNull() ?: return null
+    if (!origin.chat.isReachableFrom(current)) {
+      clearChatOrigins()
+      return null
+    }
     chatOrigins = chatOrigins.dropLast(1)
     linkedChat = origin.chat.takeIf { chatOrigins.isNotEmpty() }
     return origin

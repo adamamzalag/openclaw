@@ -3,6 +3,9 @@ package ai.openclaw.app.chat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.UUID
 
 internal const val PROGRESS_CARD_REFRESH_METHOD = "progressCard.refresh"
@@ -15,6 +18,7 @@ internal enum class ChatProgressRefreshPhase { Pending, Updated, Failed, TimedOu
 
 internal data class ChatProgressRefresh(
   val idempotencyKey: String,
+  /** The card on screen when asking; the Gateway's receipt replaces it with the card it really started from. */
   val baselineRevision: Int,
   val phase: ChatProgressRefreshPhase = ChatProgressRefreshPhase.Pending,
   /** The Gateway took the request; only then can a newer card be its result. */
@@ -23,6 +27,16 @@ internal data class ChatProgressRefresh(
   /** The Gateway closed this request for good, so a retry must be a new one. */
   val terminal: Boolean = false,
 )
+
+/** The card revision the Gateway started from. Only a later one can be the refreshed card. */
+internal fun parseProgressCardRefreshBaseline(element: JsonElement): Int =
+  ((element as? JsonObject)?.get("revision") as? JsonPrimitive)
+    ?.takeUnless { it.isString }
+    ?.content
+    ?.toLongOrNull()
+    ?.takeIf { it in 1..Int.MAX_VALUE }
+    ?.toInt()
+    ?: error("Invalid progressCard.refresh response")
 
 /** Each chat's own refresh. A late answer can only change the chat and the request it belongs to. */
 internal class ChatProgressRefreshTracker(
@@ -54,7 +68,8 @@ internal class ChatProgressRefreshTracker(
   fun accepted(
     owner: ChatComposerOwner,
     idempotencyKey: String,
-  ) = update(owner, idempotencyKey) { it.copy(accepted = true).settled() }
+    baselineRevision: Int,
+  ) = update(owner, idempotencyKey) { it.copy(accepted = true, baselineRevision = baselineRevision).settled() }
 
   @Synchronized
   fun cardLoaded(

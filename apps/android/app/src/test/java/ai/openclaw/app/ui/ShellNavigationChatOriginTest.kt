@@ -21,6 +21,8 @@ class ShellNavigationChatOriginTest {
     to: String,
   ) = openLinkedChat(origin(from), chat(to))
 
+  private fun ShellNavigation.backFrom(open: String) = popChatOrigin(chat(open))
+
   @Test
   fun backUnwindsNestedThreadsBeforeLeavingChat() {
     val nav = chatNavigation()
@@ -29,11 +31,11 @@ class ShellNavigationChatOriginTest {
     nav.open("b", "c")
     nav.retainChatOrigins(chat("c"))
     assertEquals(origin("b"), nav.chatOrigin)
-    assertEquals(origin("b"), nav.popChatOrigin())
+    assertEquals(origin("b"), nav.backFrom("c"))
     nav.retainChatOrigins(chat("b"))
-    assertEquals(origin("a"), nav.popChatOrigin())
+    assertEquals(origin("a"), nav.backFrom("b"))
     nav.retainChatOrigins(chat("a"))
-    assertNull(nav.popChatOrigin())
+    assertNull(nav.backFrom("a"))
     assertEquals(Tab.Chat, nav.activeTab)
     nav.back()
     assertEquals(Tab.Overview, nav.activeTab)
@@ -41,7 +43,7 @@ class ShellNavigationChatOriginTest {
 
   @Test
   fun anyOtherWayIntoAChatEndsTheHistory() {
-    for (other in listOf(chat("new"), chat("b", gateway = "other"), chat("b", agent = "work"))) {
+    for (other in listOf(chat("new"), chat("b", gateway = "other"), chat("b", agent = "work"), chat("b", agent = null))) {
       val nav = chatNavigation()
       nav.open("a", "b")
       nav.retainChatOrigins(other)
@@ -51,7 +53,35 @@ class ShellNavigationChatOriginTest {
     nav.open("a", "b")
     nav.selectTab(Tab.Overview)
     nav.selectTab(Tab.Chat)
-    assertNull(nav.popChatOrigin())
+    assertNull(nav.backFrom("b"))
+  }
+
+  @Test
+  fun backAfterAnAgentOnlySwitchDropsTheOtherAgentsHistory() {
+    for (agent in listOf("work", null)) {
+      val nav = chatNavigation()
+      nav.open("a", "b")
+      // Back can land before the shell has noticed the switch, so it has to check for itself.
+      assertNull("The same bare key is another agent's chat: $agent", nav.popChatOrigin(chat("b", agent = agent)))
+      assertNull(nav.chatOrigin)
+      assertNull("The history does not come back with the agent", nav.backFrom("b"))
+    }
+  }
+
+  @Test
+  fun backTakesNothingWhileTheOpenChatOrTheOriginIsUnknown() {
+    val nav = chatNavigation()
+    nav.open("a", "b")
+    assertNull(nav.popChatOrigin(null))
+    assertEquals("Not knowing yet costs no history", origin("a"), nav.chatOrigin)
+    assertEquals(origin("a"), nav.backFrom("b"))
+
+    for (target in listOf(chat("a", agent = null), chat("a", gateway = "other"))) {
+      val unreachable = chatNavigation()
+      unreachable.openLinkedChat(ChatOrigin(target, "Chat a"), chat("b"))
+      assertNull(target.toString(), unreachable.backFrom("b"))
+      assertNull(unreachable.chatOrigin)
+    }
   }
 
   @Test
@@ -61,7 +91,7 @@ class ShellNavigationChatOriginTest {
     nav.retainChatOrigins(chat("agent:main:b", agent = null))
     assertEquals(origin("a"), nav.chatOrigin)
     nav.openLinkedChat(ChatOrigin(chat("agent:main:b"), "Chat b"), chat("c"))
-    nav.popChatOrigin()
+    nav.backFrom("c")
     assertEquals("An alias of the open chat extends its own history", origin("a"), nav.chatOrigin)
   }
 
@@ -71,8 +101,8 @@ class ShellNavigationChatOriginTest {
     nav.open("a", "b")
     nav.open("b", "c")
     nav.open("c", "b")
-    assertEquals(origin("a"), nav.popChatOrigin())
-    assertNull(nav.popChatOrigin())
+    assertEquals(origin("a"), nav.backFrom("b"))
+    assertNull(nav.backFrom("a"))
 
     nav.open("a", "b")
     nav.open("b", "a")
@@ -94,8 +124,8 @@ class ShellNavigationChatOriginTest {
     val restored = ShellNavigation.Saver.restore(saved)!!
     restored.retainChatOrigins(chat("child"))
     restored.adoptChatParent(origin("parent"), chat("child"))
-    assertEquals(origin("parent"), restored.popChatOrigin())
-    assertNull(restored.popChatOrigin())
+    assertEquals(origin("parent"), restored.backFrom("child"))
+    assertNull(restored.backFrom("parent"))
   }
 
   @Test
@@ -121,8 +151,8 @@ class ShellNavigationChatOriginTest {
     val nav = chatNavigation()
     repeat(MAX_CHAT_ORIGINS + 5) { nav.open("t$it", "t${it + 1}") }
     var steps = 0
-    var last: ChatOrigin? = null
-    while (true) last = nav.popChatOrigin()?.also { steps++ } ?: break
+    var last = origin("t${MAX_CHAT_ORIGINS + 5}")
+    while (true) last = nav.popChatOrigin(last.chat)?.also { steps++ } ?: break
     assertEquals(MAX_CHAT_ORIGINS, steps)
     assertEquals(origin("t5"), last)
   }
@@ -132,10 +162,10 @@ class ShellNavigationChatOriginTest {
     val nav = chatNavigation()
     nav.open("a", "b")
     nav.openSettingsRoute(SettingsRoute.Gateway)
-    assertNull("Back belongs to Settings here", nav.popChatOrigin())
+    assertNull("Back belongs to Settings here", nav.backFrom("b"))
     nav.back()
     assertEquals(Tab.Chat, nav.activeTab)
-    assertEquals(origin("a"), nav.popChatOrigin())
+    assertEquals(origin("a"), nav.backFrom("b"))
   }
 
   @Test
@@ -147,8 +177,8 @@ class ShellNavigationChatOriginTest {
     val saved = with(ShellNavigation.Saver) { saveAnything.save(nav) }!!
     val restored = ShellNavigation.Saver.restore(saved)!!
     restored.retainChatOrigins(chat("c"))
-    assertEquals(origin("b"), restored.popChatOrigin())
-    assertEquals(origin("a"), restored.popChatOrigin())
+    assertEquals(origin("b"), restored.backFrom("c"))
+    assertEquals(origin("a"), restored.backFrom("b"))
 
     val damaged = ShellNavigation.Saver.restore((saved as List<*>).dropLast(1) + "not json")!!
     assertEquals(Tab.Chat, damaged.activeTab)

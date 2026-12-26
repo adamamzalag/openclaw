@@ -91,6 +91,16 @@ class ChatWorkersTest {
   }
 
   @Test
+  fun aNewerLiveRowThatNamesAnotherParentEvictsTheRosterRow() {
+    val listed = worker("one", status = "running", active = true, runIds = listOf("run-1"))
+    val moved = listed.copy(parentSessionKey = "agent:main:elsewhere")
+    assertTrue(project(live = listOf(moved), roster = listOf(listed)).all.isEmpty())
+    assertTrue(project(live = listOf(moved.copy(updatedAtMs = now + 1)), roster = listOf(listed)).all.isEmpty())
+    // The roster was read after the move back, so the older live row says nothing about it.
+    assertEquals(listOf(listed.key), project(live = listOf(moved.copy(updatedAtMs = now - 1)), roster = listOf(listed)).all.map { it.key })
+  }
+
+  @Test
   fun aWorkerArchivedLiveDisappearsEvenWhenTheRosterStillListsIt() {
     val row = worker("one", status = "done", endedAt = now)
     assertTrue(project(live = listOf(row.copy(archived = true)), roster = listOf(row)).all.isEmpty())
@@ -148,17 +158,21 @@ class ChatWorkersTest {
   @Test
   fun composerStopTargetsOnlyWhatItMayEnd() {
     fun action(
-      runs: Int,
+      parent: Boolean,
       workers: Boolean,
-      canStop: Boolean,
-    ) = resolveChatStopAction(runs, workers, canStop)
+      canStopParent: Boolean = true,
+      canStopWorkers: Boolean = true,
+    ) = resolveChatStopAction(parent, workers, canStopParent, canStopWorkers)
 
-    assertEquals("parent only", ChatStopAction.AbortRuns, action(1, workers = false, canStop = true))
-    assertEquals("mixed", ChatStopAction.AbortRuns, action(2, workers = true, canStop = true))
-    assertEquals("workers only", ChatStopAction.InspectWorkers, action(0, workers = true, canStop = true))
-    assertEquals("read-only with workers", ChatStopAction.InspectWorkers, action(1, workers = true, canStop = false))
-    assertEquals("read-only", ChatStopAction.ReadOnly, action(1, workers = false, canStop = false))
-    assertEquals("idle", ChatStopAction.None, action(0, workers = false, canStop = true))
+    assertEquals("parent only", ChatStopAction.AbortRun, action(parent = true, workers = false))
+    assertEquals("the Gateway may end the workers too", ChatStopAction.ConfirmRun, action(parent = true, workers = true))
+    assertEquals("workers only", ChatStopAction.InspectWorkers, action(parent = false, workers = true))
+    assertEquals("no single parent run", ChatStopAction.InspectWorkers, action(parent = true, workers = true, canStopParent = false))
+    assertEquals("no single parent run, no workers", ChatStopAction.ReadOnly, action(parent = true, workers = false, canStopParent = false))
+    for ((parent, workers) in listOf(true to true, true to false, false to true)) {
+      assertEquals("read-only $parent $workers", ChatStopAction.ReadOnly, action(parent, workers, canStopParent = false, canStopWorkers = false))
+    }
+    assertEquals("idle", ChatStopAction.None, action(parent = false, workers = false))
   }
 
   @Test

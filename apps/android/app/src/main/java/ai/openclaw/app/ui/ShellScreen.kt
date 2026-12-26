@@ -237,7 +237,7 @@ fun ShellScreen(
             },
           )
           if (deepLinked && nav.activeTab == Tab.Chat) {
-            nav.openDeepLinkedChat(ChatDestination(viewModel.activeGatewayStableId.value, viewModel.chatSessionOwnerAgentId.value, viewModel.chatSessionKey.value))
+            viewModel.currentChatDestination()?.let(nav::openDeepLinkedChat)
           }
         }
         closeSidebar()
@@ -266,13 +266,13 @@ fun ShellScreen(
       }
 
       val activeGatewayId by viewModel.activeGatewayStableId.collectAsState()
-      LaunchedEffect(activeGatewayId, chatSessionKey) {
-        // No Gateway means one is still being restored; that proves nothing about the open chat.
-        val gatewayId = activeGatewayId ?: return@LaunchedEffect
-        nav.retainChatOrigins(ChatDestination(gatewayId, viewModel.chatSessionOwnerAgentId.value, viewModel.chatSessionKey.value))
+      LaunchedEffect(activeGatewayId, selectedAgentId, chatSessionKey) {
+        // A missing Gateway or agent is still being restored; that proves nothing about the open chat.
+        val current = viewModel.currentChatDestination()?.takeIf { it.gatewayId != null } ?: return@LaunchedEffect
+        nav.retainChatOrigins(current)
       }
       val returnToChatOrigin: () -> Boolean = {
-        val origin = nav.popChatOrigin()
+        val origin = nav.popChatOrigin(viewModel.currentChatDestination())
         if (origin != null) viewModel.switchChatSession(origin.chat.sessionKey, origin.chat.agentId)
         origin != null
       }

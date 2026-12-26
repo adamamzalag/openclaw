@@ -21,6 +21,7 @@ import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatSessionMutationBinding
 import ai.openclaw.app.chat.ChatSessionPatch
+import ai.openclaw.app.chat.ChatStopTarget
 import ai.openclaw.app.chat.ChatSwarmGroup
 import ai.openclaw.app.chat.ChatThinkingLevelSelection
 import ai.openclaw.app.chat.ChatTranscriptAnchorState
@@ -61,6 +62,7 @@ import ai.openclaw.app.i18n.NativeText
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.push.resolvePushDestination
 import ai.openclaw.app.systemagent.SystemAgentChatState
+import ai.openclaw.app.ui.ChatDestination
 import ai.openclaw.app.ui.GatewayConnectPlan
 import ai.openclaw.app.ui.GatewayProxyAuthAction
 import ai.openclaw.app.ui.GatewaySavedAuthAction
@@ -2289,6 +2291,12 @@ class MainViewModel internal constructor(
     )
   }
 
+  /** The chat that is open right now, read past the frame on screen. Null while its agent is unknown. */
+  internal fun currentChatDestination(): ChatDestination? =
+    currentChatComposerOwner()
+      ?.takeIf { it.routingVerified }
+      ?.let { ChatDestination(it.gatewayStableId, it.agentId, it.sessionKey) }
+
   /** Captures a share before async runtime startup; later hello/alias resolution may migrate it. */
   private fun currentOrProvisionalChatComposerOwner(): ChatComposerOwner =
     currentChatComposerOwner()
@@ -2419,18 +2427,26 @@ class MainViewModel internal constructor(
     offset: Int?,
   ): SessionBrowserPage? = ensureRuntime().chat.fetchSessionPage(search = search, archived = archived, limit = limit, offset = offset)
 
-  /** False when the chat on screen changed since [selectionGeneration], or its runs had already ended. */
-  internal fun abortChat(selectionGeneration: Long): Boolean = ensureRuntime().chat.abort(selectionGeneration)
+  /** False when [target] is no longer the open chat's only run, or this device may not stop it any more. */
+  internal fun abortChat(target: ChatStopTarget): Boolean {
+    val runtime = ensureRuntime()
+    return runtime.chat.abort(target) { role -> operatorScopesAllowSessionWrite(runtime.operatorScopes.value, role) }
+  }
 
   internal fun refreshChatWorkers() {
     runtimeRef.value?.chat?.refreshWorkers()
   }
 
+  internal fun canStopChatWorker(worker: ChatWorker): Boolean {
+    val runtime = runtimeRef.value ?: return false
+    return operatorScopesAllowSessionWrite(runtime.operatorScopes.value, worker.session.sharingRole)
+  }
+
   internal fun stopChatWorker(
-    worker: ChatWorker,
+    selection: ChatSelection,
+    workerKey: String,
     runId: String,
-    selectionGeneration: Long,
-  ): Boolean = ensureRuntime().chat.stopWorker(worker.key, worker.agentId, runId, selectionGeneration)
+  ): Boolean = ensureRuntime().chat.stopWorker(selection, workerKey, runId, ::canStopChatWorker)
 
   internal suspend fun loadChatWorkerOutput(workerKey: String): ChatWorkerOutput = ensureRuntime().chat.loadWorkerOutput(workerKey)
 

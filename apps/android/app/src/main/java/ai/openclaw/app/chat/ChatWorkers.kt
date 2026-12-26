@@ -128,7 +128,15 @@ internal fun chatSessionKeyAliases(
     if (keyAgent == null && agentId != null) add("agent:$agentId:$key")
   }
 
-/** Projects one chat's direct workers. [live] rows win over [roster] rows: events update them first. */
+internal fun chatWorkerParentKeys(
+  sessionKey: String,
+  owner: ChatComposerOwner,
+): Set<String> = chatSessionKeyAliases(sessionKey, owner.agentId) + chatSessionKeyAliases(owner.sessionKey, owner.agentId)
+
+/** Events update live rows first, so a live row only loses to a roster row the Gateway changed later. */
+private fun ChatSessionEntry.isOlderThan(other: ChatSessionEntry): Boolean = updatedAtMs != null && other.updatedAtMs != null && updatedAtMs < other.updatedAtMs
+
+/** Projects one chat's direct workers from the newest row of each: a worker that moved to another chat leaves this one. */
 internal fun projectChatWorkers(
   parent: ChatSessionEntry?,
   parentKeys: Set<String>,
@@ -141,8 +149,8 @@ internal fun projectChatWorkers(
   val rows = LinkedHashMap<String, ChatSessionEntry>()
   (roster + live).forEach { row ->
     val parentKey = row.parentSessionKey ?: row.spawnedBy ?: return@forEach
-    if (parentKey !in parents) return@forEach
-    if (row.key in parents || row.archived == true || !row.isWorker()) {
+    if (rows[row.key]?.let(row::isOlderThan) == true) return@forEach
+    if (parentKey !in parents || row.key in parents || row.archived == true || !row.isWorker()) {
       rows.remove(row.key)
       return@forEach
     }
@@ -184,27 +192,38 @@ internal enum class ChatStopAction {
   /** Nothing runs in this chat or behind it. */
   None,
 
-  /** End this chat's own runs. Its workers are untouched. */
-  AbortRuns,
+  /** End this chat's one run. */
+  AbortRun,
 
-  /** Only workers run. They are stopped one at a time, by name, never all at once. */
+  /** End this chat's one run after saying that the Gateway may end its workers with it. */
+  ConfirmRun,
+
+  /** Only workers can be stopped, one at a time, by name, never all at once. */
   InspectWorkers,
 
-  /** Work is running that this device may watch but not stop. */
+  /** Work is running that cannot be stopped from here. */
   ReadOnly,
 }
 
+/** [canStopParent] needs both the permission and one exact run; [canStopWorkers] is the permission alone. */
 internal fun resolveChatStopAction(
-  parentRunCount: Int,
+  parentActive: Boolean,
   workersActive: Boolean,
   canStopParent: Boolean,
+  canStopWorkers: Boolean,
 ): ChatStopAction =
   when {
-    parentRunCount > 0 && canStopParent -> ChatStopAction.AbortRuns
-    workersActive -> ChatStopAction.InspectWorkers
-    parentRunCount > 0 -> ChatStopAction.ReadOnly
+    parentActive && canStopParent -> if (workersActive) ChatStopAction.ConfirmRun else ChatStopAction.AbortRun
+    workersActive && canStopWorkers -> ChatStopAction.InspectWorkers
+    parentActive || workersActive -> ChatStopAction.ReadOnly
     else -> ChatStopAction.None
   }
+
+/** The run a Stop button was drawn for. It never applies to a later run or another chat. */
+internal data class ChatStopTarget(
+  val selection: ChatSelection,
+  val runId: String,
+)
 
 internal data class ChatWorkerStop(
   val runId: String,

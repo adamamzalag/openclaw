@@ -31,6 +31,21 @@ class ChatControllerWorkersTest {
     return controller
   }
 
+  private fun selection(
+    controller: ChatController,
+    sessionKey: String = "thread-1",
+  ) = ChatSelection(ChatComposerOwner("gateway-test", "research", sessionKey), controller.selectionGeneration.value)
+
+  private fun TestScope.loadWorkers(
+    gateway: ScriptedGateway,
+    controller: ChatController,
+    rows: String = runningWorker,
+  ) {
+    gateway.respondWith("sessions.list", """{"sessions":[$rows]}""")
+    controller.refreshWorkers()
+    runCurrent()
+  }
+
   private fun ScriptedGateway.workerLists() = calls.filter { it.method == "sessions.list" && it.paramsJson?.contains("\"spawnedBy\":\"thread-1\"") == true }
 
   @Test
@@ -40,15 +55,15 @@ class ChatControllerWorkersTest {
       gateway.respondChatSend("started")
       gateway.respondWith("chat.abort", """{"ok":true,"aborted":true}""")
       val controller = open(gateway)
-      val drawn = controller.selectionGeneration.value
-      assertFalse("Nothing runs yet", controller.abort(drawn))
+      val drawn = selection(controller)
+      assertFalse("Nothing runs yet", controller.abort(ChatStopTarget(drawn, "run-two")))
       controller.switchSession("thread-2", "research")
       runCurrent()
       assertTrue(controller.sendMessageAwaitAcceptance("work", "off", emptyList(), ChatComposerOwner("gateway-test", "research", "thread-2"), idempotencyKey = "run-two"))
-      assertFalse(controller.abort(drawn))
+      assertFalse(controller.abort(ChatStopTarget(drawn, "run-two")))
       runCurrent()
       assertTrue(gateway.calls.none { it.method == "chat.abort" })
-      assertTrue(controller.abort(controller.selectionGeneration.value))
+      assertTrue(controller.abort(ChatStopTarget(selection(controller, "thread-2"), "run-two")))
       runCurrent()
       assertEquals(1, gateway.calls.count { it.method == "chat.abort" })
     }
@@ -60,7 +75,7 @@ class ChatControllerWorkersTest {
       val controller = open(gateway)
       controller.handleGatewayEvent("sessions.changed", """{"session":{"key":"thread-1","agentId":"research","hasActiveRun":false,"hasActiveSubagentRun":true}}""")
       runCurrent()
-      assertFalse(controller.abort(controller.selectionGeneration.value))
+      assertFalse(controller.abort(ChatStopTarget(selection(controller), "run-one")))
       runCurrent()
       assertTrue(gateway.calls.none { it.method == "chat.abort" || it.method == "sessions.abort" })
     }
@@ -122,17 +137,17 @@ class ChatControllerWorkersTest {
     runTest {
       val gateway = ScriptedGateway(json)
       val controller = open(gateway)
-      val generation = controller.selectionGeneration.value
-      gateway.respondWith("sessions.list", """{"sessions":[$runningWorker]}""")
+      val selection = selection(controller)
+      loadWorkers(gateway, controller)
       gateway.respond("sessions.abort") { error("refused") }
-      assertTrue(controller.stopWorker(workerKey, "coder", "run-one", generation))
+      assertTrue(controller.stopWorker(selection, workerKey, "run-one"))
       runCurrent()
       assertEquals(ChatWorkerStop("run-one", failed = true), controller.workerStops.value[workerKey])
 
       val held = CompletableDeferred<String>()
       gateway.respond("sessions.abort") { held.await() }
-      assertTrue(controller.stopWorker(workerKey, "coder", "run-one", generation))
-      assertFalse("One request per run", controller.stopWorker(workerKey, "coder", "run-one", generation))
+      assertTrue(controller.stopWorker(selection, workerKey, "run-one"))
+      assertFalse("One request per run", controller.stopWorker(selection, workerKey, "run-one"))
       runCurrent()
       val calls = gateway.calls.filter { it.method == "sessions.abort" }
       assertEquals(2, calls.size)
@@ -152,10 +167,56 @@ class ChatControllerWorkersTest {
     runTest {
       val gateway = ScriptedGateway(json)
       val controller = open(gateway)
-      val drawn = controller.selectionGeneration.value
+      loadWorkers(gateway, controller)
+      val drawn = selection(controller)
       controller.switchSession("thread-2", "research")
       runCurrent()
-      assertFalse(controller.stopWorker(workerKey, "coder", "run-one", drawn))
+      assertFalse(controller.stopWorker(drawn, workerKey, "run-one"))
+      runCurrent()
+      assertTrue(gateway.calls.none { it.method == "sessions.abort" })
+    }
+
+  @Test
+  fun aWorkerThatMovedChangedRunsOrLeftIsNotStopped() =
+    runTest {
+      val changes =
+        mapOf(
+          "moved" to """{"key":"$workerKey","spawnedBy":"thread-1","parentSessionKey":"thread-9","hasActiveRun":true,"activeRunIds":["run-one"],"status":"running"}""",
+          "replaced" to """{"key":"$workerKey","spawnedBy":"thread-1","hasActiveRun":true,"activeRunIds":["run-two"],"status":"running"}""",
+          "ambiguous" to """{"key":"$workerKey","spawnedBy":"thread-1","hasActiveRun":true,"activeRunIds":["run-one","run-two"],"status":"running"}""",
+          "gone" to "",
+        )
+      for ((change, row) in changes) {
+        val gateway = ScriptedGateway(json)
+        val controller = open(gateway)
+        val drawn = selection(controller)
+        assertFalse("Unknown worker", controller.stopWorker(drawn, workerKey, "run-one"))
+        loadWorkers(gateway, controller)
+        assertFalse("No permission", controller.stopWorker(drawn, workerKey, "run-one") { false })
+        loadWorkers(gateway, controller, row)
+        assertFalse(change, controller.stopWorker(drawn, workerKey, "run-one"))
+        runCurrent()
+        assertTrue(change, gateway.calls.none { it.method == "sessions.abort" })
+        assertTrue(change, controller.workerStops.value.isEmpty())
+      }
+    }
+
+  @Test
+  fun aLiveMoveBeatsTheRosterThatStillListsTheWorker() =
+    runTest {
+      val gateway = ScriptedGateway(json)
+      val controller = open(gateway)
+      val key = "agent:research:subagent:one"
+
+      fun row(parent: String) = """{"key":"$key","agentId":"research","parentSessionKey":"$parent","hasActiveRun":true,"activeRunIds":["run-one"],"status":"running"}"""
+      loadWorkers(gateway, controller, row("thread-1"))
+      controller.handleGatewayEvent("sessions.changed", """{"session":${row("thread-9")}}""")
+      // The debounced roster read has not run yet.
+      val roster = controller.workerRoster.value
+      assertEquals(listOf(key), roster.rows.map { it.key })
+      val live = controller.sessions.value.single { it.key == key }
+      assertEquals("thread-9", live.parentSessionKey)
+      assertFalse(controller.stopWorker(selection(controller), key, "run-one"))
       runCurrent()
       assertTrue(gateway.calls.none { it.method == "sessions.abort" })
     }

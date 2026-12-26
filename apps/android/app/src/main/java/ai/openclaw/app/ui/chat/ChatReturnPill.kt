@@ -4,6 +4,7 @@ import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.chatParentSessionKey
 import ai.openclaw.app.chat.validatedChatParent
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.resolveAgentIdFromMainSessionKey
 import ai.openclaw.app.ui.ChatDestination
 import ai.openclaw.app.ui.ChatOrigin
 import ai.openclaw.app.ui.design.ClawActivityPill
@@ -20,6 +21,7 @@ import androidx.compose.runtime.setValue
 internal fun rememberChatParent(
   session: ChatSessionEntry?,
   sessions: List<ChatSessionEntry>,
+  gatewayId: String?,
   agentId: String?,
   connected: Boolean,
   describe: suspend (sessionKey: String, agentId: String?) -> ChatSessionEntry?,
@@ -27,11 +29,12 @@ internal fun rememberChatParent(
   val parentKey = chatParentSessionKey(session)
   val listed = parentKey?.let { key -> sessions.firstNotNullOfOrNull { validatedChatParent(key, agentId, it) } }
   // A parent owned by another agent, or outside the loaded page, has to be read by key.
-  var described by remember(session?.key, parentKey, agentId) { mutableStateOf<ChatSessionEntry?>(null) }
+  var described by remember(gatewayId, session?.key, parentKey, agentId) { mutableStateOf<ChatSessionEntry?>(null) }
   val missing = parentKey != null && listed == null
-  LaunchedEffect(session?.key, parentKey, agentId, missing, connected) {
+  LaunchedEffect(gatewayId, session?.key, parentKey, agentId, missing, connected) {
     if (parentKey != null && missing && connected && described == null) {
-      described = validatedChatParent(parentKey, agentId, describe(parentKey, agentId))
+      // The parent's own key names its agent; only a bare key belongs to the child's.
+      described = validatedChatParent(parentKey, agentId, describe(parentKey, resolveAgentIdFromMainSessionKey(parentKey) ?: agentId))
     }
   }
   return listed ?: described

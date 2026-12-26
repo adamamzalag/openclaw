@@ -6659,32 +6659,132 @@ class ChatComposerLayoutTest {
     composeRule.waitUntil { model.chatSessionKey.value == parent.key }
   }
 
+  private fun runningWorker(parentKey: String) = ChatSessionEntry("agent:main:subagent:worker", 1, label = "Investigating the layout", parentSessionKey = parentKey, hasActiveRun = true, activeRunIds = listOf("run-worker"), status = "running")
+
+  private fun publishSessionRows(
+    model: MainViewModel,
+    vararg rows: ChatSessionEntry,
+  ) {
+    composeRule.runOnIdle {
+      ReflectionHelpers.callInstanceMethod<Unit>(
+        controller,
+        "publishSessions",
+        ClassParameter.from(List::class.java, rows.toList()),
+        ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+      )
+    }
+    composeRule.waitUntil { model.chatSessions.value.containsAll(rows.toList()) }
+  }
+
+  private fun sendFixtureRunEnd() =
+    controller.handleGatewayEvent(
+      "agent",
+      """{"sessionKey":"${AndroidScreenshotFixture.mainSessionKey}","runId":"android-screenshot-active-run","seq":1,"stream":"lifecycle","data":{"phase":"end"}}""",
+    )
+
+  private fun endFixtureRun() = composeRule.runOnIdle { sendFixtureRunEnd() }
+
+  /** The confirm button of the open question, not the Stop button behind it. */
+  private fun confirmStop() = composeRule.onNode(hasText(nativeString("Stop")) and hasClickAction() and hasAnySibling(hasText(nativeString("Cancel"))))
+
+  @Test
+  fun stoppingAChatWithWorkersSaysTheyMayStopTooAndNamesItsOneRun() {
+    prefs.gatewayRegistry.upsert(
+      GatewayRegistryEntry(stableId = AndroidScreenshotFixture.gatewayId, kind = GatewayRegistryEntryKind.MANUAL, name = "Test gateway"),
+    )
+    prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
+    val model = showChat(viewportWidth = 360.dp, viewportHeight = { 640.dp })
+    val key = model.chatSessionKey.value
+    publishSessionRows(model, ChatSessionEntry(key, 2, label = "Current thread"), runningWorker(key))
+    val stops = ConcurrentLinkedQueue<JsonObject>()
+    val requestField = ChatController::class.java.getDeclaredField("requestGatewayForGateway").apply { isAccessible = true }
+
+    @Suppress("UNCHECKED_CAST")
+    val originalRequest = requestField.get(controller) as suspend (String, String, String?) -> String
+    val request: suspend (String, String, String?) -> String = { gatewayId, method, params ->
+      if (method == "chat.abort") {
+        stops.add(Json.parseToJsonElement(requireNotNull(params)).jsonObject)
+        """{"ok":true,"aborted":true}"""
+      } else {
+        originalRequest(gatewayId, method, params)
+      }
+    }
+    try {
+      requestField.set(controller, request)
+      val warning = nativeString("This chat stops where it is. Its workers may stop too.")
+      composeRule.onNodeWithContentDescription(nativeString("Stop")).performClick()
+      composeRule.onNodeWithText(warning).assertIsDisplayed()
+      composeRule.onNodeWithText(nativeString("Cancel")).performClick()
+      composeRule.onNodeWithText(warning).assertDoesNotExist()
+      assertTrue("Asking stops nothing", stops.isEmpty())
+
+      composeRule.onNodeWithContentDescription(nativeString("Stop")).performClick()
+      confirmStop().performClick()
+      composeRule.waitUntil { stops.isNotEmpty() }
+      val stopped = stops.single()
+      assertEquals(JsonPrimitive("android-screenshot-active-run"), stopped["runId"])
+
+      composeRule.onNodeWithContentDescription(nativeString("Stop")).performClick()
+      val confirm = checkNotNull(confirmStop().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+      composeRule.runOnIdle {
+        // The run ends, but the tap lands before the question can leave the screen.
+        sendFixtureRunEnd()
+        confirm()
+      }
+      composeRule.waitForIdle()
+      composeRule.onNodeWithText(warning).assertDoesNotExist()
+      assertEquals("A question about a finished run stops nothing", 1, stops.size)
+    } finally {
+      requestField.set(controller, originalRequest)
+    }
+  }
+
+  @Test
+  fun withoutStopPermissionTheComposerOnlyShowsWorkAndAnOpenQuestionCannotFire() {
+    val model = showChat(viewportWidth = 360.dp, viewportHeight = { 640.dp })
+    val key = model.chatSessionKey.value
+    val granted = runtimeScopes().value
+    publishSessionRows(model, ChatSessionEntry(key, 2, label = "Current thread"), runningWorker(key))
+    val working = nativeString("Working. You can watch this chat but not stop it.")
+
+    fun assertOnlyWorking() {
+      for (scopes in listOf(emptyList(), listOf("operator.read"))) {
+        composeRule.runOnIdle { runtimeScopes().value = scopes }
+        composeRule.onNodeWithContentDescription(working).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(nativeString("Stop")).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(nativeString("Stop a worker")).assertDoesNotExist()
+      }
+    }
+    assertOnlyWorking()
+    endFixtureRun()
+    assertOnlyWorking()
+
+    composeRule.onNode(hasText(nativeString("\$count working", 1)) and hasAnyAncestor(hasTestTag("chat-activity-strip"))).performScrollTo().performClick()
+    composeRule.onNodeWithText("Investigating the layout").performClick()
+    composeRule.onNodeWithText(nativeString("You can watch this worker but not stop it.")).assertIsDisplayed()
+    composeRule.onNodeWithText(nativeString("Stop")).assertDoesNotExist()
+
+    composeRule.runOnIdle { runtimeScopes().value = granted }
+    composeRule.onNodeWithText(nativeString("Stop")).performClick()
+    composeRule.onNodeWithText(nativeString("Stop this worker?")).assertIsDisplayed()
+    val confirm = checkNotNull(confirmStop().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+    composeRule.runOnIdle {
+      runtimeScopes().value = emptyList()
+      confirm()
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText(nativeString("Stop this worker?")).assertDoesNotExist()
+    assertTrue("No stop was sent", model.chatWorkerStops.value.isEmpty())
+  }
+
   @Test
   fun stopWithOnlyWorkersRunningAsksWhichWorkerInsteadOfAbortingTheChat() {
     val model = showChat(viewportWidth = 360.dp, viewportHeight = { 640.dp })
     val key = model.chatSessionKey.value
-    val worker =
-      ChatSessionEntry("agent:main:subagent:worker", 1, label = "Investigating the layout", parentSessionKey = key, hasActiveRun = true, activeRunIds = listOf("run-worker"), status = "running")
-
-    fun publish(vararg rows: ChatSessionEntry) {
-      composeRule.runOnIdle {
-        ReflectionHelpers.callInstanceMethod<Unit>(
-          controller,
-          "publishSessions",
-          ClassParameter.from(List::class.java, rows.toList()),
-          ClassParameter.from(Boolean::class.javaPrimitiveType, false),
-        )
-      }
-      composeRule.waitUntil { model.chatSessions.value.containsAll(rows.toList()) }
-    }
-    publish(ChatSessionEntry(key, 2, label = "Current thread"), worker)
+    val worker = runningWorker(key)
+    publishSessionRows(model, ChatSessionEntry(key, 2, label = "Current thread"), worker)
     assertComposerControlsVisible(primaryAction = "Stop")
-    composeRule.runOnIdle {
-      controller.handleGatewayEvent(
-        "agent",
-        """{"sessionKey":"${AndroidScreenshotFixture.mainSessionKey}","runId":"android-screenshot-active-run","seq":1,"stream":"lifecycle","data":{"phase":"end"}}""",
-      )
-    }
+    endFixtureRun()
     val stopWorker = nativeString("Stop a worker")
     composeRule.onNodeWithContentDescription(nativeString("Start Talk")).assertDoesNotExist()
     composeRule.onNodeWithContentDescription(stopWorker).assertIsDisplayed().assertHasClickAction()
@@ -6700,7 +6800,7 @@ class ChatComposerLayoutTest {
     backFromSheet()
     backFromSheet()
 
-    publish(ChatSessionEntry(key, 3, label = "Current thread"), worker.copy(hasActiveRun = false, activeRunIds = emptyList(), status = "done", endedAt = System.currentTimeMillis()))
+    publishSessionRows(model, ChatSessionEntry(key, 3, label = "Current thread"), worker.copy(hasActiveRun = false, activeRunIds = emptyList(), status = "done", endedAt = System.currentTimeMillis()))
     composeRule.onNodeWithContentDescription(stopWorker).assertDoesNotExist()
     assertComposerControlsVisible(primaryAction = "Start Talk")
   }

@@ -30,20 +30,23 @@ class ChatProgressRefreshTest {
 
   private inner class Fixture(
     test: TestScope,
+    var revision: Int = 1,
   ) {
     val gateway = ScriptedGateway(chatControllerTestJson)
-    var revision = 1
+    var receiptRevision = 1
     val controller = test.backgroundScope.createChatController(requestGateway = gateway::request)
 
     init {
       gateway.respondWith("chat.history", historyResponse("session-research", emptyList()))
       gateway.respond("progressCard.get") { """{"card":{"sessionKey":"$key","revision":$revision,"updatedAt":10,"markdown":"Working","steps":[]}}""" }
-      gateway.respondWith("progressCard.refresh", """{"runId":"refresh-run","status":"accepted","revision":1}""")
+      gateway.respond("progressCard.refresh") { """{"runId":"refresh-run","status":"accepted","revision":$receiptRevision}""" }
       controller.switchSession(key, "research")
       test.runCurrent()
     }
 
     fun request() = controller.requestProgressRefresh(owner, controller.selectionGeneration.value)
+
+    fun shownRevision() = controller.progressCard.value?.revision
 
     fun phase() = controller.progressRefreshes.value[owner]?.phase
 
@@ -81,6 +84,42 @@ class ChatProgressRefreshTest {
       assertTrue(fixture.request())
       runCurrent()
       assertNotEquals("A finished request is not repeated", params["idempotencyKey"], fixture.params().last()["idempotencyKey"])
+    }
+
+  @Test
+  fun onlyACardNewerThanTheGatewaysOwnBaselineFinishesARefresh() =
+    runTest {
+      val fixture = Fixture(this, revision = 3)
+      assertEquals(3, fixture.shownRevision())
+      fixture.receiptRevision = 4
+      assertTrue(fixture.request())
+      runCurrent()
+      fixture.publish(4)
+      runCurrent()
+      assertEquals(4, fixture.shownRevision())
+      assertEquals("Revision 4 is what the Gateway started from", ChatProgressRefreshPhase.Pending, fixture.phase())
+
+      advanceTimeBy(PROGRESS_CARD_REFRESH_TIMEOUT_MS + 1)
+      runCurrent()
+      assertEquals(ChatProgressRefreshPhase.TimedOut, fixture.phase())
+      assertTrue(fixture.request())
+      runCurrent()
+      assertEquals("A retry keeps the receipt's baseline", ChatProgressRefreshPhase.Pending, fixture.phase())
+      fixture.publish(5)
+      runCurrent()
+      assertEquals(ChatProgressRefreshPhase.Updated, fixture.phase())
+    }
+
+  @Test
+  fun aReceiptWithoutABaselineIsNotAccepted() =
+    runTest {
+      for (receipt in listOf("""{"runId":"r","status":"accepted"}""", """{"runId":"r","status":"accepted","revision":"4"}""", """{"runId":"r","status":"accepted","revision":0}""")) {
+        val fixture = Fixture(this)
+        fixture.gateway.respondWith("progressCard.refresh", receipt)
+        assertTrue(fixture.request())
+        runCurrent()
+        assertEquals(receipt, ChatProgressRefreshPhase.Failed, fixture.phase())
+      }
     }
 
   @Test
@@ -153,12 +192,12 @@ class ChatProgressRefreshTest {
     tracker.failed(owner, first.idempotencyKey, terminal = true)
     val second = requireNotNull(tracker.begin(owner, currentRevision = 3))
     tracker.failed(owner, first.idempotencyKey, terminal = false)
-    tracker.accepted(owner, first.idempotencyKey)
+    tracker.accepted(owner, first.idempotencyKey, baselineRevision = 3)
     assertEquals(ChatProgressRefreshPhase.Pending, tracker.states.value[owner]?.phase)
     // The card can arrive before the acknowledgement.
     tracker.cardLoaded(owner, 4)
     assertEquals(ChatProgressRefreshPhase.Pending, tracker.states.value[owner]?.phase)
-    tracker.accepted(owner, second.idempotencyKey)
+    tracker.accepted(owner, second.idempotencyKey, baselineRevision = 3)
     assertEquals(ChatProgressRefreshPhase.Updated, tracker.states.value[owner]?.phase)
     tracker.clear()
     tracker.timedOut(owner, second.idempotencyKey)

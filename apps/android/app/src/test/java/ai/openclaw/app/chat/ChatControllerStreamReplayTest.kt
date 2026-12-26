@@ -200,7 +200,7 @@ class ChatControllerStreamReplayTest {
 
   @Test
   @OptIn(ExperimentalCoroutinesApi::class)
-  fun followupAdmissionPreservesEmittedOutputAndStopTargetsBothPendingRuns() =
+  fun followupAdmissionPreservesEmittedOutputAndLeavesNoSingleRunToStop() =
     runTest {
       withPendingRunReplay {
         assertTrue(send("z-original"))
@@ -224,20 +224,9 @@ class ChatControllerStreamReplayTest {
           assertEquals(originalTools, controller.pendingToolCalls.value)
           release.complete(Unit)
           assertTrue(followup.await())
-          controller.abort()
           runCurrent()
-          assertEquals(
-            setOf("z-original", "a-followup"),
-            gateway.calls
-              .filter { it.method == "chat.abort" }
-              .map {
-                json
-                  .parseToJsonElement(requireNotNull(it.paramsJson))
-                  .jsonObject
-                  .getValue("runId")
-                  .jsonPrimitive.content
-              }.toSet(),
-          )
+          assertEquals(2, controller.selectedActiveRunPresentation.value.count)
+          assertNull(controller.selectedActiveRunPresentation.value.exactRunId)
           assertEquals("Original output", controller.streamingAssistant.value?.text)
           assertEquals(originalTools, controller.pendingToolCalls.value)
         } finally {
