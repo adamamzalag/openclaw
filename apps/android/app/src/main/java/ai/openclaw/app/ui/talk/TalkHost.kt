@@ -1,5 +1,6 @@
 package ai.openclaw.app.ui.talk
 
+import ai.openclaw.app.ACTION_RETURN_TO_TALK
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.chat.SelectedTalkTarget
 import ai.openclaw.app.hasPermission
@@ -10,8 +11,12 @@ import ai.openclaw.app.ui.chat.LiveCameraDialog
 import ai.openclaw.app.ui.chat.chatHeaderSessionTitle
 import ai.openclaw.app.ui.design.rememberClawSheetController
 import android.Manifest
+import android.content.Intent
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,6 +28,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.util.Consumer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -106,6 +112,7 @@ internal fun TalkHost(
   enabled: Boolean,
   expanded: Boolean,
   started: Long,
+  onReturnToTalk: () -> Unit,
   onShowChat: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -115,6 +122,22 @@ internal fun TalkHost(
   var failure by rememberSaveable { mutableStateOf<TalkFailure?>(null) }
   val currentFailure = failure?.takeIf { it.started == started }
   val recovering = !enabled && currentFailure?.endsTalk == true
+  val returnToTalk by rememberUpdatedState(onReturnToTalk)
+  val activity = LocalActivity.current as? ComponentActivity
+  DisposableEffect(activity) {
+    // The call notification reopens a call that was minimized to chat before the app was left.
+    val listener =
+      Consumer<Intent> {
+        if (it.action == ACTION_RETURN_TO_TALK) {
+          it.action = null
+          returnToTalk()
+        }
+      }
+    // A recreated activity receives the tap before this screen exists.
+    activity?.intent?.let(listener::accept)
+    activity?.addOnNewIntentListener(listener)
+    onDispose { activity?.removeOnNewIntentListener(listener) }
+  }
   val visible by rememberUpdatedState((enabled && expanded) || recovering)
   LaunchedEffect(viewModel) {
     viewModel.talkFailureNotice.filterNotNull().collect { notice ->

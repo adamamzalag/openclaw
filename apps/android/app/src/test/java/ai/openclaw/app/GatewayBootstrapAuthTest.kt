@@ -3124,7 +3124,7 @@ class GatewayBootstrapAuthTest {
   }
 
   @Test
-  fun backgroundingStopsTalkModeCapture() {
+  fun backgroundingKeepsTalkModeCapture() {
     val runtime = createTestRuntime(RuntimeEnvironment.getApplication())
     val talkMode = readField<Lazy<TalkModeManager>>(runtime, "talkMode\$delegate").value
     readField<MutableStateFlow<VoiceCaptureMode>>(runtime, "_voiceCaptureMode").value = VoiceCaptureMode.TalkMode
@@ -3138,10 +3138,10 @@ class GatewayBootstrapAuthTest {
 
     runtime.setForeground(false)
 
-    assertEquals(VoiceCaptureMode.Off, runtime.voiceCaptureMode.value)
-    assertFalse(talkMode.isEnabled.value)
-    assertFalse(talkMode.ttsOnAllResponses)
-    assertFalse(readField<MutableStateFlow<Boolean>>(runtime, "externalAudioCaptureActive").value)
+    assertEquals(VoiceCaptureMode.TalkMode, runtime.voiceCaptureMode.value)
+    assertTrue(talkMode.isEnabled.value)
+    assertTrue(talkMode.ttsOnAllResponses)
+    assertTrue(readField<MutableStateFlow<Boolean>>(runtime, "externalAudioCaptureActive").value)
   }
 
   @Test

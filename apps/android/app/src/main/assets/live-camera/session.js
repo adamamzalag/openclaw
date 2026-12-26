@@ -29,7 +29,13 @@
 
   async function shareCamera(switchCamera = false) {
     if (stopped || !videoSender || peer?.connectionState !== "connected") return;
+    if (document.hidden) return stopCamera();
     const operation = ++cameraOperation;
+    // The page can be hidden before its visibilitychange event arrives.
+    const abandoned = () => {
+      if (document.hidden && operation === cameraOperation) void stopCamera();
+      return stopped || operation !== cameraOperation;
+    };
     const facing = switchCamera ? !front : front;
     const previous = camera;
     camera = undefined;
@@ -45,13 +51,13 @@
         audio: false,
       });
       const [track] = stream.getVideoTracks();
-      if (stopped || operation !== cameraOperation) {
+      if (abandoned()) {
         stream.getTracks().forEach((item) => item.stop());
         return;
       }
       camera = track;
       await videoSender.replaceTrack(track);
-      if (stopped || operation !== cameraOperation) {
+      if (abandoned()) {
         track.stop();
         return;
       }
@@ -59,7 +65,7 @@
       preview.srcObject = stream;
       preview.style.transform = front ? "scaleX(-1)" : "none";
       await preview.play();
-      if (stopped || operation !== cameraOperation) {
+      if (abandoned()) {
         track.stop();
         return;
       }
@@ -67,6 +73,7 @@
       track.addEventListener("ended", () => { if (camera === track) void stopCamera(); });
       state({ camera: true });
     } catch {
+      if (abandoned()) return;
       await stopCamera();
       emit({ type: "camera-error" });
     }
@@ -221,6 +228,7 @@
     },
   };
   window.addEventListener("pagehide", stop);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
+  // Hiding the app ends camera use only; the call keeps its audio.
+  document.addEventListener("visibilitychange", () => { if (document.hidden) void stopCamera(); });
   emit({ type: "ready" });
 })();

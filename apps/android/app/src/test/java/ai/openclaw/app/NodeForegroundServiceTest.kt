@@ -2517,15 +2517,8 @@ class NodeForegroundServiceTest {
 
   @Test
   fun voiceNotificationSuffixReflectsActiveCaptureMode() {
-    assertEquals("", voiceNotificationSuffix(VoiceCaptureMode.Off, false, false, false, false))
-    assertEquals(
-      " · Mic: Listening",
-      voiceNotificationSuffix(VoiceCaptureMode.ManualMic, true, true, false, false),
-    )
-    assertEquals(
-      " · Talk: Speaking",
-      voiceNotificationSuffix(VoiceCaptureMode.TalkMode, false, false, true, true),
-    )
+    assertEquals("", voiceNotificationSuffix(VoiceCaptureMode.Off, false, false))
+    assertEquals(" · Mic: Listening", voiceNotificationSuffix(VoiceCaptureMode.ManualMic, true, true))
   }
 
   private fun buildNotification(service: NodeForegroundService): Notification {

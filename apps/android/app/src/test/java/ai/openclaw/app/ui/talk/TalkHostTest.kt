@@ -1,5 +1,7 @@
 package ai.openclaw.app.ui.talk
 
+import ai.openclaw.app.ACTION_RETURN_TO_TALK
+import ai.openclaw.app.HomeDestination
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NodeApp
 import ai.openclaw.app.NodeRuntime
@@ -12,15 +14,23 @@ import ai.openclaw.app.voice.TalkChime
 import ai.openclaw.app.voice.TalkModeManager
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -185,7 +195,79 @@ class TalkHostTest {
     ui.onNodeWithTag("talk-full-screen").assertDoesNotExist()
   }
 
-  private fun startTalk() {
+  @Test
+  fun callNotificationReopensAMinimizedCall() {
+    startTalk()
+    ui.onNodeWithText("Show chat").performClick()
+    ui.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+
+    repeat(2) {
+      tapCallNotification()
+      ui.onNodeWithTag("talk-full-screen").assertIsDisplayed()
+      ui.onNodeWithText("Show chat").performClick()
+      ui.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+    }
+    assertTrue(model.talkModeEnabled.value)
+  }
+
+  @Test
+  fun returningToAMinimizedCallClosesTheCommandPaletteAndHidesTheShellFromTalkBack() {
+    val hidden = SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility)
+    startTalk()
+    ui.onNodeWithText("Show chat").performClick()
+    ui.runOnIdle { model.requestHomeDestination(HomeDestination.Connect) }
+    ui.onNodeWithContentDescription("Search").performClick()
+    ui.onNodeWithTag("search-results").assertIsDisplayed()
+
+    tapCallNotification()
+
+    ui.onNodeWithTag("talk-full-screen").assertIsDisplayed()
+    ui.onNodeWithTag("search-results").assertDoesNotExist()
+    ui.onNode(hasContentDescription("Search") and hasAnyAncestor(hidden)).assertExists()
+    ui.onNode(hasTestTag("talk-full-screen") and hasAnyAncestor(hidden)).assertDoesNotExist()
+
+    ui.onNodeWithText("Show chat").performClick()
+    ui.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+    ui.onNodeWithTag("search-results").assertDoesNotExist()
+    ui.onAllNodes(hidden).assertCountEquals(0)
+    assertTrue(model.talkModeEnabled.value)
+  }
+
+  @Test
+  fun callNotificationReopensAMinimizedCallInARecreatedActivity() {
+    val restoration = StateRestorationTester(ui)
+    startTalk(restoration::setContent)
+    ui.onNodeWithText("Show chat").performClick()
+    restoration.emulateSavedInstanceStateRestore()
+    ui.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+
+    // ActivityScenario finds its activity by the launch intent, so teardown needs it back.
+    val launched = ui.activity.intent
+    ui.runOnUiThread { ui.activity.intent = Intent(ACTION_RETURN_TO_TALK) }
+    try {
+      restoration.emulateSavedInstanceStateRestore()
+      ui.onNodeWithTag("talk-full-screen").assertIsDisplayed()
+
+      // The tap counts once: a later recreation keeps the call minimized.
+      ui.onNodeWithText("Show chat").performClick()
+      restoration.emulateSavedInstanceStateRestore()
+      ui.onNodeWithTag("talk-full-screen").assertDoesNotExist()
+    } finally {
+      ui.runOnUiThread { ui.activity.intent = launched }
+    }
+  }
+
+  private fun tapCallNotification() {
+    ui.runOnUiThread {
+      ReflectionHelpers.callInstanceMethod<Unit>(
+        ui.activity,
+        "onNewIntent",
+        ClassParameter.from(Intent::class.java, Intent(ACTION_RETURN_TO_TALK)),
+      )
+    }
+  }
+
+  private fun startTalk(setContent: (@Composable () -> Unit) -> Unit = ui::setContent) {
     gateway.respond = { request ->
       when (request.method) {
         "talk.config" -> """{"config":{"talk":{"realtime":{"provider":"openai","transport":"gateway-relay","model":"gpt-realtime-2.1","voice":"alloy"}}}}"""
@@ -195,7 +277,7 @@ class TalkHostTest {
       }
     }
     runBlocking { gateway.connect(methods = setOf("agents.list", "talk.config", "talk.catalog", "talk.session.create", "talk.session.appendAudio")) }
-    ui.setContent { ShellScreen(model) }
+    setContent { ShellScreen(model) }
     ui.onNodeWithText("Talk").performClick()
     awaitUi { model.talkModeListening.value && model.talkVoice.value.supported }
     ui.onNodeWithTag("talk-full-screen").assertIsDisplayed()
