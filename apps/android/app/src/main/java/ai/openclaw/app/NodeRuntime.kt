@@ -20,6 +20,7 @@ import ai.openclaw.app.chat.MessageSpeechController
 import ai.openclaw.app.chat.MessageSpeechState
 import ai.openclaw.app.chat.OutgoingAttachment
 import ai.openclaw.app.chat.PERSONAL_SESSION_PINS_CAPABILITY
+import ai.openclaw.app.chat.PROGRESS_CARD_REFRESH_METHOD
 import ai.openclaw.app.chat.SESSION_GOAL_START_CAPABILITY
 import ai.openclaw.app.chat.SESSION_UNREAD_ACK_CAPABILITY
 import ai.openclaw.app.chat.SelectedTalkTarget
@@ -1360,6 +1361,8 @@ class NodeRuntime internal constructor(
   val sessionDiffAvailable: StateFlow<Boolean> = _sessionDiffAvailable.asStateFlow()
   private val _sessionCompactAvailable = MutableStateFlow(false)
   val sessionCompactAvailable: StateFlow<Boolean> = _sessionCompactAvailable.asStateFlow()
+  private val progressRefreshAvailableState = MutableStateFlow(false)
+  internal val progressRefreshAvailable: StateFlow<Boolean> = progressRefreshAvailableState.asStateFlow()
   private val chatGoalSupportState = MutableStateFlow(ChatGoalSupport())
   internal val chatGoalSupport: StateFlow<ChatGoalSupport> = chatGoalSupportState.asStateFlow()
   private val chatPermissionSettingsAvailableState = MutableStateFlow(false)
@@ -9809,6 +9812,7 @@ class NodeRuntime internal constructor(
       _sessionCatalogAvailable.value = sessionCatalogAvailableFor(advertisedMethods, _operatorScopes.value)
       _sessionDiffAvailable.value = GatewayMethod.SessionsDiff.rawValue in advertisedMethods
       _sessionCompactAvailable.value = GatewayMethod.SessionsCompact.rawValue in advertisedMethods
+      progressRefreshAvailableState.value = PROGRESS_CARD_REFRESH_METHOD in advertisedMethods
       chatGoalSupportState.update {
         it.copy(
           update = GatewayMethod.SessionsGoalUpdate.rawValue in advertisedMethods,

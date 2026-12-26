@@ -10,6 +10,7 @@ import ai.openclaw.app.NodeRuntimeMode
 import ai.openclaw.app.SecurePrefs
 import ai.openclaw.app.bindNodeRuntimeTestFixture
 import ai.openclaw.app.closeNodeRuntimeTestFixture
+import ai.openclaw.app.i18n.nativeString
 import android.content.Context
 import android.provider.Settings
 import androidx.activity.BackEventCompat
@@ -21,10 +22,12 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -151,6 +154,40 @@ class ShellBackNavigationTest {
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("sidebar-open-overview").assertIsDisplayed()
     composeRule.runOnIdle { assertFalse("Overview is the root", dispatcher.hasEnabledCallbacks()) }
+  }
+
+  @Test
+  fun backFromAWorkersFullThreadReturnsToTheChatItWasOpenedFrom() {
+    AndroidScreenshotFixture.configure(AndroidScreenshotScene.Swarm)
+    openChat(scale = 0f)
+    val origin = model.chatSessionKey.value
+    val roster = model.chatWorkerRoster
+    composeRule.waitUntil(10_000) { composeRule.runOnIdle { roster.value.rows.isNotEmpty() } }
+    // The fixture chat has its own run, and Stop means that run until it ends.
+    composeRule.onNodeWithContentDescription(nativeString("Stop")).assertIsDisplayed()
+    composeRule.runOnIdle {
+      runtime.chat.handleGatewayEvent(
+        "agent",
+        """{"sessionKey":"${AndroidScreenshotFixture.mainSessionKey}","runId":"android-screenshot-active-run","seq":1,"stream":"lifecycle","data":{"phase":"end"}}""",
+      )
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithContentDescription(nativeString("Stop a worker")).performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("Work and labor").performClick()
+    composeRule.waitForIdle()
+    assertEquals("Inspecting stays in the chat", origin, model.chatSessionKey.value)
+    composeRule.onNodeWithText(nativeString("Open full thread")).assertIsDisplayed().performClick()
+    composeRule.waitUntil(10_000) { composeRule.runOnIdle { model.chatSessionKey.value == "agent:main:subagent:research-work" } }
+    composeRule.waitForIdle()
+
+    composeRule.runOnIdle { dispatcher.onBackPressed() }
+    composeRule.waitForIdle()
+    assertEquals(origin, model.chatSessionKey.value)
+    assertStillInChat()
+    composeRule.runOnIdle { dispatcher.onBackPressed() }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("sidebar-open-overview").assertIsDisplayed()
   }
 
   private fun openChat(scale: Float) {

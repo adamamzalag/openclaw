@@ -33,6 +33,9 @@ import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatReactionSummary
 import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.chat.ChatStopAction
+import ai.openclaw.app.chat.ChatStopResult
+import ai.openclaw.app.chat.ChatStopTarget
 import ai.openclaw.app.chat.ChatThinkingLevelOption
 import ai.openclaw.app.chat.ChatThinkingLevelSelection
 import ai.openclaw.app.chat.ChatToolActivity
@@ -45,12 +48,14 @@ import ai.openclaw.app.chat.OUTBOX_RENAME_UNVERIFIED_ERROR
 import ai.openclaw.app.chat.SessionBranch
 import ai.openclaw.app.chat.VoiceNoteRecorderState
 import ai.openclaw.app.chat.chatOutboxQueueFailureText
+import ai.openclaw.app.chat.chatWorkerParentKeys
 import ai.openclaw.app.chat.desktopHandoffQuestion
-import ai.openclaw.app.chat.isSessionRunActive
 import ai.openclaw.app.chat.isTranscriptOnlyOpenClawAssistant
+import ai.openclaw.app.chat.projectChatWorkers
 import ai.openclaw.app.chat.questionsForSession
 import ai.openclaw.app.chat.queuedRenameTitle
 import ai.openclaw.app.chat.resolveChatComposerOwner
+import ai.openclaw.app.chat.resolveChatStopAction
 import ai.openclaw.app.chat.resolveGatewayDefaultAgentId
 import ai.openclaw.app.currentAppLanguage
 import ai.openclaw.app.gateway.GatewayLoadedImage
@@ -71,8 +76,11 @@ import ai.openclaw.app.operatorScopesAllowWrite
 import ai.openclaw.app.providerQualifiedRef
 import ai.openclaw.app.resolveAgentIdFromMainSessionKey
 import ai.openclaw.app.selectedChatModelSendBlockingReason
+import ai.openclaw.app.ui.AppConfirmationDialog
 import ai.openclaw.app.ui.AppModalBottomSheet
+import ai.openclaw.app.ui.ChatDestination
 import ai.openclaw.app.ui.ChatExecApprovalCard
+import ai.openclaw.app.ui.ChatOrigin
 import ai.openclaw.app.ui.ExecApprovalCard
 import ai.openclaw.app.ui.ProviderSignInDialog
 import ai.openclaw.app.ui.SessionManagementAction
@@ -368,6 +376,10 @@ internal fun ChatScreen(
   startTalkRequested: Boolean = false,
   consumeStartTalk: () -> Unit = {},
   talkReturnPill: (@Composable () -> Unit)? = null,
+  chatOrigin: ChatOrigin? = null,
+  onReturnToOrigin: () -> Unit = {},
+  onChatParentResolved: ((ChatOrigin, ChatDestination) -> Unit)? = null,
+  onOpenLinkedChat: (ChatOrigin, ChatDestination) -> Unit = { _, chat -> viewModel.switchChatSession(chat.sessionKey, chat.agentId) },
 ) {
   val talk = rememberTalkLauncher(viewModel, onToggleTalk)
   LaunchedEffect(startTalkRequested) {
@@ -426,6 +438,10 @@ internal fun ChatScreen(
   val sessionDiffAvailable by viewModel.sessionDiffAvailable.collectAsState()
   val sessionCompactAvailable by viewModel.sessionCompactAvailable.collectAsState()
   val compactingSessions by viewModel.chatCompactingSessions.collectAsState()
+  val progressRefreshAvailable by viewModel.progressRefreshAvailable.collectAsState()
+  val progressRefreshes by viewModel.chatProgressRefreshes.collectAsState()
+  val workerRoster by viewModel.chatWorkerRoster.collectAsState()
+  val workerStops by viewModel.chatWorkerStops.collectAsState()
   val goalSupport by viewModel.chatGoalSupport.collectAsState()
   val goalMutations by viewModel.chatGoalMutations.collectAsState()
   val sessionOwnerAgentId by viewModel.chatSessionOwnerAgentId.collectAsState()
@@ -1044,32 +1060,165 @@ internal fun ChatScreen(
       goalSheet.open()
     }
   }
+  val roster = workerRoster.takeIf { it.isFor(sessionKey, selectionGeneration) }
+  val workers =
+    remember(activeSession, sessions, roster, swarmGroups, composerOwner, sessionKey) {
+      projectChatWorkers(
+        parent = activeSession,
+        parentKeys = chatWorkerParentKeys(sessionKey, composerOwner),
+        live = sessions,
+        roster = roster?.rows.orEmpty(),
+        swarmGroupIds = swarmGroups.mapTo(mutableSetOf()) { it.groupId },
+        nowMs = System.currentTimeMillis(),
+      )
+    }
+  LaunchedEffect(chatSelection, composerOwnerReady, gatewayConnectionDisplay.isConnected, activeSession?.hasActiveSubagentRun == true) {
+    if (composerOwnerReady && gatewayConnectionDisplay.isConnected) viewModel.refreshChatWorkers()
+  }
+  // Stop belongs to the run this frame shows, not to whichever run is active when the tap lands.
+  val stopTarget = selectedActiveRun.exactRunId?.let { ChatStopTarget(chatSelection, it) }
+  val stopAction =
+    resolveChatStopAction(
+      parentActive = selectedActiveRun.count > 0,
+      workersActive = composerOwnerReady && (workers.active || swarmGroups.any { it.running > 0 }),
+      canStopParent = stopTarget != null && operatorScopesAllowSessionWrite(operatorScopes, activeSession?.sharingRole),
+      canStopWorkers =
+        canWriteSessionSettings || workers.all.any { it.state.working && operatorScopesAllowSessionWrite(operatorScopes, it.session.sharingRole) },
+    )
+  // An agent that is only assumed must not pass for a known one.
+  val currentChat = ChatDestination(composerOwner.gatewayStableId, composerOwner.agentId.takeIf { composerOwner.routingVerified }, sessionKey)
+  val workersSheet = key(chatSelection) { rememberClawSheetController() }
+  val openWorkers: () -> Unit = {
+    openSheet {
+      viewModel.refreshChatWorkers()
+      workersSheet.open()
+    }
+  }
+  if (composerOwnerReady && workersSheet.isOpen) {
+    val rendered = chatSelection
+    ChatWorkersInspectorSheet(
+      controller = workersSheet,
+      workers = workers,
+      loading = roster?.loading == true,
+      loadFailed = roster?.failed == true,
+      stops = workerStops,
+      canStop = { gatewayConnectionDisplay.isConnected && operatorScopesAllowSessionWrite(operatorScopes, it.session.sharingRole) && viewModel.canStopChatWorker(it) },
+      loadOutput = viewModel::loadChatWorkerOutput,
+      onReload = viewModel::refreshChatWorkers,
+      // A refused stop means this list is behind.
+      onStop = { worker, runId -> if (!viewModel.stopChatWorker(rendered, worker.key, runId)) viewModel.refreshChatWorkers() },
+      onOpenThread = { worker ->
+        if (viewModel.isCurrentChatSelection(rendered.owner, rendered.generation)) {
+          workersSheet.close()
+          onOpenLinkedChat(
+            ChatOrigin(currentChat, activeSessionTitle),
+            ChatDestination(rendered.owner.gatewayStableId, worker.agentId, worker.key),
+          )
+        }
+      },
+    )
+  }
+  var confirmingStop by remember(chatSelection) { mutableStateOf<ChatStopTarget?>(null) }
+  val stopRun: (ChatStopTarget, Boolean) -> Unit = { target, cascadeConfirmed ->
+    when (viewModel.abortChat(target, cascadeConfirmed)) {
+      ChatStopResult.Sent -> {}
+
+      // The run can end, be replaced, or the chat change, between this frame and the tap. Then nothing is stopped.
+      ChatStopResult.Refused -> {
+        if (viewModel.isCurrentChatSelection(target.selection.owner, target.selection.generation)) viewModel.refreshChatSessions(limit = 100)
+      }
+
+      // A worker started between this frame and the tap.
+      ChatStopResult.NeedsConfirmation -> {
+        confirmingStop = target
+      }
+    }
+  }
+  confirmingStop?.let { target ->
+    val current = composerOwnerReady && target == stopTarget && (stopAction == ChatStopAction.ConfirmRun || stopAction == ChatStopAction.AbortRun)
+    LaunchedEffect(target, current) {
+      if (!current) confirmingStop = null
+    }
+    if (current) {
+      AppConfirmationDialog(
+        title = nativeString("Stop this chat?"),
+        confirmLabel = nativeString("Stop"),
+        onConfirm = {
+          confirmingStop = null
+          stopRun(target, true)
+        },
+        onDismiss = { confirmingStop = null },
+        text = { Text(nativeString("This chat stops where it is. Its workers may stop too.")) },
+      )
+    }
+  }
+  val onStop: () -> Unit = {
+    when (stopAction) {
+      ChatStopAction.AbortRun -> {
+        stopTarget?.let { stopRun(it, false) }
+      }
+
+      ChatStopAction.ConfirmRun -> {
+        if (viewModel.isCurrentChatSelection(chatSelection.owner, chatSelection.generation)) confirmingStop = stopTarget
+      }
+
+      ChatStopAction.InspectWorkers -> {
+        openWorkers()
+      }
+
+      ChatStopAction.ReadOnly, ChatStopAction.None -> {}
+    }
+  }
+  val progressSheet = key(chatSelection) { rememberClawSheetController() }
+  val progressPaused = progressCard?.let { progressCardIsPaused(it, selectedActiveRun.count, activeSession) && !workers.active } == true
+  if (composerOwnerReady && progressSheet.isOpen) {
+    progressCard?.let { card ->
+      val rendered = chatSelection
+      ChatProgressSheet(
+        controller = progressSheet,
+        card = card,
+        hasActiveRun = selectedActiveRun.count > 0,
+        paused = progressPaused,
+        refresh = progressRefreshes[rendered.owner],
+        onRefresh =
+          if (progressRefreshAvailable && gatewayConnectionDisplay.isConnected && canWriteSessionSettings && activeSession?.archived != true) {
+            { viewModel.requestChatProgressRefresh(rendered.owner, rendered.generation) }
+          } else {
+            null
+          },
+      )
+    }
+  }
+  val chatParent =
+    rememberChatParent(
+      session = activeSession,
+      sessions = sessions,
+      gatewayId = composerOwner.gatewayStableId,
+      agentId = composerOwner.agentId,
+      connected = gatewayConnectionDisplay.isConnected,
+      describe = viewModel::describeChatSession,
+    )
+  ReportChatParent(chatParent, currentChat, onChatParentResolved)
+  val returnPill =
+    chatReturnPill(
+      // The origin belongs to the chat being opened; it must not label the one still on screen.
+      origin = chatOrigin?.takeUnless { it.chat.isSameChatAs(currentChat) },
+      parent = chatParent,
+      onReturnToOrigin = { if (viewModel.isCurrentChatSelection(chatSelection.owner, chatSelection.generation)) onReturnToOrigin() },
+      onOpenParent = { parent ->
+        if (viewModel.isCurrentChatSelection(chatSelection.owner, chatSelection.generation)) viewModel.switchChatSession(parent.key, parent.ownerAgentId)
+      },
+    )
+  val workersLabel = workersSummary(workers)
   val activityPills =
     buildList {
       if (composerOwnerReady) {
-        if (activeSession?.parentSessionKey != null || activeSession?.spawnedBy != null || activeSession?.peerKind != null) {
-          add(
-            ClawActivityPill("reply", activeSessionTitle, ClawIcons.Reply) {
-              restore(ChatSheetParent.ChatInfo)
-            },
-          )
+        returnPill?.let(::add)
+        if (workers.pillVisible && workersLabel != null) {
+          add(ClawActivityPill("workers", workersLabel, ClawIcons.Agents, working = workers.working > 0 || workers.unlistedActivity, onClick = openWorkers))
         }
         swarmGroups.forEach { group ->
           add(ClawActivityPill("swarm:${group.groupId}", group.label, ClawIcons.Agents, working = group.running > 0) { openSheet { swarmSheet.open() } })
-        }
-        sessions.forEach { child ->
-          val parent = child.parentSessionKey ?: child.spawnedBy ?: return@forEach
-          if (parent != (activeSession?.key ?: sessionKey) || child.key == parent || child.archived == true) return@forEach
-          if (swarmGroups.any { it.groupId == child.swarmGroupId }) return@forEach
-          if (!isSessionRunActive(child.hasActiveRun, child.status) && child.subagentRunState != "active") return@forEach
-          val title = chatHeaderSessionTitle(child) { nativeString("Working") }
-          add(
-            ClawActivityPill("child:${child.key}", title, working = true) {
-              if (viewModel.isCurrentChatSelection(chatSelection.owner, chatSelection.generation) && child in viewModel.chatSessions.value) {
-                viewModel.switchChatSession(child.key, child.ownerAgentId)
-              }
-            },
-          )
         }
         goal?.let { add(ClawActivityPill("goal", chatGoalPillLabel(it.status), ChatIcons.Target) { openGoal(ChatSheetParent.None) }) }
       }
@@ -1464,7 +1613,9 @@ internal fun ChatScreen(
         }
       },
       progressCard = progressCard,
-      progressCardPaused = progressCard?.let { progressCardIsPaused(it, selectedActiveRun.count, activeSession) } == true,
+      progressCardPaused = progressPaused,
+      progressOpen = progressSheet.isOpen,
+      onOpenProgress = { openSheet { progressSheet.open() } },
       readValue = { inputDrafts[composerOwner] },
       onValueChange = {
         if (!viewModel.isCurrentChatComposerOwner(composerOwner)) return@ChatComposer
@@ -1579,7 +1730,8 @@ internal fun ChatScreen(
           statusText = offlineStatus,
         )
       },
-      onAbort = viewModel::abortChat,
+      stopAction = stopAction,
+      onStop = onStop,
       onSend = {
         // Re-read the ViewModel so a stale click callback cannot beat StateFlow recomposition.
         val currentShare = viewModel.chatShareDraftForOwner(composerOwner, mainSessionKey)
@@ -3576,6 +3728,8 @@ private fun ChatComposer(
   composerNotices: @Composable () -> Unit,
   progressCard: ChatProgressCard?,
   progressCardPaused: Boolean,
+  progressOpen: Boolean,
+  onOpenProgress: () -> Unit,
   readValue: () -> String,
   onValueChange: (String) -> Unit,
   attachments: List<PendingAttachment>,
@@ -3625,7 +3779,8 @@ private fun ChatComposer(
   onFixConnection: () -> Unit,
   onOpenProvidersModels: () -> Unit,
   onCopyDiagnostics: () -> Unit,
-  onAbort: () -> Unit,
+  stopAction: ChatStopAction,
+  onStop: () -> Unit,
   onSend: () -> Unit,
 ) {
   val value = readValue()
@@ -3648,11 +3803,6 @@ private fun ChatComposer(
       modelUnavailable = modelUnavailableMessage != null,
     )
 
-  var progressExpanded by rememberSaveable { mutableStateOf(false) }
-  val progressComplete = progressCard?.let { progressCardIsComplete(it, activeRunCount > 0) } == true
-  LaunchedEffect(progressComplete) {
-    if (progressComplete) progressExpanded = false
-  }
   val activity = ChatComposerActivityState(dictationState, dictationPartialTranscript, preparingAttachments = shareStaging, queuingMessage = sendInFlight)
   val pillStrip: @Composable () -> Unit = {
     ChatComposerPillStrip(
@@ -3664,8 +3814,8 @@ private fun ChatComposer(
       progressCard = progressCard,
       hasActiveRun = activeRunCount > 0,
       progressCardPaused = progressCardPaused,
-      progressExpanded = progressExpanded,
-      onProgressExpandedChange = { progressExpanded = it },
+      progressOpen = progressOpen,
+      onOpenProgress = onOpenProgress,
     )
   }
   val auxiliaryContent: @Composable (Dp) -> Unit = { availableHeight ->
@@ -3706,9 +3856,6 @@ private fun ChatComposer(
         onFixConnection = onFixConnection,
         onCopyDiagnostics = onCopyDiagnostics,
       )
-    }
-    if (progressExpanded) {
-      progressCard?.let { card -> ChatProgressPanel(card, activeRunCount > 0, progressCardPaused, Modifier.heightIn(max = availableHeight)) }
     }
   }
 
@@ -3774,7 +3921,7 @@ private fun ChatComposer(
         }
       },
       trailing = {
-        val primaryAction = resolveChatComposerPrimaryAction(talkActive, activeRunCount > 0, hasContent)
+        val primaryAction = resolveChatComposerPrimaryAction(talkActive, stopAction != ChatStopAction.None, hasContent)
         Row(verticalAlignment = Alignment.CenterVertically) {
           if (talkActive) {
             LiveTalkButton(active = true, onClick = { if (ownerReady) onToggleTalk() })
@@ -3804,7 +3951,7 @@ private fun ChatComposer(
           }
           when (primaryAction) {
             ChatComposerPrimaryAction.Send -> SendButton(enabled = inputEnabled && sendEnabled, onClick = onSend)
-            ChatComposerPrimaryAction.Stop -> StopButton(onClick = onAbort)
+            ChatComposerPrimaryAction.Stop -> StopButton(stopAction, onStop)
             ChatComposerPrimaryAction.Talk -> LiveTalkButton(active = false, starting = talkStarting, enabled = inputEnabled && !dictationState.isActive && !talkStarting, onClick = { if (ownerReady) onToggleTalk() })
             ChatComposerPrimaryAction.None -> Unit
           }
@@ -4578,9 +4725,20 @@ private fun LiveTalkButton(
 }
 
 @Composable
-private fun StopButton(onClick: () -> Unit) {
+private fun StopButton(
+  action: ChatStopAction,
+  onClick: () -> Unit,
+) {
+  if (action == ChatStopAction.ReadOnly) {
+    val description = nativeString("Working. You can watch this chat but not stop it.")
+    Box(Modifier.size(ClawTheme.spacing.touchTarget).semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
+      CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = ClawTheme.colors.textMuted)
+    }
+    return
+  }
+  val description = if (action == ChatStopAction.InspectWorkers) nativeString("Stop a worker") else nativeString("Stop")
   ChatRoundButton(onClick, contentColor = ClawTheme.colors.primaryText, background = ClawTheme.colors.primary, circle = COMPOSER_ACTION_CIRCLE) {
-    ClawIcon(ClawIcons.Stop, contentDescription = nativeString("Stop"), size = 20.dp)
+    ClawIcon(ClawIcons.Stop, contentDescription = description, size = 20.dp)
   }
 }
 

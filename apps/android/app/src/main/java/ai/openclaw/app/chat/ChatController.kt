@@ -60,6 +60,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -67,6 +68,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -76,11 +78,13 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.putJsonArray
 import java.util.Base64
 import java.util.Locale
 import java.util.UUID
@@ -109,6 +113,10 @@ private val sessionSessionUsageFields = arrayOf("inputTokens", "outputTokens", "
 private val sessionRunFields = arrayOf("status", "lastRunError", "startedAt", "endedAt", "runtimeMs", "outputTokens")
 private val QUESTION_REFRESH_RETRY_DELAYS_MS = longArrayOf(1_000L, 2_000L, 4_000L)
 private val SWARM_REFRESH_RETRY_DELAYS_MS = longArrayOf(1_000L, 2_000L, 4_000L)
+private const val WORKER_PAGE_SIZE = 200
+private const val WORKER_REFRESH_DEBOUNCE_MS = 250L
+private const val WORKER_PREVIEW_ITEMS = 20
+private const val WORKER_PREVIEW_CHARS = 2_000
 private const val WEAR_AGENT_PULSE_SWARM_MAX_ROWS = 1_000
 private const val WEAR_AGENT_PULSE_SWARM_FETCH_LIMIT = WEAR_AGENT_PULSE_SWARM_MAX_ROWS + 1
 private const val WEAR_AGENT_PULSE_DIRECT_CHILDREN_GROUP = "__wear_agent_pulse_direct_children__"
@@ -613,6 +621,14 @@ class ChatController internal constructor(
 
   private val goalMutationsState = MutableStateFlow<Map<ChatComposerOwner, ChatGoalMutation>>(emptyMap())
   internal val goalMutations: StateFlow<Map<ChatComposerOwner, ChatGoalMutation>> = goalMutationsState.asStateFlow()
+  private val workerRosterState = MutableStateFlow(ChatWorkerRoster())
+  internal val workerRoster: StateFlow<ChatWorkerRoster> = workerRosterState.asStateFlow()
+  private val workerStopsState = MutableStateFlow<Map<String, ChatWorkerStop>>(emptyMap())
+  internal val workerStops: StateFlow<Map<String, ChatWorkerStop>> = workerStopsState.asStateFlow()
+  private val workerRefreshSequence = AtomicLong()
+  private var workerRefreshJob: Job? = null
+  private val progressRefreshTracker = ChatProgressRefreshTracker()
+  internal val progressRefreshes: StateFlow<Map<ChatComposerOwner, ChatProgressRefresh>> = progressRefreshTracker.states
 
   /** Requests whose outcome is unknown. Repeating the same decision resends the same request. */
   private val unconfirmedGoalRequests = ConcurrentHashMap<ChatComposerOwner, ChatGoalRequest>()
@@ -1388,6 +1404,8 @@ class ChatController internal constructor(
         refreshHealth = false,
       )
       clearProgressCard()
+      progressRefreshTracker.clear()
+      clearWorkers()
       liveHistoryMarker = null
       publishSessions(emptyList())
       sessionGroupCatalogMutable.value = SessionGroupCatalogSnapshot()
@@ -3694,6 +3712,7 @@ class ChatController internal constructor(
           _sessionBranchesLoading.value = false
           _sessionBranchSwitching.value = false
           clearProgressCard()
+          clearWorkers()
         }
         val activeAgentId = resolveAgentIdForSessionKey(key)
         publishSessions(
@@ -4143,6 +4162,13 @@ class ChatController internal constructor(
   private fun publishRunPresentation() {
     synchronized(gatewayScopeApplyLock) {
       val localRunIds = synchronized(pendingRuns) { pendingRuns.toSet() }
+      _pendingRunCount.value = localRunIds.size
+      selectedActiveRunPresentationState.value = resolveRunPresentation(localRunIds)
+    }
+  }
+
+  private fun resolveRunPresentation(localRunIds: Set<String>): ChatActiveRunPresentation =
+    synchronized(gatewayScopeApplyLock) {
       val session = currentSelectedSession()
       val rawAdvertisedRunIds = advertisedRunIds(session)
       val telemetry = synchronized(liveRunTelemetryLock) { liveRunTelemetryByRunId.toMap() }
@@ -4180,16 +4206,14 @@ class ChatController internal constructor(
             null
           }
         }
-      _pendingRunCount.value = localRunIds.size
-      selectedActiveRunPresentationState.value =
-        ChatActiveRunPresentation(
-          count = activeCount,
-          runId = selectedRunId,
-          clockKey = clockKey,
-          outputTokens = selectedRunId?.let { telemetry[it]?.outputTokens },
-        )
+      ChatActiveRunPresentation(
+        count = activeCount,
+        runId = selectedRunId,
+        exactRunId = liveLocalRunIds.union(liveAdvertisedRunIds).singleOrNull(),
+        clockKey = clockKey,
+        outputTokens = selectedRunId?.let { telemetry[it]?.outputTokens },
+      )
     }
-  }
 
   private fun pruneRunTelemetryToAuthoritativeOwnership() {
     activeHistoryReads.entries.removeAll { !it.value() }
@@ -4526,48 +4550,241 @@ class ChatController internal constructor(
     requestOutboxFlush()
   }
 
-  /** Stops the captured selection's active runs, even if navigation happens during a request. */
-  fun abort() {
-    val queuedWorkerRunId: String?
-    val (snapshot, runIds) =
+  private fun selectionSnapshot(selection: ChatSelection): SessionActionSnapshot? =
+    currentSessionActionSnapshot(_sessionKey.value)?.takeIf {
+      it.selectionGeneration == selection.generation && isCurrentComposerOwner(selection.owner)
+    }
+
+  /**
+   * Stops exactly the run [target] was drawn for; the Gateway may end the workers that run controls with it. Refused when
+   * the chat changed, that run is no longer its only live one, or [canStop] refuses the chat's sharing role. Workers may have
+   * started since the button was drawn, so without [cascadeConfirmed] their activity is checked again here.
+   */
+  internal fun abort(
+    target: ChatStopTarget,
+    cascadeConfirmed: Boolean = false,
+    canStop: (sharingRole: String?) -> Boolean = { true },
+  ): ChatStopResult {
+    val stopQueuedWorker: Boolean
+    val snapshot =
       synchronized(gatewayScopeApplyLock) {
-        val snapshot = currentSessionActionSnapshot(_sessionKey.value) ?: return
+        val snapshot = selectionSnapshot(target.selection) ?: return ChatStopResult.Refused
         val session = currentSelectedSession()
-        val advertised = advertisedRunIds(session)
-        queuedWorkerRunId =
-          if (session?.swarmGroupId != null && session.subagentRunState == "active" && session.status == "queued") advertised.singleOrNull() else null
-        val localChatRunIds = synchronized(pendingRuns) { pendingRuns.filterNot { it == queuedWorkerRunId } }
-        val knownRunIds = (localChatRunIds + advertised).distinct()
-        snapshot to
-          when {
-            knownRunIds.isNotEmpty() -> knownRunIds
-            selectedActiveRunPresentationState.value.count > 0 -> listOf(null)
-            else -> return
-          }
+        val live = resolveRunPresentation(synchronized(pendingRuns) { pendingRuns.toSet() })
+        if (live.exactRunId != target.runId || !canStop(session?.sharingRole)) return ChatStopResult.Refused
+        if (!cascadeConfirmed && (currentWorkers(target.selection.owner).active || _swarmGroups.value.any { it.running > 0 })) {
+          return ChatStopResult.NeedsConfirmation
+        }
+        stopQueuedWorker = session?.swarmGroupId != null && session.subagentRunState == "active" && session.status == "queued" && target.runId in advertisedRunIds(session)
+        snapshot
       }
     scope.launch {
-      for (runId in runIds) {
-        runCatchingCancellable {
-          val stopQueuedWorker = runId != null && runId == queuedWorkerRunId
-          val params =
-            buildJsonObject {
-              put(if (stopQueuedWorker) "key" else "sessionKey", JsonPrimitive(snapshot.sessionKey))
-              put("agentId", JsonPrimitive(snapshot.ownerAgentId))
-              if (runId != null) put("runId", JsonPrimitive(runId))
-            }
-          val method = if (stopQueuedWorker) "sessions.abort" else "chat.abort"
-          requestGatewayBound(snapshot.gatewayScope?.gatewayId, method, params.toString())
-        }.onFailure { err ->
-          synchronized(gatewayScopeApplyLock) {
-            if (isCurrentSessionAction(snapshot)) {
-              updateLocalizedErrorText(
-                err.message?.let(::verbatimText) ?: nativeText("Could not stop the response. Refresh and try again."),
-              )
-            }
+      runCatchingCancellable {
+        val params =
+          buildJsonObject {
+            put(if (stopQueuedWorker) "key" else "sessionKey", JsonPrimitive(snapshot.sessionKey))
+            put("agentId", JsonPrimitive(snapshot.ownerAgentId))
+            put("runId", JsonPrimitive(target.runId))
+          }
+        requestGatewayBound(snapshot.gatewayScope?.gatewayId, if (stopQueuedWorker) "sessions.abort" else "chat.abort", params.toString())
+      }.onFailure { err ->
+        synchronized(gatewayScopeApplyLock) {
+          if (isCurrentSessionAction(snapshot)) {
+            updateLocalizedErrorText(
+              err.message?.let(::verbatimText) ?: nativeText("Could not stop the response. Refresh and try again."),
+            )
           }
         }
       }
     }
+    return ChatStopResult.Sent
+  }
+
+  private fun clearWorkers() {
+    workerRefreshSequence.incrementAndGet()
+    workerRefreshJob?.cancel()
+    workerRosterState.value = ChatWorkerRoster()
+    workerStopsState.value = emptyMap()
+  }
+
+  /** Reads the open chat's workers, including those of other agents, which the session drawer leaves out. */
+  internal fun refreshWorkers(delayMs: Long = 0L) {
+    synchronized(gatewayScopeApplyLock) {
+      val snapshot = currentSessionActionSnapshot(_sessionKey.value) ?: return
+      val sequence = workerRefreshSequence.incrementAndGet()
+      workerRefreshJob?.cancel()
+      workerRosterState.update { roster ->
+        val current = roster.takeIf { it.isFor(snapshot.sessionKey, snapshot.selectionGeneration) }
+        (current ?: ChatWorkerRoster(snapshot.sessionKey, snapshot.selectionGeneration)).copy(loading = true)
+      }
+      workerRefreshJob =
+        scope.launch {
+          if (delayMs > 0) delay(delayMs)
+          fetchWorkers(snapshot, sequence)
+        }
+    }
+  }
+
+  private suspend fun fetchWorkers(
+    snapshot: SessionActionSnapshot,
+    sequence: Long,
+  ) {
+    val rows =
+      runCatchingCancellable {
+        collectChatSwarmChildSessions { offset ->
+          val params =
+            buildJsonObject {
+              put("includeGlobal", JsonPrimitive(false))
+              put("includeUnknown", JsonPrimitive(false))
+              put("spawnedBy", JsonPrimitive(snapshot.sessionKey))
+              put("limit", JsonPrimitive(WORKER_PAGE_SIZE))
+              put("offset", JsonPrimitive(offset))
+            }
+          val root =
+            requestGatewayJson(snapshot.gatewayScope?.gatewayId, "sessions.list", params).asObjectOrNull()
+              ?: throw IllegalStateException("invalid sessions.list response")
+          ChatSwarmSessionPage(
+            sessions = root["sessions"].asArrayOrNull().orEmpty().mapNotNull { parseSessionEntry(it.asObjectOrNull()) },
+            totalCount = root["totalCount"].asLongOrNull()?.toInt(),
+            nextOffset = root["nextOffset"].asLongOrNull()?.toInt(),
+            hasMore = root["hasMore"].asBooleanOrNull(),
+          )
+        }
+      }.onFailure { Log.w("OpenClawChat", "Worker list failed: ${it.message}") }.getOrNull()
+    synchronized(gatewayScopeApplyLock) {
+      if (sequence != workerRefreshSequence.get() || !isCurrentSessionAction(snapshot)) return
+      workerRosterState.update { roster ->
+        // A failed read keeps the last known workers in view.
+        if (rows == null) roster.copy(loading = false, failed = true) else roster.copy(rows = rows, loading = false, loaded = true, failed = false)
+      }
+    }
+  }
+
+  /**
+   * Applies a worker's event to an already requested roster at once, then re-reads it. Workers of other agents have no live
+   * row, so until that read succeeds the roster alone decides whether they may be stopped.
+   */
+  private fun observeWorkerEvent(payload: JsonObject) {
+    synchronized(gatewayScopeApplyLock) {
+      val roster = workerRosterState.value
+      if (!roster.isFor(_sessionKey.value, chatSelectionGeneration.value)) return
+      val session = payload["session"].asObjectOrNull() ?: payload
+      val event = parseSessionEntry(session, fallbackKey = payload.nonBlankString("sessionKey")) ?: return
+      val parents = chatSessionKeyAliases(roster.parentKey.orEmpty(), resolveAgentIdForSessionKey(_sessionKey.value))
+      val known = roster.rows.firstOrNull { it.key == event.key }
+      val parent = session.nonBlankString("parentSessionKey") ?: session.nonBlankString("spawnedBy")
+      if (parent !in parents && known == null) return
+      val others = roster.rows.filterNot { it.key == event.key }
+      val rows =
+        when {
+          payload["reason"].asStringOrNull() == "delete" -> {
+            others
+          }
+
+          // An invalidation without a row says too little to list a new worker.
+          known == null && eventSessionObject(payload) == null -> {
+            others
+          }
+
+          else -> {
+            others +
+              reconcileWorkerRow(
+                known = known,
+                event = event,
+                parentKeys = parents,
+                declaresParent = "parentSessionKey" in session || "spawnedBy" in session,
+                fullSnapshot = isFullSessionSnapshot(session),
+              )
+          }
+        }
+      workerRosterState.value = roster.copy(rows = rows)
+      refreshWorkers(WORKER_REFRESH_DEBOUNCE_MS)
+    }
+  }
+
+  /** The open chat's workers as it owns them now; one that moved to another chat or left is not among them. */
+  private fun currentWorkers(owner: ChatComposerOwner): ChatWorkers =
+    projectChatWorkers(
+      parent = currentSelectedSession(),
+      parentKeys = chatWorkerParentKeys(_sessionKey.value, owner),
+      live = _sessions.value,
+      roster =
+        workerRosterState.value
+          .takeIf { it.isFor(_sessionKey.value, chatSelectionGeneration.value) }
+          ?.rows
+          .orEmpty(),
+      swarmGroupIds = _swarmGroups.value.mapTo(mutableSetOf()) { it.groupId },
+      nowMs = System.currentTimeMillis(),
+    )
+
+  /**
+   * Ends exactly [runId] of one worker; the open chat and its other workers keep running. False when nothing was sent:
+   * the chat changed, it no longer owns that worker, another run took over, or [canStop] refuses the worker.
+   */
+  internal fun stopWorker(
+    selection: ChatSelection,
+    workerKey: String,
+    runId: String,
+    canStop: (ChatWorker) -> Boolean = { true },
+  ): Boolean {
+    val worker: ChatWorker
+    val snapshot =
+      synchronized(gatewayScopeApplyLock) {
+        val snapshot = selectionSnapshot(selection) ?: return false
+        worker = currentWorkers(selection.owner).all.firstOrNull { it.key == workerKey && it.stopRunId == runId && canStop(it) } ?: return false
+        snapshot
+      }
+    val stop = ChatWorkerStop(runId)
+    if (workerStopsState.getAndUpdate { if (it[workerKey] == stop) it else it + (workerKey to stop) }[workerKey] == stop) return false
+    scope.launch {
+      val result =
+        runCatchingCancellable {
+          val params =
+            buildJsonObject {
+              put("key", JsonPrimitive(workerKey))
+              worker.agentId?.let { put("agentId", JsonPrimitive(it)) }
+              put("runId", JsonPrimitive(runId))
+            }
+          requestGatewayBound(snapshot.gatewayScope?.gatewayId, "sessions.abort", params.toString())
+        }
+      synchronized(gatewayScopeApplyLock) {
+        if (!isCurrentSessionAction(snapshot)) return@launch
+        if (result.isFailure) {
+          Log.w("OpenClawChat", "Worker stop failed: ${result.exceptionOrNull()?.message}")
+          workerStopsState.update { if (it[workerKey] == stop) it + (workerKey to stop.copy(failed = true)) else it }
+          return@launch
+        }
+      }
+      // "No active run" also succeeds: either way the row is stale until it is read again.
+      refreshSessionsForCurrentWindow()
+      fetchWorkers(snapshot, workerRefreshSequence.incrementAndGet())
+      workerStopsState.update { if (it[workerKey] == stop) it - workerKey else it }
+    }
+    return true
+  }
+
+  /** The tail of a worker's own transcript, read without opening it. */
+  internal suspend fun loadWorkerOutput(workerKey: String): ChatWorkerOutput {
+    val gatewayId = currentCacheScope()?.gatewayId
+    val params =
+      buildJsonObject {
+        putJsonArray("keys") { add(JsonPrimitive(workerKey)) }
+        put("limit", JsonPrimitive(WORKER_PREVIEW_ITEMS))
+        put("maxChars", JsonPrimitive(WORKER_PREVIEW_CHARS))
+      }
+    return runCatchingCancellable { parseChatWorkerOutput(requestGatewayJson(gatewayId, "sessions.preview", params), workerKey) }
+      .getOrDefault(ChatWorkerOutput.Unavailable)
+  }
+
+  /** Reads one session by key for a chat whose parent is outside the loaded list. */
+  internal suspend fun describeSession(
+    sessionKey: String,
+    agentId: String?,
+  ): ChatSessionEntry? {
+    val gatewayId = currentCacheScope()?.gatewayId
+    return runCatchingCancellable {
+      parseSessionEntry(fetchSessionDescription(sessionKey, agentId) { method, params -> requestGatewayBound(gatewayId, method, params) })
+    }.getOrNull()
   }
 
   fun handleGatewayEvent(
@@ -7647,6 +7864,7 @@ class ChatController internal constructor(
 
   private fun handleSessionsChangedEvent(payloadJson: String) {
     val payload = json.parseToJsonElement(payloadJson).asObjectOrNull() ?: return
+    observeWorkerEvent(payload)
     val swarmEvent = observeSwarmEvent(payload)
     val swarmSource = payload["session"].asObjectOrNull()
     val swarmKindElement = if ("kind" in payload) payload["kind"] else swarmSource?.get("kind")
@@ -8376,6 +8594,78 @@ class ChatController internal constructor(
     _progressCard.value = null
   }
 
+  private fun progressCardRequestKey(
+    sessionKey: String,
+    agentId: String?,
+  ): String {
+    val routing = sessionRouting.value
+    val keyAgent = resolveAgentIdFromMainSessionKey(sessionKey)
+    val rest = if (keyAgent == null) sessionKey else sessionKey.split(":", limit = 3).last()
+    val isMain = rest == "main" || rest == routing?.mainKey
+    return when {
+      sessionKey == "global" || (routing?.mainSessionKey == "global" && isMain) -> "global"
+      agentId != null && !routing?.mainKey.isNullOrBlank() && isMain -> "agent:$agentId:${routing.mainKey}"
+      agentId != null && keyAgent == null -> "agent:$agentId:$sessionKey"
+      else -> sessionKey
+    }
+  }
+
+  private fun noteProgressCardLoaded(
+    gatewayId: String?,
+    sessionKey: String,
+    agentId: String?,
+    revision: Int,
+  ) {
+    progressRefreshes.value.keys
+      .filter { it.gatewayStableId == gatewayId && it.agentId == agentId && sameOutboxSession(it.sessionKey, sessionKey) }
+      .forEach { progressRefreshTracker.cardLoaded(it, revision) }
+  }
+
+  /**
+   * Asks the Gateway to rewrite this chat's Task Progress. It reports back through [progressRefreshes]; the card itself
+   * arrives by the usual change event. False when the chat changed or its refresh is already running.
+   */
+  internal fun requestProgressRefresh(
+    owner: ChatComposerOwner,
+    expectedSelectionGeneration: Long,
+  ): Boolean {
+    val snapshot =
+      synchronized(gatewayScopeApplyLock) {
+        currentSessionActionSnapshot(owner.sessionKey)?.takeIf { isCurrentComposerOwner(owner) && it.selectionGeneration == expectedSelectionGeneration }
+          ?: return false
+      }
+    val request = progressRefreshTracker.begin(owner, currentRevision = _progressCard.value?.revision ?: 0) ?: return false
+    val key = request.idempotencyKey
+    scope.launch {
+      val finished =
+        withTimeoutOrNull(PROGRESS_CARD_REFRESH_TIMEOUT_MS) {
+          try {
+            val lease = captureRequestLease(snapshot.gatewayScope) ?: throw GatewayRequestNotEnqueued("not connected")
+            val requestKey = progressCardRequestKey(snapshot.sessionKey, snapshot.ownerAgentId)
+            val params =
+              buildJsonObject {
+                put("sessionKey", JsonPrimitive(requestKey))
+                if (requestKey == "global") put("agentId", JsonPrimitive(snapshot.ownerAgentId))
+                put("idempotencyKey", JsonPrimitive(key))
+              }
+            val receipt = lease.request(PROGRESS_CARD_REFRESH_METHOD, params.toString(), PROGRESS_CARD_REFRESH_TIMEOUT_MS)
+            progressRefreshTracker.accepted(owner, key, parseProgressCardRefreshBaseline(json.parseToJsonElement(receipt)))
+          } catch (err: CancellationException) {
+            throw err
+          } catch (err: Throwable) {
+            val terminal = (err as? GatewayRequestRejected)?.gatewayError?.details?.code == PROGRESS_CARD_REFRESH_TERMINAL
+            progressRefreshTracker.failed(owner, key, terminal)
+            Log.w("OpenClawChat", "Progress refresh failed: ${err.message}")
+          }
+          progressRefreshes.first { states -> states[owner]?.takeIf { it.idempotencyKey == key }?.phase != ChatProgressRefreshPhase.Pending }
+        }
+      if (finished == null) progressRefreshTracker.timedOut(owner, key)
+      // A missed change event must not leave the old card in place.
+      if (isCurrentSessionAction(snapshot) && progressRefreshes.value[owner]?.phase != ChatProgressRefreshPhase.Updated) refreshProgressCard()
+    }
+    return true
+  }
+
   private fun refreshProgressCard() {
     val generation = progressCardFetchGeneration.incrementAndGet()
     progressCardNeedsRetry = false
@@ -8396,16 +8686,7 @@ class ChatController internal constructor(
 
       try {
         val routing = sessionRouting.value
-        val keyAgent = resolveAgentIdFromMainSessionKey(sessionKey)
-        val rest = if (keyAgent == null) sessionKey else sessionKey.split(":", limit = 3).last()
-        val isMain = rest == "main" || rest == routing?.mainKey
-        val requestKey =
-          when {
-            sessionKey == "global" || (routing?.mainSessionKey == "global" && isMain) -> "global"
-            agentId != null && !routing?.mainKey.isNullOrBlank() && isMain -> "agent:$agentId:${routing.mainKey}"
-            agentId != null && keyAgent == null -> "agent:$agentId:$sessionKey"
-            else -> sessionKey
-          }
+        val requestKey = progressCardRequestKey(sessionKey, agentId)
         if (requestKey == "global" && (agentId == null || gatewayAdvertisesCapability("progress-card-agent-scope-v1") != true)) {
           publishGatewayState(lease, ::isCurrent) {
             if (_errorText.value == null) updateLocalizedErrorText(progressCardUpgradeError)
@@ -8428,6 +8709,7 @@ class ChatController internal constructor(
         publishGatewayState(lease, ::isCurrent) {
           parsed.sessionKey?.let { progressCardScopeKey = it }
           _progressCard.value = parsed.card
+          parsed.card?.let { card -> noteProgressCardLoaded(gatewayScope?.gatewayId, sessionKey, agentId, card.revision) }
           if (_errorText.value == progressCardUpgradeError) updateErrorText(null)
         }
       } catch (err: CancellationException) {

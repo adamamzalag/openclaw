@@ -13,6 +13,7 @@ import ai.openclaw.app.chat.ChatOutboxItem
 import ai.openclaw.app.chat.ChatPendingToolCall
 import ai.openclaw.app.chat.ChatPermissionMode
 import ai.openclaw.app.chat.ChatProgressCard
+import ai.openclaw.app.chat.ChatProgressRefresh
 import ai.openclaw.app.chat.ChatQuestionDraft
 import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatReactionSummary
@@ -20,10 +21,16 @@ import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatSessionMutationBinding
 import ai.openclaw.app.chat.ChatSessionPatch
+import ai.openclaw.app.chat.ChatStopResult
+import ai.openclaw.app.chat.ChatStopTarget
 import ai.openclaw.app.chat.ChatSwarmGroup
 import ai.openclaw.app.chat.ChatThinkingLevelSelection
 import ai.openclaw.app.chat.ChatTranscriptAnchorState
 import ai.openclaw.app.chat.ChatWidgetResource
+import ai.openclaw.app.chat.ChatWorker
+import ai.openclaw.app.chat.ChatWorkerOutput
+import ai.openclaw.app.chat.ChatWorkerRoster
+import ai.openclaw.app.chat.ChatWorkerStop
 import ai.openclaw.app.chat.FolderEdit
 import ai.openclaw.app.chat.FolderOwner
 import ai.openclaw.app.chat.GatewayDefaultAgentOwner
@@ -56,6 +63,7 @@ import ai.openclaw.app.i18n.NativeText
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.push.resolvePushDestination
 import ai.openclaw.app.systemagent.SystemAgentChatState
+import ai.openclaw.app.ui.ChatDestination
 import ai.openclaw.app.ui.GatewayConnectPlan
 import ai.openclaw.app.ui.GatewayProxyAuthAction
 import ai.openclaw.app.ui.GatewaySavedAuthAction
@@ -362,6 +370,9 @@ class MainViewModel internal constructor(
   private val conversationNavigations = MutableStateFlow(0)
   internal val pendingConversationNavigations: StateFlow<Int> = conversationNavigations.asStateFlow()
   private val requestedSettingsRouteState = MutableStateFlow<SettingsRoute?>(null)
+
+  // Set before the destination it describes: that Chat request came from a notification.
+  private val requestedChatDeepLink = MutableStateFlow(false)
   internal val requestedSettingsRoute: StateFlow<SettingsRoute?> get() = requestedSettingsRouteState
 
   internal class GatewayAdditionRequest {
@@ -688,6 +699,11 @@ class MainViewModel internal constructor(
     runtimeState(initial = false) { it.sessionCompactAvailable }
   internal val chatCompactingSessions: StateFlow<Set<ChatComposerOwner>> =
     runtimeState(initial = emptySet()) { it.chat.compactingSessions }
+  internal val progressRefreshAvailable: StateFlow<Boolean> = runtimeState(initial = false) { it.progressRefreshAvailable }
+  internal val chatProgressRefreshes: StateFlow<Map<ChatComposerOwner, ChatProgressRefresh>> =
+    runtimeState(initial = emptyMap()) { it.chat.progressRefreshes }
+  internal val chatWorkerRoster: StateFlow<ChatWorkerRoster> = runtimeState(initial = ChatWorkerRoster()) { it.chat.workerRoster }
+  internal val chatWorkerStops: StateFlow<Map<String, ChatWorkerStop>> = runtimeState(initial = emptyMap()) { it.chat.workerStops }
   internal val chatGoalSupport: StateFlow<ChatGoalSupport> = runtimeState(initial = ChatGoalSupport()) { it.chatGoalSupport }
   internal val chatGoalMutations: StateFlow<Map<ChatComposerOwner, ChatGoalMutation>> =
     runtimeState(initial = emptyMap()) { it.chat.goalMutations }
@@ -1265,6 +1281,7 @@ class MainViewModel internal constructor(
       if (current()) {
         runtime.finishGatewayConnectionOperation(operation, unlessHandedOff = true)
         requestedSettingsRouteState.value = if (owner == null) SettingsRoute.Approvals else null
+        requestedChatDeepLink.value = owner != null
         _requestedHomeDestination.value = if (owner == null) HomeDestination.Settings else HomeDestination.Chat
       }
     }
@@ -1376,8 +1393,11 @@ class MainViewModel internal constructor(
     _requestedHomeDestination.value = null
   }
 
+  internal fun takeRequestedChatDeepLink(): Boolean = requestedChatDeepLink.value.also { requestedChatDeepLink.value = false }
+
   fun requestHomeDestination(destination: HomeDestination) {
     setInitialChatEligible(false)
+    requestedChatDeepLink.value = false
     _requestedHomeDestination.value = destination
   }
 
@@ -1393,6 +1413,7 @@ class MainViewModel internal constructor(
           if (isCurrent() && selection.isCurrent()) {
             runtime.finishGatewayConnectionOperation(isCurrent, unlessHandedOff = true)
             requestedSettingsRouteState.value = if (target.owner == null) SettingsRoute.Approvals else null
+            requestedChatDeepLink.value = target.owner != null
             _requestedHomeDestination.value = if (target.owner == null) HomeDestination.Settings else HomeDestination.Chat
           }
         }
@@ -1417,7 +1438,8 @@ class MainViewModel internal constructor(
         is GatewayTargetSelection.Selected -> {
           if (isCurrent() && selection.isCurrent()) {
             runtime.finishGatewayConnectionOperation(isCurrent, unlessHandedOff = true)
-            requestHomeDestination(HomeDestination.Chat)
+            requestedChatDeepLink.value = true
+            _requestedHomeDestination.value = HomeDestination.Chat
           }
         }
 
@@ -2270,6 +2292,12 @@ class MainViewModel internal constructor(
     )
   }
 
+  /** The chat that is open right now, read past the frame on screen. Null while its agent is unknown. */
+  internal fun currentChatDestination(): ChatDestination? =
+    currentChatComposerOwner()
+      ?.takeIf { it.routingVerified }
+      ?.let { ChatDestination(it.gatewayStableId, it.agentId, it.sessionKey) }
+
   /** Captures a share before async runtime startup; later hello/alias resolution may migrate it. */
   private fun currentOrProvisionalChatComposerOwner(): ChatComposerOwner =
     currentChatComposerOwner()
@@ -2400,7 +2428,41 @@ class MainViewModel internal constructor(
     offset: Int?,
   ): SessionBrowserPage? = ensureRuntime().chat.fetchSessionPage(search = search, archived = archived, limit = limit, offset = offset)
 
-  fun abortChat(): Unit = ensureRuntime().chat.abort()
+  /** [cascadeConfirmed] means the user was told that the chat's workers may stop with it. */
+  internal fun abortChat(
+    target: ChatStopTarget,
+    cascadeConfirmed: Boolean,
+  ): ChatStopResult {
+    val runtime = ensureRuntime()
+    return runtime.chat.abort(target, cascadeConfirmed) { role -> operatorScopesAllowSessionWrite(runtime.operatorScopes.value, role) }
+  }
+
+  internal fun refreshChatWorkers() {
+    runtimeRef.value?.chat?.refreshWorkers()
+  }
+
+  internal fun canStopChatWorker(worker: ChatWorker): Boolean {
+    val runtime = runtimeRef.value ?: return false
+    return operatorScopesAllowSessionWrite(runtime.operatorScopes.value, worker.session.sharingRole)
+  }
+
+  internal fun stopChatWorker(
+    selection: ChatSelection,
+    workerKey: String,
+    runId: String,
+  ): Boolean = ensureRuntime().chat.stopWorker(selection, workerKey, runId, ::canStopChatWorker)
+
+  internal suspend fun loadChatWorkerOutput(workerKey: String): ChatWorkerOutput = ensureRuntime().chat.loadWorkerOutput(workerKey)
+
+  internal suspend fun describeChatSession(
+    sessionKey: String,
+    agentId: String?,
+  ): ChatSessionEntry? = ensureRuntime().chat.describeSession(sessionKey, agentId)
+
+  internal fun requestChatProgressRefresh(
+    owner: ChatComposerOwner,
+    selectionGeneration: Long,
+  ): Boolean = ensureRuntime().chat.requestProgressRefresh(owner, selectionGeneration)
 
   fun startNewChat(worktree: Boolean = false): Unit = ensureRuntime().startNewChat(worktree = worktree)
 
