@@ -240,6 +240,7 @@ class ChatControllerOutboxTest {
     val sentMessages = mutableListOf<String>()
     val sentSessionKeys = mutableListOf<String>()
     val sentAgentIds = mutableListOf<String>()
+    val sentReplyIds = mutableListOf<String?>()
     val sentThinkingLevels = mutableListOf<String>()
     val sentAttachmentFileNames = mutableListOf<List<String>>()
     val historyAgentIds = mutableListOf<String?>()
@@ -289,6 +290,7 @@ class ChatControllerOutboxTest {
           sentMessages += message
           sentSessionKeys += sessionKey
           sentAgentIds += agentId
+          sentReplyIds += (params["replyToId"] as? JsonPrimitive)?.content
           sentThinkingLevels += (params["thinking"] as JsonPrimitive).content
           sentAttachmentFileNames +=
             (params["attachments"] as? JsonArray)
@@ -519,6 +521,61 @@ class ChatControllerOutboxTest {
       val second = controller()
       advanceUntilIdle()
       assertEquals(listOf("offline hello"), second.outboxItems.value.map { it.text })
+    }
+
+  @Test
+  fun replyFallbackNeverAdmitsAnEmptyDraftAndNeverUsesALocalId() =
+    outboxTest {
+      val chat = controller()
+      chat.load("main")
+      advanceUntilIdle()
+      val reply = ChatReplyTarget(null, "Alex", "Source text")
+      assertFalse(chat.sendMessageAwaitAcceptance("   ", "off", emptyList(), reply = reply))
+      assertTrue(chat.outboxItems.value.isEmpty())
+      assertTrue(chat.sendMessageAwaitAcceptance("Own words", "off", emptyList(), reply = reply))
+      assertEquals(
+        "> Source text\n\nOwn words",
+        chat.outboxItems.value
+          .single()
+          .text,
+      )
+    }
+
+  @Test
+  fun selectedReplySendsTheExactPassageAlongsideTheSourceId() =
+    outboxTest {
+      val chat = controller()
+      chat.load("main")
+      advanceUntilIdle()
+      val original = "Intro ".repeat(400) + "Selected text\n  indented line\n" + "x".repeat(600)
+      val passage = original.substringAfter("Intro ".repeat(400))
+      val selected = ChatReplyTarget.forMessage("source", "Alex", passage, selected = true)
+      val restored = StoredChatInput.decode(StoredChatInput("My reply", selected).encode())
+      assertTrue(chat.sendMessageAwaitAcceptance(restored.text, "off", emptyList(), reply = restored.reply))
+      assertTrue(chat.sendMessageAwaitAcceptance("Whole reply", "off", emptyList(), reply = ChatReplyTarget.forMessage("source", "Alex", original)))
+      gateway.online = true
+      chat.handleGatewayEvent("health", null)
+      advanceUntilIdle()
+      assertEquals(listOf("source", "source"), gateway.sentReplyIds)
+      val quoted = passage.take(500).lineSequence().joinToString("\n") { "> $it" }
+      assertEquals(listOf("$quoted\n\nMy reply", "Whole reply"), gateway.sentMessages)
+    }
+
+  @Test
+  fun historyDecodesUserAndAssistantReferencesWithoutExposingUnavailableMessages() =
+    outboxTest {
+      gateway.historyMessagesJson =
+        """[
+          {"role":"user","content":"One","__openclaw":{"id":"first","replyToId":"origin","replyToMessage":{"ok":true,"message":{"role":"user","senderLabel":"Alex","content":"Original","__openclaw":{"id":"origin"}}}}},
+          {"role":"assistant","content":"Two","openclawDelivery":{"replyToId":"missing"},"__openclaw":{"id":"next","replyToMessage":{"ok":false,"message":{"content":"not visible"}}}}
+        ]"""
+      gateway.online = true
+      val chat = controller()
+      chat.load("main")
+      chat.handleGatewayEvent("health", null)
+      advanceUntilIdle()
+      val replies = chat.messages.value.map { it.replyTarget }
+      assertEquals(listOf(ChatReplyTarget("origin", "Alex", "Original"), ChatReplyTarget("missing", unavailable = true)), replies)
     }
 
   @Test
@@ -1049,7 +1106,8 @@ class ChatControllerOutboxTest {
       val first = controller(processScope)
       first.load("main")
       advanceUntilIdle()
-      first.sendMessageAwaitAcceptance(message = "manual retry only", thinkingLevel = "off", attachments = emptyList())
+      val reply = ChatReplyTarget("source-entry", "Alex", "Not part of the body")
+      first.sendMessageAwaitAcceptance(message = "manual retry only", thinkingLevel = "off", attachments = emptyList(), reply = reply)
 
       gateway.online = true
       gateway.sendFailureAfterDispatch =
@@ -1076,6 +1134,8 @@ class ChatControllerOutboxTest {
       restarted.retryOutboxCommand(ambiguous.id)
       advanceUntilIdle()
       assertEquals(listOf(ambiguous.id, ambiguous.id), gateway.sentIdempotencyKeys)
+      assertEquals(listOf("source-entry", "source-entry"), gateway.sentReplyIds)
+      assertEquals(listOf("manual retry only", "manual retry only"), gateway.sentMessages)
       assertTrue(restarted.outboxItems.value.isEmpty())
     }
 

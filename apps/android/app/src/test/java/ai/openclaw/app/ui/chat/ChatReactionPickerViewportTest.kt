@@ -58,9 +58,10 @@ class ChatReactionPickerViewportTest {
   fun roomyPickerStillTogglesAnExistingReactionAndReturnsFromCustomEntry() {
     val actions = showMessage(fontScale = 1f)
     composeRule.onNodeWithContentDescription("Add reaction").performClick()
-    composeRule.onNodeWithText("More…").performTouchInput { click() }
+    composeRule.onNode(isDialog()).assertDoesNotExist()
+    composeRule.onNodeWithContentDescription("More…").performTouchInput { click() }
     composeRule.onNodeWithText("Back to quick reactions").performTouchInput { click() }
-    composeRule.onNodeWithText("Quick reactions").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Quick reactions").assertIsDisplayed()
     assertTrue(actions.isEmpty())
     composeRule.onNodeWithText("👍").performTouchInput { click() }
     assertEquals(listOf(Triple("saved-reply", "👍", true)), actions)

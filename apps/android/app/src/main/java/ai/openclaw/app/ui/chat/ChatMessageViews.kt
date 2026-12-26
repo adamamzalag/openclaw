@@ -1,10 +1,12 @@
 package ai.openclaw.app.ui.chat
 
+import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.chat.ChatOutboxAttachment
 import ai.openclaw.app.chat.ChatOutboxItem
 import ai.openclaw.app.chat.ChatOutboxStatus
 import ai.openclaw.app.chat.OUTBOX_BRANCH_CHANGED_ERROR
+import ai.openclaw.app.chat.StoredChatInput
 import ai.openclaw.app.chat.chatOutboxDisplayError
 import ai.openclaw.app.chat.imageLoadKey
 import ai.openclaw.app.chat.normalizeVisibleChatMessageRole
@@ -19,8 +21,10 @@ import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
+import ai.openclaw.app.ui.design.contrastRatio
 import ai.openclaw.app.ui.design.hairlineOn
 import ai.openclaw.app.ui.design.hairlineStrongOn
+import ai.openclaw.app.ui.design.isDark
 import ai.openclaw.app.ui.design.selectionMarker
 import ai.openclaw.app.ui.design.statusColorOn
 import ai.openclaw.app.ui.design.userBubble
@@ -120,11 +124,11 @@ internal fun ChatBubbleContainer(
       if (separateContent) {
         Column(
           horizontalAlignment = if (user) Alignment.End else Alignment.Start,
-          verticalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(if (user) 8.dp else 4.dp),
           content = content,
         )
       } else {
-        ChatMessageTextSurface(user, content)
+        ChatMessageTextSurface(user, content = content)
       }
     }
   }
@@ -133,24 +137,41 @@ internal fun ChatBubbleContainer(
 @Composable
 internal fun ChatMessageTextSurface(
   user: Boolean,
+  assistantAnswer: Boolean = false,
   content: @Composable ColumnScope.() -> Unit,
 ) {
-  val bubble = ClawTheme.colors.chatUserBubble
+  val bubble =
+    when {
+      user -> ClawTheme.colors.chatUserBubble
+      assistantAnswer -> ClawTheme.colors.chatAssistantBubble
+      else -> Color.Transparent
+    }
   Surface(
     modifier =
       Modifier.layout { measurable, constraints ->
-        val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = (constraints.maxWidth * chatBubbleWidthFraction(user)).roundToInt()))
+        val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = (constraints.maxWidth * chatBubbleWidthFraction(user, assistantAnswer)).roundToInt()))
         layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
       },
-    shape = RoundedCornerShape(if (user) CHAT_BUBBLE_CORNER_RADIUS_DP.dp else 0.dp),
-    color = if (user) bubble else Color.Transparent,
+    shape = RoundedCornerShape(if (user || assistantAnswer) CHAT_BUBBLE_CORNER_RADIUS_DP.dp else 0.dp),
+    color = bubble,
     contentColor = ClawTheme.colors.text,
     tonalElevation = 0.dp,
     shadowElevation = 0.dp,
   ) {
-    CompositionLocalProvider(LocalChatMarkdownSurface provides if (user) bubble else null) {
+    CompositionLocalProvider(LocalChatMarkdownSurface provides if (user || assistantAnswer) bubble else null) {
       Column(
-        modifier = Modifier.padding(horizontal = chatMessageTextInset(user), vertical = if (user) 8.dp else 0.dp),
+        modifier =
+          Modifier.padding(
+            horizontal = chatMessageTextInset(user || assistantAnswer),
+            vertical =
+              if (assistantAnswer) {
+                6.dp
+              } else if (user) {
+                8.dp
+              } else {
+                0.dp
+              },
+          ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         content = content,
       )
@@ -158,10 +179,36 @@ internal fun ChatMessageTextSurface(
   }
 }
 
-internal fun chatBubbleWidthFraction(isUser: Boolean): Float = if (isUser) 0.84f else 1f
+internal fun chatBubbleWidthFraction(
+  isUser: Boolean,
+  assistantAnswer: Boolean = false,
+): Float =
+  when {
+    isUser -> 0.84f
+    assistantAnswer -> 0.94f
+    else -> 1f
+  }
 
-/** Assistant prose sits on the transcript edge, in line with Worked and tool rows. */
-internal fun chatMessageTextInset(isUser: Boolean): Dp = if (isUser) 14.dp else 0.dp
+internal fun chatMessageTextInset(bounded: Boolean): Dp = if (bounded) 14.dp else 0.dp
+
+internal val ClawColors.chatAssistantBubble: Color
+  get() {
+    val stone = if (isDark) surfaceRaised else Color(0xFFECEAE6)
+    return if (contrastRatio(text, stone) >= 4.5f) stone else surface
+  }
+
+internal fun ChatMessage.isAssistantAnswer(
+  workRow: Boolean,
+  unresolvedTools: Boolean,
+): Boolean =
+  role == "assistant" &&
+    !workRow &&
+    !unresolvedTools &&
+    !isError &&
+    !isSyntheticDisplay &&
+    provenance == null &&
+    (phase == null || phase == "final_answer") &&
+    content.any { it.type == "text" && !it.text.isNullOrBlank() }
 
 internal const val CHAT_BUBBLE_CORNER_RADIUS_DP = 16
 
@@ -425,7 +472,9 @@ fun ChatOutboxBubble(
     speaker = nativeString("You"),
   ) {
     // Same shape as the sent bubble: photo, the author's text (no "See attached."), voice row.
-    val parts = remember(item.text, item.attachments) { chatOutboxBubbleParts(item.text, item.attachments) }
+    val input = remember(item.text) { StoredChatInput.decode(item.text) }
+    input.reply?.let { ChatReplyHeader(it) }
+    val parts = remember(input, item.attachments) { chatOutboxBubbleParts(input.text, item.attachments) }
     // Page queued photos like the sent bubble so only one window of stored previews is decoded at once.
     val imageCount = parts.count { it.attachment != null && it.content.type == "image" }
     var imagePage by rememberSaveable(item.id) { mutableIntStateOf(0) }

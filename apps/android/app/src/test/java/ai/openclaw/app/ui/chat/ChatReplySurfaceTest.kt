@@ -1,0 +1,137 @@
+package ai.openclaw.app.ui.chat
+
+import ai.openclaw.app.ChatReplyDrafts
+import ai.openclaw.app.ChatSpeechBubbles
+import ai.openclaw.app.chat.ChatComposerOwner
+import ai.openclaw.app.chat.ChatDraftStore
+import ai.openclaw.app.chat.ChatMessage
+import ai.openclaw.app.chat.ChatMessageContent
+import ai.openclaw.app.chat.ChatReactionSummary
+import ai.openclaw.app.chat.ChatReplyTarget
+import ai.openclaw.app.chat.StoredChatDraft
+import ai.openclaw.app.chat.StoredChatInput
+import ai.openclaw.app.gateway.MessageReactionSummaryIdentitiesItem
+import android.content.Context
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+class ChatReplySurfaceTest {
+  @get:Rule
+  val folder = TemporaryFolder()
+  private val owner = ChatComposerOwner("gateway", "agent", "agent:agent:main")
+  private val other = owner.copy(sessionKey = "agent:agent:other")
+  private val target = ChatReplyTarget("original", "Alex", "Source preview")
+
+  @Test
+  fun replyOnlyAndEditedDraftsSurviveDiskRestartWithoutChangingInputOrCrossingOwners() =
+    runTest {
+      val file = File(folder.root, "drafts.json")
+      val store = ChatDraftStore(file, this)
+      val drafts = ChatReplyDrafts(emptyList())
+      val input = listOf(StoredChatDraft(other, "  my own words\n"))
+      drafts.set(owner, target)
+      assertNull(drafts[other])
+      drafts.set(other, target.copy(sourceId = "different"))
+      store.openSession().publish { drafts.checkpoint(input) }
+      store.flush()
+      val recovered = ChatReplyDrafts(ChatDraftStore(file, this).openSession().restored)
+      assertEquals(target, recovered[owner])
+      assertEquals("different", recovered[other]?.sourceId)
+      assertEquals(input, recovered.initialDrafts)
+      recovered.set(owner, null)
+      assertNull(recovered[owner])
+      assertEquals(listOf(other), recovered.checkpoint(input).map { it.owner })
+      recovered.removeOwners { it == other }
+      assertNull(recovered[other])
+    }
+
+  @Test
+  fun admissionRecoversTheTargetOnlyOnRefusalAndPreservesNextReply() {
+    val drafts = ChatReplyDrafts(emptyList())
+    drafts.set(owner, target)
+    val pending = drafts.checkpoint(listOf(StoredChatDraft(owner, "Input", "send")))
+    val recovered = ChatReplyDrafts(pending)
+    assertNull(recovered[owner])
+    recovered.resolve("send", false)
+    assertEquals(target, recovered[owner])
+    val accepted = ChatReplyDrafts(pending)
+    accepted.resolve("send", true)
+    assertNull(accepted[owner])
+    val replacement = target.copy(sourceId = "next")
+    drafts.set(owner, replacement)
+    drafts.resolve("send", true)
+    assertEquals(replacement, drafts[owner])
+    val literal = StoredChatInput("user data", target).encode()
+    assertEquals(StoredChatInput(literal), StoredChatInput.decode(StoredChatInput(literal).encode()))
+  }
+
+  @Test
+  fun sourceNavigationUsesVisibleRowIdentityAndNeverRevealsDeniedOrHiddenSources() {
+    val source = ChatMessage("local", "user", listOf(ChatMessageContent(text = "First\nsecond")), null, entryId = "original", senderLabel = "Alex")
+    val rows = listOf(ChatTimelineItem.Thinking, ChatTimelineItem.Message(source))
+    assertEquals(ChatReplyLink(target.copy(preview = "First second"), 1), resolveChatReply(target, rows, null))
+    assertNull(resolveChatReply(target, emptyList(), null).rowIndex)
+    assertNull(resolveChatReply(target.copy(unavailable = true), rows, null).rowIndex)
+    val hidden = listOf(ChatTimelineItem.Message(source.copy(privateCommandRedactedContent = emptyList())))
+    assertEquals(ChatReplyLink(ChatReplyTarget("original", unavailable = true), null), resolveChatReply(target, hidden, null))
+  }
+
+  @Test
+  fun speechBubblesDefaultOnAndPersistPerChatOnlyForFinalAnswers() {
+    val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("bubble-test", Context.MODE_PRIVATE)
+    val settings = ChatSpeechBubbles(prefs)
+    assertTrue(settings.speechBubblesEnabled(owner))
+    settings.setSpeechBubblesEnabled(owner, false)
+    val restarted = ChatSpeechBubbles(prefs)
+    assertFalse(restarted.speechBubblesEnabled(owner))
+    assertTrue(restarted.speechBubblesEnabled(other))
+    val answer = ChatMessage("a", "assistant", listOf(ChatMessageContent(text = "Body")), null)
+    assertTrue(answer.isAssistantAnswer(false, false))
+    assertTrue(answer.copy(phase = "final_answer").isAssistantAnswer(false, false))
+    assertFalse(answer.isAssistantAnswer(true, false))
+    assertFalse(answer.isAssistantAnswer(false, true))
+    assertFalse(answer.copy(phase = "commentary").isAssistantAnswer(false, false))
+    assertFalse(answer.copy(content = listOf(ChatMessageContent(type = "thinking", text = "Reasoning"))).isAssistantAnswer(false, false))
+  }
+
+  @Test
+  fun latencyUsesOnlyMatchingCompletedRunTimes() {
+    val prompt = ChatMessage("u", "user", emptyList(), 100L, runId = "turn")
+    val answer = ChatMessage("a", "assistant", emptyList(), 550L, runId = "turn")
+    val history = listOf(prompt, answer, answer.copy(timestampMs = 999L, runId = "other"))
+    assertTrue(chatRunDurations(history, "turn").isEmpty())
+    assertEquals(mapOf("turn" to 450L), chatRunDurations(history, null))
+    assertEquals(listOf("Latency" to "450ms"), chatMessageMetadata(answer, 450L))
+  }
+
+  @Test
+  fun selectedMarkdownPreservesFormattingAndActionsRespectViewerAndMetadata() {
+    val passage =
+      buildAnnotatedString {
+        append("Two ")
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("words") }
+      }
+    assertEquals("Two **words**", passage.selectedMarkdown())
+    val reactions = listOf(ChatReactionSummary("👍", 1, listOf(MessageReactionSummaryIdentitiesItem("mine", "Me"))))
+    assertEquals(setOf("👍"), activeReactionEmoji(reactions, "mine"))
+    assertTrue(activeReactionEmoji(reactions, "other").isEmpty())
+    assertFalse(hasChatMessageInfo(null, emptyList()))
+    assertTrue(hasChatMessageInfo(100L, emptyList()))
+    assertTrue(hasChatMessageInfo(null, listOf("Model" to "example")))
+  }
+}

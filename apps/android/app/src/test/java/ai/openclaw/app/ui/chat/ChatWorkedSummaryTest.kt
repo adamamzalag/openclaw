@@ -6,6 +6,7 @@ import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.chat.ChatMessageProvenance
 import ai.openclaw.app.chat.ChatPendingToolCall
+import ai.openclaw.app.chat.ChatReplyTarget
 import ai.openclaw.app.chat.ChatToolActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,6 +36,16 @@ class ChatWorkedSummaryTest {
     val summary = timeline.items.filterIsInstance<ChatTimelineItem.WorkedSummary>().single()
     assertEquals("Worked for 2m 19s", workedSummaryLabel(summary.durationMs))
     assertFalse(summary.expanded)
+  }
+
+  @Test fun replyMetadataDoesNotPromoteCommentaryOrCreateVisibleRows() {
+    val reply = ChatReplyTarget("user").contentPart()
+    val history =
+      messages.map { message ->
+        if (message.id == "commentary" || message.id == "call") message.copy(content = message.content + reply) else message
+      } + message("empty", "assistant", 141000).copy(content = listOf(reply))
+    val timeline = prepareChatHistory(history, "main", "main").buildTimeline(0, emptyList(), null)
+    assertEquals(listOf("message:final", "worked:final", "message:user"), timeline.items.map(::chatTimelineItemKey))
   }
 
   @Test fun mainConversationCollapsesCompletedWork() {

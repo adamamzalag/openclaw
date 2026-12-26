@@ -31,6 +31,7 @@ import ai.openclaw.app.chat.ChatProgressCard
 import ai.openclaw.app.chat.ChatQuestionDraft
 import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatReactionSummary
+import ai.openclaw.app.chat.ChatReplyTarget
 import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatStopAction
@@ -46,6 +47,7 @@ import ai.openclaw.app.chat.MessageSpeechState
 import ai.openclaw.app.chat.OUTBOX_RENAME_CHANGED_ERROR
 import ai.openclaw.app.chat.OUTBOX_RENAME_UNVERIFIED_ERROR
 import ai.openclaw.app.chat.SessionBranch
+import ai.openclaw.app.chat.StoredChatInput
 import ai.openclaw.app.chat.VoiceNoteRecorderState
 import ai.openclaw.app.chat.chatOutboxQueueFailureText
 import ai.openclaw.app.chat.chatWorkerParentKeys
@@ -54,6 +56,7 @@ import ai.openclaw.app.chat.isTranscriptOnlyOpenClawAssistant
 import ai.openclaw.app.chat.projectChatWorkers
 import ai.openclaw.app.chat.questionsForSession
 import ai.openclaw.app.chat.queuedRenameTitle
+import ai.openclaw.app.chat.replyTarget
 import ai.openclaw.app.chat.resolveChatComposerOwner
 import ai.openclaw.app.chat.resolveChatStopAction
 import ai.openclaw.app.chat.resolveGatewayDefaultAgentId
@@ -218,6 +221,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -228,6 +234,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
@@ -236,6 +243,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -542,7 +550,7 @@ internal fun ChatScreen(
     buildMap {
       for (item in currentSessionOutboxItems) {
         if (item.status != ChatOutboxStatus.Failed) continue
-        val title = queuedRenameTitle(item.text) ?: continue
+        val title = queuedRenameTitle(StoredChatInput.decode(item.text).text) ?: continue
         val warning =
           when (item.lastError) {
             OUTBOX_RENAME_CHANGED_ERROR -> nativeText("This chat’s name changed while you were offline. Rename to “\$title”?", title)
@@ -1494,7 +1502,10 @@ internal fun ChatScreen(
   val renderedSelectionGeneration = selectionGeneration
   val renderedGatewayCatalogRevision = gatewayCatalogRevision
   val renderedThinkingLevel = thinkingLevel
+  val replyTarget = viewModel.chatReplies[composerOwner]
+  var focusReply by remember(composerOwner) { mutableStateOf(false) }
   ChatMessageList(
+    speechBubblesEnabled = viewModel.speechBubbles.speechBubblesEnabled(composerOwner),
     agentName = viewModel.chatComposerAgentName(composerOwner),
     sessionKey = sessionKey,
     mainSessionKey = mainSessionKey,
@@ -1553,7 +1564,13 @@ internal fun ChatScreen(
       }
     },
     onStarterPrompt = { prompt -> if (viewModel.isCurrentChatComposerOwner(composerOwner)) inputDrafts[composerOwner] = prompt },
-    onReplyMessage = { value -> viewModel.setChatReplyDraft(value, composerOwner) },
+    onReplyMessage = { value ->
+      if (viewModel.isCurrentChatSelection(composerOwner, renderedSelectionGeneration)) {
+        viewModel.setChatReplyDraft(value, composerOwner)
+        detailsExpanded = false
+        focusReply = true
+      }
+    },
     sessionActionsEnabled = sessionActionsEnabled,
     onRewindMessage = { entryId -> viewModel.rewindChatAtEntry(entryId, composerOwner, renderedSelectionGeneration) },
     onRetryMessage = { entryId -> viewModel.retryChatAtEntry(entryId, composerOwner, renderedSelectionGeneration, renderedThinkingLevel) },
@@ -1594,6 +1611,13 @@ internal fun ChatScreen(
   ) { compactHeight, tabletop, inputModifier ->
     ChatComposer(
       inputModifier = inputModifier,
+      replyTarget = replyTarget,
+      onCancelReply = {
+        focusReply = false
+        viewModel.setChatReplyDraft(null, composerOwner)
+      },
+      focusReply = focusReply,
+      onReplyFocused = { focusReply = false },
       agentName = viewModel.chatComposerAgentName(composerOwner),
       ownerReady = composerOwnerReady,
       compactHeight = compactHeight,
@@ -2315,6 +2339,7 @@ private fun HeaderIcon(
 
 @Composable
 private fun ChatMessageList(
+  speechBubblesEnabled: Boolean,
   agentName: String?,
   sessionKey: String,
   mainSessionKey: String,
@@ -2352,7 +2377,7 @@ private fun ChatMessageList(
   onSkipQuestion: (ChatQuestionPrompt) -> Unit,
   onOpenDesktop: (ChatQuestionPrompt) -> Unit,
   onStarterPrompt: (String) -> Unit,
-  onReplyMessage: (String) -> Unit,
+  onReplyMessage: (ChatReplyTarget) -> Unit,
   sessionActionsEnabled: Boolean,
   onRewindMessage: (String) -> Unit,
   onRetryMessage: (String) -> Unit,
@@ -2434,6 +2459,16 @@ private fun ChatMessageList(
   }
 
   val density = LocalDensity.current
+  val replyContext = LocalContext.current
+  val replyScope = rememberCoroutineScope()
+  var highlightedSource by remember(fullMessageOwner, selectionGeneration) { mutableStateOf<String?>(null) }
+  LaunchedEffect(highlightedSource) {
+    if (highlightedSource != null) {
+      delay(1600)
+      highlightedSource = null
+    }
+  }
+  val runDurations = remember(messages, activeRunId) { chatRunDurations(messages, activeRunId) }
   val latestReplyIndex =
     remember(timeline.items, historyPaging.hasNewer) {
       if (historyPaging.hasNewer) {
@@ -2492,7 +2527,13 @@ private fun ChatMessageList(
               modifier =
                 Modifier
                   .fillMaxSize()
-                  .nestedScroll(readerScroll.nestedScrollConnection)
+                  .drawWithContent {
+                    if (jumpVisible) {
+                      clipRect(bottom = (size.height - (bottomPadding + 52.dp).toPx()).coerceAtLeast(0f)) { this@drawWithContent.drawContent() }
+                    } else {
+                      drawContent()
+                    }
+                  }.nestedScroll(readerScroll.nestedScrollConnection)
                   .onGloballyPositioned(readerScroll.navigation.anchors::viewportPlaced),
               state = readerScroll.listState,
               reverseLayout = true,
@@ -2519,6 +2560,7 @@ private fun ChatMessageList(
                       placementSpec = null,
                       fadeOutSpec = null,
                     ).padding(bottom = gap)
+                    .background(if (highlightedSource == rowKey) ClawTheme.colors.primary.copy(alpha = 0.14f) else Color.Transparent, RoundedCornerShape(16.dp))
                     .then(
                       if (workRow) {
                         Modifier.chatWorkRail(extendBelow = if (newer != null && chatTimelineItemKey(newer) in timeline.workRowKeys) gap else 0.dp)
@@ -2530,8 +2572,27 @@ private fun ChatMessageList(
                   ChatReaderItem(rowKey) {
                     when (item) {
                       is ChatTimelineItem.Message -> {
+                        val reply =
+                          remember(item.message, timeline.items, agentName) {
+                            item.message.replyTarget?.let { resolveChatReply(it, timeline.items, agentName) }
+                          }
                         val messageBubble: @Composable () -> Unit = {
                           ChatBubble(
+                            assistantAnswer = speechBubblesEnabled && item.message.isAssistantAnswer(workRow, item.hasUnresolvedTools),
+                            replyTarget = reply?.target,
+                            hideReplyPreview = item.message.privateCommandRedactedContent != null,
+                            onOpenReply = {
+                              val source = reply?.rowIndex
+                              if (source == null) {
+                                Toast.makeText(replyContext, nativeString("Original message unavailable"), Toast.LENGTH_SHORT).show()
+                              } else {
+                                readerScroll.navigation.launch(replyScope) {
+                                  val indexOffset = if (historyPaging.hasNewer) 1 else 0
+                                  readerScroll.listState.animateScrollToItem(source + indexOffset, -with(density) { 56.dp.roundToPx() })
+                                  highlightedSource = chatTimelineItemKey(timeline.items[source])
+                                }
+                              }
+                            },
                             agentName = agentName,
                             showInlineActions = index == latestReplyIndex,
                             codeReaders = codeReaderFor(item),
@@ -2541,7 +2602,7 @@ private fun ChatMessageList(
                             live = false,
                             content = visibleContent(item.message).filter { it.toolActivity == null },
                             timestampMs = item.message.timestampMs,
-                            metadata = chatMessageMetadata(item.message),
+                            metadata = chatMessageMetadata(item.message, runDurations[item.message.runId]),
                             reactions = messageReactions[item.message.entryId].orEmpty(),
                             reactionViewerId = reactionViewerId,
                             onReact = onReact,
@@ -2586,7 +2647,7 @@ private fun ChatMessageList(
                               ChatBubbleContainer(
                                 user = false,
                                 speaker = label,
-                                messageActions = { modifier, body -> ChatMessageActionHost(answer, onReplyMessage, modifier, content = body) },
+                                messageActions = { modifier, body -> ChatMessageActionHost(answer, { onReplyMessage(ChatReplyTarget.forMessage(null, label, it)) }, modifier, content = body) },
                               ) {
                                 Text(label, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
                                 ChatMarkdown(text = answer, textColor = ClawTheme.colors.text, bodyStyle = ClawTheme.type.reading)
@@ -2716,12 +2777,14 @@ private fun ChatMessageList(
               }
             }
             if (dockInset > 0.dp) Box(Modifier.matchParentSize().then(dockFade))
-            ClawJumpToLatestPill(
-              visible = jumpVisible,
-              contentDescription = nativeString("Jump to latest"),
-              onClick = readerScroll.jumpToLatest,
-              modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = dockInset + 4.dp),
-            )
+            if (jumpVisible) {
+              ClawJumpToLatestPill(
+                visible = true,
+                contentDescription = nativeString("Jump to latest"),
+                onClick = readerScroll.jumpToLatest,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomPadding + 2.dp),
+              )
+            }
           }
         }
       }
@@ -2926,7 +2989,7 @@ internal fun ChatBubble(
   live: Boolean,
   content: List<ChatMessageContent>,
   timestampMs: Long?,
-  onReplyMessage: (String) -> Unit,
+  onReplyMessage: (ChatReplyTarget) -> Unit,
   sessionActionsEnabled: Boolean,
   onRewindMessage: (String) -> Unit,
   onForkMessage: (String) -> Unit,
@@ -2943,6 +3006,10 @@ internal fun ChatBubble(
   loadSourceFavicon: suspend (GatewaySourcePreviewConfig, String) -> GatewayLoadedImage? = { _, _ -> null },
   agentName: String? = null,
   showInlineActions: Boolean = true,
+  assistantAnswer: Boolean = false,
+  replyTarget: ChatReplyTarget? = null,
+  hideReplyPreview: Boolean = false,
+  onOpenReply: (() -> Unit)? = null,
   senderLabel: String? = null,
   metadata: List<Pair<String, String>> = emptyList(),
   reactions: List<ChatReactionSummary> = emptyList(),
@@ -3000,13 +3067,23 @@ internal fun ChatBubble(
   val messageText = chatMessagePlainText(displayableContent)
   // Copy, Select text, Share and Reply act on what the bubble shows, transcript included.
   val actionText = listOfNotNull(messageText.takeIf(String::isNotBlank), transcript).joinToString("\n\n")
+
+  fun replyTo(
+    passage: String,
+    selected: Boolean,
+  ) {
+    val author = if (normalizedRole == "assistant") agentName ?: speaker else speaker
+    val id = entryId?.takeIf(String::isNotBlank)
+    onReplyMessage(if (hideReplyPreview) ChatReplyTarget(id, unavailable = true) else ChatReplyTarget.forMessage(id, author, passage, selected))
+  }
+  val reply: (String) -> Unit = { replyTo(it, selected = false) }
+  val selectableProse = normalizedRole == "assistant" && !live && actionText.isNotBlank()
   val reactionMessageId = entryId?.takeIf { !live && (isUser || normalizedRole == "assistant") }
   val canReact = reactionMessageId != null && onReact != null
   var reactionPickerOpen by remember(reactionMessageId, canReact) { mutableStateOf(false) }
   val addReaction: (() -> Unit)? =
     if (canReact) {
-      val launchReaction = rememberChatSheetLauncher()
-      ({ launchReaction { reactionPickerOpen = true } })
+      ({ reactionPickerOpen = true })
     } else {
       null
     }
@@ -3028,7 +3105,10 @@ internal fun ChatBubble(
     messageActions = { modifier, body ->
       ChatMessageActionHost(
         text = actionText,
-        onReply = onReplyMessage,
+        onReply = reply,
+        selectableProse = selectableProse,
+        infoTimestamp = timestampMs,
+        infoMetadata = metadata,
         showSessionActions = isUser && entryId != null && sessionActionsEnabled,
         onRewind = entryId?.let { value -> { onRewindMessage(value) } },
         onRetry = entryId?.let { value -> onRetryMessage?.let { retry -> { retry(value) } } },
@@ -3064,6 +3144,8 @@ internal fun ChatBubble(
     caption?.let {
       Text(it, modifier = Modifier.padding(horizontal = if (isUser) 4.dp else 0.dp), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
     }
+    val headerIndex = groups.indexOfFirst { !it.first().isDetachedChatAttachment() }
+    if (replyTarget != null && headerIndex < 0) ChatReplyHeader(replyTarget, onOpenReply)
     groups.forEachIndexed { groupIndex, parts ->
       if (parts.first().isDetachedChatAttachment()) {
         val groupImageOffset = imageOffset
@@ -3079,7 +3161,8 @@ internal fun ChatBubble(
           loadMedia = loadMediaArtifact,
         )
       } else {
-        ChatMessageTextSurface(isUser) {
+        ChatMessageTextSurface(isUser, assistantAnswer) {
+          if (replyTarget != null && groupIndex == headerIndex) ChatReplyHeader(replyTarget, onOpenReply)
           if (collapsibleUserText && messageText.isNotBlank()) {
             ChatUserMessageText(
               textParts = displayableContent.mapNotNull { it.text },
@@ -3093,12 +3176,18 @@ internal fun ChatBubble(
             when {
               part.type == "text" && !collapsibleUserText -> {
                 CompositionLocalProvider(LocalChatCodeReaderHandoff provides codeReaders.takeIf { partIndex == firstTextIndex }) {
-                  ChatMarkdown(
-                    text = part.text.orEmpty(),
-                    textColor = ClawTheme.colors.text,
-                    isStreaming = live,
-                    bodyStyle = ClawTheme.type.reading,
-                  )
+                  SelectableChatProse(
+                    enabled = selectableProse,
+                    onReply = { replyTo(it, selected = true) },
+                    onRead = messageId?.let { id -> { passage -> onToggleListen(id, passage) } },
+                  ) {
+                    ChatMarkdown(
+                      text = part.text.orEmpty(),
+                      textColor = ClawTheme.colors.text,
+                      isStreaming = live,
+                      bodyStyle = ClawTheme.type.reading,
+                    )
+                  }
                 }
               }
 
@@ -3167,7 +3256,7 @@ internal fun ChatBubble(
           timestampMs = timestampMs,
           metadata = metadata,
           text = actionText,
-          onReply = onReplyMessage,
+          onReply = reply,
           onToggleListen = toggleListen,
           listenActive = messageSpeech?.isActive == true,
           onAddReaction = addReaction,
@@ -3181,6 +3270,17 @@ internal fun ChatBubble(
           )
         }
       }
+      if (reactionPickerOpen && canReact) {
+        ChatReactionPicker(
+          reactions = reactions,
+          viewerId = reactionViewerId,
+          onDismiss = { reactionPickerOpen = false },
+          onSelect = { emoji, remove ->
+            onReact(checkNotNull(reactionMessageId), emoji, remove)
+            reactionPickerOpen = false
+          },
+        )
+      }
       if (reactionMessageId != null) {
         ChatMessageReactions(
           reactions = reactions,
@@ -3190,17 +3290,6 @@ internal fun ChatBubble(
         )
       }
     }
-  }
-  if (reactionPickerOpen && canReact) {
-    ChatReactionPicker(
-      reactions = reactions,
-      viewerId = reactionViewerId,
-      onDismiss = { reactionPickerOpen = false },
-      onSelect = { emoji, remove ->
-        onReact(checkNotNull(reactionMessageId), emoji, remove)
-        reactionPickerOpen = false
-      },
-    )
   }
 }
 
@@ -3717,6 +3806,10 @@ private val COMPOSER_EDITOR_INSET = 2.dp
 @Composable
 private fun ChatComposer(
   inputModifier: Modifier,
+  replyTarget: ChatReplyTarget?,
+  onCancelReply: () -> Unit,
+  focusReply: Boolean,
+  onReplyFocused: () -> Unit,
   agentName: String?,
   ownerReady: Boolean,
   compactHeight: Boolean,
@@ -4001,6 +4094,15 @@ private fun ChatComposer(
                 .padding(vertical = COMPOSER_EDITOR_INSET),
               contentAlignment = Alignment.TopStart,
             ) {
+              val replyFocus = remember { FocusRequester() }
+              val keyboard = LocalSoftwareKeyboardController.current
+              LaunchedEffect(focusReply, replyTarget, inputEnabled) {
+                if (focusReply && replyTarget != null && inputEnabled) {
+                  replyFocus.requestFocus()
+                  keyboard?.show()
+                  onReplyFocused()
+                }
+              }
               BasicTextField(
                 value = textFieldValue,
                 enabled = inputEnabled,
@@ -4020,6 +4122,7 @@ private fun ChatComposer(
                 modifier =
                   Modifier
                     .fillMaxWidth()
+                    .focusRequester(replyFocus)
                     .semantics(mergeDescendants = true) {}
                     .onPreInterceptKeyBeforeSoftKeyboard { event ->
                       inputEnabled &&
@@ -4057,7 +4160,8 @@ private fun ChatComposer(
 
   BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
     val aboveInput = ClawTheme.spacing.touchTarget * (if (stripVisible) 2 else 1)
-    val inputHeightLimit = if (compactHeight) maxHeight else maxOf(minimumChatInputHeight(), maxHeight - aboveInput)
+    val replyHeight = if (replyTarget == null) 0.dp else ClawTheme.spacing.touchTarget + 4.dp
+    val inputHeightLimit = maxOf(minimumChatInputHeight(), maxHeight - replyHeight - if (compactHeight) 0.dp else aboveInput)
     Column(
       modifier = if (detailsExpanded) Modifier.clearAndSetSemantics {} else Modifier,
       verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -4074,6 +4178,7 @@ private fun ChatComposer(
         }
         if (stripVisible) pillStrip()
       }
+      if (replyTarget != null) ChatReplyBanner(replyTarget, onCancelReply)
       Row(
         modifier = inputModifier.fillMaxWidth().heightIn(max = inputHeightLimit),
         verticalAlignment = Alignment.CenterVertically,

@@ -67,16 +67,16 @@ class ChatMessageReactionsTest {
       }
     }
     composeRule.onNodeWithContentDescription("Add reaction").performClick()
-    composeRule.onNodeWithText("Quick reactions").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Quick reactions").assertIsDisplayed()
     composeRule.runOnIdle { writable.value = false }
-    composeRule.onNodeWithText("Quick reactions").assertDoesNotExist()
+    composeRule.onNodeWithContentDescription("Quick reactions").assertDoesNotExist()
     composeRule.onNodeWithContentDescription("Add reaction").assertDoesNotExist()
     composeRule
       .onNodeWithContentDescription("👍 4. You, Alex, Blair and 1 others reacted with 👍", useUnmergedTree = true)
       .assertIsDisplayed()
       .assert(hasClickAction().not())
     composeRule.runOnIdle { writable.value = true }
-    composeRule.onNodeWithText("Quick reactions").assertDoesNotExist()
+    composeRule.onNodeWithContentDescription("Quick reactions").assertDoesNotExist()
   }
 
   @Test
@@ -106,7 +106,7 @@ class ChatMessageReactionsTest {
     assertTrue(positions.zipWithNext().all { (first, second) -> first < second })
     composeRule.onNodeWithText("🎉").performClick()
     assertEquals(listOf(Triple("saved-reply", "🎉", false)), actions)
-    composeRule.onNodeWithText("Quick reactions").assertDoesNotExist()
+    composeRule.onNodeWithContentDescription("Quick reactions").assertDoesNotExist()
   }
 
   @Test
@@ -121,7 +121,7 @@ class ChatMessageReactionsTest {
       .onNode(hasContentDescription("OpenClaw") and hasText("Saved reply"))
       .performSemanticsAction(SemanticsActions.OnLongClick) { it() }
     composeRule.onNodeWithText("Add reaction").performClick()
-    composeRule.onNodeWithText("More…").performClick()
+    composeRule.onNodeWithContentDescription("More…").performClick()
     composeRule.onNode(hasSetTextAction()).performTextReplacement("👍🎉")
     composeRule.onNode(hasSetTextAction()).performImeAction()
     composeRule.onNodeWithText("Reactions are a single emoji.").assertIsDisplayed()
