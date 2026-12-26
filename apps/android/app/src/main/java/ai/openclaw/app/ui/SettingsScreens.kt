@@ -248,7 +248,7 @@ private fun UsageSettingsScreen(
     usageState = usageState,
     isConnected = isConnected,
     revision = revision,
-    activeAgentId = owner.agentId,
+    currentAgentId = owner.agentId.takeIf { owner.routingVerified },
     refreshUsage = viewModel::refreshUsage,
     load = { viewModel.sessionUsage(revision, it) },
     onBack = onBack,
@@ -260,7 +260,7 @@ internal fun UsageSettingsScreen(
   usageState: GatewaySummaryState<GatewayUsageSummary>,
   isConnected: Boolean,
   revision: Long,
-  activeAgentId: String,
+  currentAgentId: String?,
   refreshUsage: () -> Unit,
   load: suspend (JsonObject) -> JsonObject?,
   onBack: () -> Unit,
@@ -270,7 +270,7 @@ internal fun UsageSettingsScreen(
   SettingsRefreshOnConnect(isConnected, refreshUsage)
 
   SettingsDetailFrame(subtitle = "", route = SettingsRoute.Usage, onBack = onBack) {
-    if (isConnected) UsageCostSection(revision, refresh, activeAgentId, load)
+    if (isConnected) UsageCostSection(revision, refresh, currentAgentId, load)
     Text(nativeString("Provider limits and quota health."), style = ClawTheme.type.sectionQuiet, color = ClawTheme.colors.captionColor)
     SettingsRefreshControls(isConnected, usageConverging, usageState.errorText, onRefresh = {
       refresh++

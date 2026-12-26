@@ -1,8 +1,6 @@
 package ai.openclaw.app.ui.usage
 
-import ai.openclaw.app.R
 import ai.openclaw.app.i18n.nativeString
-import androidx.annotation.StringRes
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -16,11 +14,10 @@ import java.time.ZoneId
 
 internal enum class UsagePeriod(
   val days: Long,
-  @StringRes val label: Int,
 ) {
-  Day(1, R.string.usage_today),
-  Week(7, R.string.usage_week),
-  Month(30, R.string.usage_month),
+  Day(1),
+  Week(7),
+  Month(30),
   ;
 
   fun params(

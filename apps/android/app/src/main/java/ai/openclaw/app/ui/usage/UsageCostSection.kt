@@ -1,6 +1,5 @@
 package ai.openclaw.app.ui.usage
 
-import ai.openclaw.app.R
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.providerDisplayName
 import ai.openclaw.app.ui.SettingsMessagePanel
@@ -20,7 +19,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -44,12 +42,12 @@ private enum class UsageFailure {
 internal fun UsageCostSection(
   revision: Long,
   refresh: Int,
-  activeAgentId: String,
+  currentAgentId: String?,
   load: suspend (JsonObject) -> JsonObject?,
 ) {
   var period by rememberSaveable { mutableStateOf(UsagePeriod.Month) }
   var allAgents by rememberSaveable { mutableStateOf(true) }
-  val agentId = activeAgentId.takeUnless { allAgents }
+  val agentId = currentAgentId.takeUnless { allAgents }
   val query = remember(revision, period, agentId, refresh) { period.params(agentId = agentId) }
   var snapshot by remember(revision, query) { mutableStateOf<UsageSnapshot?>(null) }
   var failure by remember(revision, query) { mutableStateOf<UsageFailure?>(null) }
@@ -70,12 +68,20 @@ internal fun UsageCostSection(
 
   FlowRow(horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
     UsagePeriod.entries.forEach { option ->
-      ClawPill(text = stringResource(option.label), selected = option == period, onClick = { period = option })
+      val label =
+        when (option) {
+          UsagePeriod.Day -> nativeString("Today")
+          UsagePeriod.Week -> nativeString("7d")
+          UsagePeriod.Month -> nativeString("30d")
+        }
+      ClawPill(text = label, selected = option == period, onClick = { period = option })
     }
   }
   FlowRow(horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
-    ClawPill(text = stringResource(R.string.usage_all_agents), selected = allAgents, onClick = { allAgents = true })
-    ClawPill(text = stringResource(R.string.usage_current_agent), selected = !allAgents, onClick = { allAgents = false })
+    ClawPill(text = nativeString("All agents"), selected = agentId == null, onClick = { allAgents = true })
+    if (currentAgentId != null) {
+      ClawPill(text = nativeString("Current agent"), selected = agentId != null, onClick = { allAgents = false })
+    }
   }
   val range =
     if (period == UsagePeriod.Day) {
@@ -85,21 +91,21 @@ internal fun UsageCostSection(
     }
   val zone = query.getValue("timeZone").jsonPrimitive.content
   Text(
-    if (agentId == null) nativeString("\$range · \$zone", range, zone) else stringResource(R.string.usage_current_range, agentId, range, zone),
+    if (agentId == null) nativeString("\$range · \$zone", range, zone) else nativeString("\$agentId · \$range · \$zone", agentId, range, zone),
     style = ClawTheme.type.caption.tabularNumerals(),
     color = ClawTheme.colors.textMuted,
   )
   val result = snapshot
   when {
     failure == UsageFailure.Unsupported -> SettingsMessagePanel(text = nativeString("This gateway does not support session usage."))
-    failure == UsageFailure.Permission -> SettingsMessagePanel(text = stringResource(R.string.usage_permission))
-    failure == UsageFailure.Temporary && result != null -> SettingsMessagePanel(text = stringResource(R.string.usage_stale), color = ClawTheme.colors.warning)
+    failure == UsageFailure.Permission -> SettingsMessagePanel(text = nativeString("You need permission to view session usage."))
+    failure == UsageFailure.Temporary && result != null -> SettingsMessagePanel(text = nativeString("Session usage is stale. Refresh failed. Try again."), color = ClawTheme.colors.warning)
     failure == UsageFailure.Temporary -> SettingsMessagePanel(text = nativeString("Could not load usage. Refresh to try again."))
     result == null -> SettingsMessagePanel(text = nativeString("Loading usage…"))
   }
   if (result == null) return
   Text(
-    stringResource(R.string.usage_fetched, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(result.fetchedAt)),
+    nativeString("Session usage fetched \$time", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(result.fetchedAt)),
     style = ClawTheme.type.caption.tabularNumerals(),
     color = ClawTheme.colors.textMuted,
   )

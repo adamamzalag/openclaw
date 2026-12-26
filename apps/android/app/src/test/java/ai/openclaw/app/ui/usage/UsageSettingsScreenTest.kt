@@ -24,6 +24,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "en-rUS-w390dp-h860dp-mdpi")
@@ -33,7 +36,10 @@ class UsageSettingsScreenTest {
   val ui = createComposeRule()
   private var quotaRefreshes = 0
 
-  private fun render(load: suspend (JsonObject) -> JsonObject?) {
+  private fun render(
+    currentAgentId: String? = "coder",
+    load: suspend (JsonObject) -> JsonObject?,
+  ) {
     val provider = GatewayUsageProviderSummary("Example AI", "Team", null, emptyList())
     ui.setContent {
       ClawDesignTheme {
@@ -41,7 +47,7 @@ class UsageSettingsScreenTest {
           usageState = GatewaySummaryState(summary = GatewayUsageSummary(null, listOf(provider))),
           isConnected = true,
           revision = 1L,
-          activeAgentId = "coder",
+          currentAgentId = currentAgentId,
           refreshUsage = { quotaRefreshes++ },
           load = load,
           onBack = {},
@@ -78,6 +84,47 @@ class UsageSettingsScreenTest {
     assertEquals(2, quotaRefreshes)
     assertEquals(6, calls.size)
     assertEquals(UsagePeriod.Day.params(), calls.last())
+  }
+
+  @Test
+  fun unverifiedRoutingOnlyOffersAllAgents() {
+    val calls = mutableListOf<JsonObject>()
+    render(currentAgentId = null) {
+      calls.add(it)
+      reportFixture()
+    }
+    ui.onNodeWithText("All agents").assertIsSelected()
+    ui.onNodeWithText("Current agent").assertDoesNotExist()
+    assertEquals(listOf(UsagePeriod.Month.params()), calls)
+  }
+
+  @Test
+  fun lateAllAgentsResponseDoesNotReplaceCurrentAgentReport() {
+    lateinit var allAgents: Continuation<JsonObject>
+    var lateResponseReturned = false
+    render { query ->
+      if ("agentScope" in query) {
+        suspendCoroutine<JsonObject> { allAgents = it }.also { lateResponseReturned = true }
+      } else {
+        assertEquals(UsagePeriod.Month.params(agentId = "coder"), query)
+        reportFixture()
+      }
+    }
+    ui.onNodeWithText("Loading usage…").assertExists()
+    ui.onNodeWithText("Current agent").performClick().assertIsSelected()
+    ui.onNodeWithText("$1.25").assertExists()
+
+    val lateReport =
+      Json
+        .parseToJsonElement(
+          """{"totals":{"input":40,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":42,"totalCost":9.99},"aggregates":{"sessionCount":1}}""",
+        ).jsonObject
+    ui.runOnIdle { allAgents.resume(lateReport) }
+    ui.waitForIdle()
+    assertTrue(lateResponseReturned)
+    ui.onNodeWithText("Current agent").assertIsSelected()
+    ui.onNodeWithText("$1.25").assertExists()
+    ui.onNodeWithText("$9.99").assertDoesNotExist()
   }
 
   @Test
