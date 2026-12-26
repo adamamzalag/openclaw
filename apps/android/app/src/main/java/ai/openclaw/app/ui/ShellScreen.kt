@@ -101,7 +101,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -167,10 +166,10 @@ fun ShellScreen(
     var showTranscript by rememberSaveable(talkActive) { mutableStateOf(false) }
     val talkStarted by viewModel.talkStartedAtMs.collectAsState()
     val talkExpanded = talkActive && !showTranscript
-    val focus = LocalFocusManager.current
+    val releaseInput = rememberInputRelease()
     LaunchedEffect(talkExpanded) {
       if (talkExpanded) {
-        focus.clearFocus(force = true)
+        releaseInput()
         commandOpen = false
       }
     }
@@ -191,7 +190,10 @@ fun ShellScreen(
       val drawerScope = key(sidebarDrawerState) { rememberCoroutineScope() }
       val drawerSpec = rememberClawMotionSpec<Float>(ClawMotion.DrawerDurationMs)
       val openSidebar: () -> Unit = {
-        if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.moveTo(DrawerValue.Open, drawerSpec) }
+        if (!permanentSidebar) {
+          releaseInput()
+          drawerScope.launch { sidebarDrawerState.moveTo(DrawerValue.Open, drawerSpec) }
+        }
       }
       val closeSidebar: () -> Unit = {
         if (!permanentSidebar) {
@@ -305,7 +307,12 @@ fun ShellScreen(
       }
 
       Box(modifier = Modifier.fillMaxSize().background(ClawTheme.colors.canvas)) {
-        Box(Modifier.fillMaxSize().semantics { if (commandOpen || talkExpanded) hideFromAccessibility() }) {
+        Box(
+          Modifier
+            .fillMaxSize()
+            .releaseInputWhenSidebarOpens(sidebarDrawerState, releaseInput)
+            .semantics { if (commandOpen || talkExpanded) hideFromAccessibility() },
+        ) {
           SidebarNavigationShell(
             drawerState = sidebarDrawerState,
             sidebarPanes = sidebarPanes,

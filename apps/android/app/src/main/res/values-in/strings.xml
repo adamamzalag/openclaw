@@ -20,4 +20,5 @@
     <string name="about_build_timestamp_clipboard_label">Stempel waktu build OpenClaw</string>
     <string name="about_build_commit_copied">Commit Git disalin</string>
     <string name="about_build_timestamp_copied">Stempel waktu build disalin</string>
+    <string name="chat_model_favorites">Favorit</string>
 </resources>

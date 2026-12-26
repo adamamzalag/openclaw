@@ -20,4 +20,5 @@
     <string name="about_build_timestamp_clipboard_label">OpenClaw 建置時間戳記</string>
     <string name="about_build_commit_copied">已複製 Git 提交</string>
     <string name="about_build_timestamp_copied">已複製建置時間戳記</string>
+    <string name="chat_model_favorites">我的最愛</string>
 </resources>

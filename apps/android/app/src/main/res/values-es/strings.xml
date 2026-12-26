@@ -20,4 +20,5 @@
     <string name="about_build_timestamp_clipboard_label">Marca de tiempo de compilación de OpenClaw</string>
     <string name="about_build_commit_copied">Commit de Git copiado</string>
     <string name="about_build_timestamp_copied">Marca de tiempo de compilación copiada</string>
+    <string name="chat_model_favorites">Favoritos</string>
 </resources>

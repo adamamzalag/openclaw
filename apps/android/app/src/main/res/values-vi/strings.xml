@@ -20,4 +20,5 @@
     <string name="about_build_timestamp_clipboard_label">Dấu thời gian bản dựng của OpenClaw</string>
     <string name="about_build_commit_copied">Đã sao chép commit Git</string>
     <string name="about_build_timestamp_copied">Đã sao chép dấu thời gian bản dựng</string>
+    <string name="chat_model_favorites">Mục yêu thích</string>
 </resources>

@@ -1,5 +1,6 @@
 package ai.openclaw.app.ui.design
 
+import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.AppModalBottomSheet
 import ai.openclaw.app.ui.FoldAwareSheetState
 import ai.openclaw.app.ui.WindowDisplayFeatureSnapshot
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -57,7 +59,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -259,17 +264,26 @@ internal fun ClawSheetContainer(
       remember(geometry, sheetState, coroutineScope) {
         ClawSheetScope(onDismissRequest, geometry, sheetState, coroutineScope)
       }
+    val dismissed = { if (!sheet.closing && onCancel != null) onCancel() else onDismissRequest() }
+    // Same ending as a swipe or Back. It never waits for the pane to settle, so a keyboard that is
+    // still moving cannot swallow the tap.
+    val close: () -> Unit = {
+      coroutineScope.launch { sheetState.hide() }.invokeOnCompletion { if (!sheetState.isVisible) dismissed() }
+    }
     CompositionLocalProvider(LocalTonalElevationEnabled provides false) {
       AppModalBottomSheet(
-        onDismissRequest = { if (!sheet.closing && onCancel != null) onCancel() else onDismissRequest() },
+        onDismissRequest = dismissed,
         sheetState = sheetState,
         containerColor = colors.sheetBackground,
         contentColor = colors.text,
         modifier = modifier.foldAwareSheet(geometry),
         shape = RoundedCornerShape(topStart = ClawTheme.radii.sheetV3, topEnd = ClawTheme.radii.sheetV3),
         scrimColor = colors.sheetScrim,
-        dragHandle = { ClawSheetHandle() },
+        // Material's handle slot is a small centred tooltip target. A finger landing just below it reached
+        // the list, which kept the drag whenever it was scrolled, so the grip is a full row of its own.
+        dragHandle = null,
       ) {
+        SheetGrip(onClose = close, showClose = doneLabel == null)
         CompositionLocalProvider(LocalHapticFeedback provides hostHaptics) {
           if (scrollable) {
             Column(
@@ -301,6 +315,40 @@ internal fun ClawSheetContainer(
           }
         }
       }
+    }
+  }
+}
+
+/** A full-width place to hold the sheet, outside any list in it. Sheets with a Done action already have their way out. */
+@Composable
+private fun SheetGrip(
+  onClose: () -> Unit,
+  showClose: Boolean,
+) {
+  val dismissLabel = nativeString("Dismiss")
+  Box(Modifier.fillMaxWidth().height(ClawTheme.spacing.touchTarget).testTag("sheet-grip")) {
+    Box(
+      modifier =
+        Modifier
+          .align(Alignment.Center)
+          .size(width = 96.dp, height = ClawTheme.spacing.touchTarget)
+          .clearAndSetSemantics {
+            dismiss(dismissLabel) {
+              onClose()
+              true
+            }
+          }.clickable(interactionSource = null, indication = null, onClick = onClose),
+      contentAlignment = Alignment.Center,
+    ) {
+      ClawSheetHandle()
+    }
+    if (showClose) {
+      ClawPlainIconButton(
+        icon = ClawIcons.Close,
+        contentDescription = nativeString("Close"),
+        onClick = onClose,
+        modifier = Modifier.align(Alignment.CenterEnd).padding(end = ClawTheme.spacing.xxxs),
+      )
     }
   }
 }

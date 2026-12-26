@@ -20,4 +20,5 @@
     <string name="about_build_timestamp_clipboard_label">Carimbo de data/hora da compilação do OpenClaw</string>
     <string name="about_build_commit_copied">Commit do Git copiado</string>
     <string name="about_build_timestamp_copied">Carimbo de data/hora da compilação copiado</string>
+    <string name="chat_model_favorites">Favoritos</string>
 </resources>

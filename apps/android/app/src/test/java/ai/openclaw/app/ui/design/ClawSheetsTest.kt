@@ -6,27 +6,41 @@ import ai.openclaw.app.ui.testFold
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Rect
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowInfoTrackerDecorator
 import androidx.window.layout.WindowLayoutInfo
@@ -306,6 +320,123 @@ class ClawSheetsTest {
     assertFalse(controller.isOpen)
     composeRule.runOnIdle { assertFalse("A covered window refuses to open a sheet", controller.open()) }
   }
+
+  @Test
+  fun aShortFlickOnTheGripClosesTheSheet() = assertGripFlickCloses(heldForMs = 0)
+
+  @Test
+  fun aFlickAfterRestingOnTheGripStillClosesTheSheet() = assertGripFlickCloses(heldForMs = 700)
+
+  private fun assertGripFlickCloses(heldForMs: Long) {
+    openLongList()
+    val sheet = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNode().boundsInRoot
+    composeRule.onNode(isDialog()).performTouchInput {
+      down(Offset(sheet.center.x, sheet.top + 13f))
+      if (heldForMs > 0) advanceEventTime(heldForMs)
+      // Under Material's 56dp travel threshold, so only the release speed can close it.
+      repeat(5) { moveBy(Offset(0f, 9f), delayMillis = 16) }
+      up()
+    }
+    composeRule.waitForIdle()
+    assertFalse("A flick after ${heldForMs}ms on the grip must close the sheet", controller.isOpen)
+  }
+
+  @Test
+  fun theGripIsAFullWidthTargetAboveTheListAndScrollingTheListKeepsTheSheet() {
+    openLongList()
+    val grip = composeRule.onNodeWithTag("sheet-grip").fetchSemanticsNode().boundsInRoot
+    val list = composeRule.onNodeWithTag("sheet-list").fetchSemanticsNode().boundsInRoot
+    assertTrue("Grip is $grip", grip.height >= 48f && grip.width == 360f)
+    assertTrue("List $list starts below the grip $grip", list.top >= grip.bottom)
+    composeRule.onNodeWithTag("sheet-list").performTouchInput { swipeUp() }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("Row 0").assertDoesNotExist()
+    composeRule.onNodeWithTag("sheet-list").performTouchInput {
+      down(center)
+      repeat(4) { moveBy(Offset(0f, 20f), delayMillis = 16) }
+      up()
+    }
+    composeRule.waitForIdle()
+    assertTrue("Scrolling back through the list must not close the sheet", controller.isOpen)
+
+    // Away from the painted grip, and past the travel threshold with no speed left at the end.
+    composeRule.onNodeWithTag("sheet-grip").performTouchInput {
+      down(Offset(40f, centerY))
+      repeat(20) { moveBy(Offset(0f, 12f), delayMillis = 16) }
+      advanceEventTime(300)
+      up()
+    }
+    composeRule.waitForIdle()
+    assertFalse("The whole grip row drags the sheet, wherever the list is scrolled", controller.isOpen)
+  }
+
+  @Test
+  fun aPullJustBelowThePaintedGripMovesTheSheetEvenWhenItsListIsScrolled() {
+    openLongList()
+    composeRule.onNodeWithTag("sheet-list").performTouchInput { swipeUp() }
+    composeRule.waitForIdle()
+    val sheet = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNode().boundsInRoot
+    composeRule.onNode(isDialog()).performTouchInput {
+      down(Offset(sheet.center.x, sheet.top + 38f))
+      repeat(20) { moveBy(Offset(0f, 12f), delayMillis = 16) }
+      up()
+    }
+    composeRule.waitForIdle()
+    assertFalse("A pull that starts beside the grip belongs to the sheet, not its list", controller.isOpen)
+  }
+
+  @Test
+  fun aSmallSlowPullSettlesBackOpen() {
+    openLongList()
+    composeRule.onNodeWithTag("sheet-grip").performTouchInput {
+      down(center)
+      repeat(4) { moveBy(Offset(0f, 8f), delayMillis = 200) }
+      advanceEventTime(300)
+      up()
+    }
+    composeRule.waitForIdle()
+    assertTrue(controller.isOpen)
+    composeRule.onNodeWithText("Row 0").assertIsDisplayed()
+  }
+
+  @Test
+  fun closeEndsASheetTheWayASwipeDoes() {
+    val cancelled = mutableListOf<String>()
+    open {
+      CompositionLocalProvider(LocalClawSheetOnCancel provides { cancelled += "restored" }) {
+        ClawSheetContainer(controller = it, title = "Chat info") { Text("Body") }
+      }
+    }
+    val close = composeRule.onNodeWithContentDescription("Close").assertIsDisplayed()
+    val size = close.fetchSemanticsNode().size
+    assertTrue("Close target is $size", size.width >= 48 && size.height >= 48)
+    close.performClick()
+    composeRule.waitForIdle()
+    assertFalse(controller.isOpen)
+    assertEquals("Closing returns to whatever opened the sheet, once", listOf("restored"), cancelled)
+
+    composeRule.runOnIdle { assertTrue(controller.open()) }
+    composeRule.waitForIdle()
+    composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).performSemanticsAction(SemanticsActions.Dismiss) { assertTrue(it()) }
+    composeRule.waitForIdle()
+    assertFalse("The grip keeps its accessible dismiss action", controller.isOpen)
+  }
+
+  @Test
+  fun aSheetWithADoneActionDoesNotAddASecondWayOut() {
+    open { ClawSheetContainer(controller = it, title = "Filter", doneLabel = "Done") { Text("Body") } }
+    composeRule.onNodeWithText("Done").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Close").assertDoesNotExist()
+  }
+
+  private fun openLongList() =
+    open {
+      ClawSheetContainer(controller = it, scrollable = false) {
+        LazyColumn(Modifier.fillMaxWidth().testTag("sheet-list")) {
+          items(60) { row -> Text("Row $row", Modifier.fillMaxWidth().height(48.dp)) }
+        }
+      }
+    }
 
   private fun open(sheet: @Composable (ClawSheetController) -> Unit) {
     composeRule.setContent {

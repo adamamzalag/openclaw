@@ -20,4 +20,5 @@
     <string name="about_build_timestamp_clipboard_label">Позначка часу збірки OpenClaw</string>
     <string name="about_build_commit_copied">Git-коміт скопійовано</string>
     <string name="about_build_timestamp_copied">Позначку часу збірки скопійовано</string>
+    <string name="chat_model_favorites">Вибране</string>
 </resources>

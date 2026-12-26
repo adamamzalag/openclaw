@@ -63,10 +63,14 @@ internal class ChatModelPickerSessionOwner(
     session: ChatModelPickerSession,
     restore: (ChatSheetParent) -> Unit,
   ) {
-    if (!admit(session)) return
+    if (active !== session || session.geometry.revoked) return
+    // A keyboard leaving with the sheet unsettles its pane for a frame. That holds back choices
+    // made in the sheet, but closing it must still finish and return to where it was opened from.
+    session.geometry.refresh()
+    val returns = !session.geometry.revoked && targetIsCurrent(session.composerOwner)
     retire(session)
     visible = null
-    restore(session.parent)
+    if (returns) restore(session.parent)
   }
 
   fun retire(session: ChatModelPickerSession) {
