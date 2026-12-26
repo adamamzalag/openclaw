@@ -20,4 +20,5 @@
     <string name="about_build_timestamp_clipboard_label">برچسب زمانی ساخت OpenClaw</string>
     <string name="about_build_commit_copied">کامیت Git کپی شد</string>
     <string name="about_build_timestamp_copied">برچسب زمانی ساخت کپی شد</string>
+    <string name="chat_model_favorites">موارد دلخواه</string>
 </resources>

@@ -20,4 +20,5 @@
     <string name="about_build_timestamp_clipboard_label">Byggtidsstämpel för OpenClaw</string>
     <string name="about_build_commit_copied">Git-commit kopierad</string>
     <string name="about_build_timestamp_copied">Byggtidsstämpel kopierad</string>
+    <string name="chat_model_favorites">Favoriter</string>
 </resources>

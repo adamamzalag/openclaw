@@ -168,6 +168,7 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -5807,7 +5808,8 @@ class ChatComposerLayoutTest {
         fun openDefaultRow(): SemanticsNodeInteraction {
           composeRule.onNodeWithContentDescription(nativeString("Model")).performClick()
           composeRule.onNode(hasText("OpenAI") and SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription)).performClick()
-          return composeRule.onNode(hasText(nativeString("Default")) and hasClickAction())
+          // The current model also heads the sheet; this is its row in the provider list below.
+          return composeRule.onAllNodes(hasText(nativeString("Default")) and hasClickAction()).onLast()
         }
 
         for (reason in listOf(GatewayModelUnavailableReason.MissingAuth, GatewayModelUnavailableReason.AuthFailed, GatewayModelUnavailableReason.Cooldown)) {

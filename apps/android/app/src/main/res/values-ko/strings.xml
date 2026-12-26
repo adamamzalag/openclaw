@@ -20,4 +20,5 @@
     <string name="about_build_timestamp_clipboard_label">OpenClaw 빌드 타임스탬프</string>
     <string name="about_build_commit_copied">Git 커밋을 복사했습니다</string>
     <string name="about_build_timestamp_copied">빌드 타임스탬프를 복사했습니다</string>
+    <string name="chat_model_favorites">즐겨찾기</string>
 </resources>

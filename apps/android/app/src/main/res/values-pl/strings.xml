@@ -20,4 +20,5 @@
     <string name="about_build_timestamp_clipboard_label">Znacznik czasu kompilacji OpenClaw</string>
     <string name="about_build_commit_copied">Skopiowano commit Git</string>
     <string name="about_build_timestamp_copied">Skopiowano znacznik czasu kompilacji</string>
+    <string name="chat_model_favorites">Ulubione</string>
 </resources>

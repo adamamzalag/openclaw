@@ -20,4 +20,5 @@
     <string name="about_build_timestamp_clipboard_label">การประทับเวลาของบิลด์ OpenClaw</string>
     <string name="about_build_commit_copied">คัดลอกคอมมิต Git แล้ว</string>
     <string name="about_build_timestamp_copied">คัดลอกการประทับเวลาของบิลด์แล้ว</string>
+    <string name="chat_model_favorites">รายการโปรด</string>
 </resources>

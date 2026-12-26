@@ -20,4 +20,5 @@
     <string name="about_build_timestamp_clipboard_label">OpenClaw derleme zaman damgası</string>
     <string name="about_build_commit_copied">Git commit\'i kopyalandı</string>
     <string name="about_build_timestamp_copied">Derleme zaman damgası kopyalandı</string>
+    <string name="chat_model_favorites">Favoriler</string>
 </resources>

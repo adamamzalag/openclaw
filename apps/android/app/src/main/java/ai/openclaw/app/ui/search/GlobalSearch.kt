@@ -14,14 +14,17 @@ import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.fill
-import ai.openclaw.app.ui.design.hairlineStrong
-import ai.openclaw.app.ui.design.rowBackground
+import ai.openclaw.app.ui.design.hairlineStrongOn
+import ai.openclaw.app.ui.design.selectionBorder
+import ai.openclaw.app.ui.design.surfaceElevation
 import ai.openclaw.app.ui.isActiveMemorySessionKey
 import ai.openclaw.app.ui.predictiveBackPreview
+import ai.openclaw.app.ui.rememberInputRelease
 import ai.openclaw.app.ui.rememberPredictiveBackPreview
 import ai.openclaw.app.ui.sessionListSubtitle
 import ai.openclaw.app.ui.sessionPresentationTitle
 import ai.openclaw.app.ui.sessionSourceLabel
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,16 +34,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -67,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -116,7 +125,14 @@ internal fun GlobalSearch(
   onOpen: (CommandAction) -> Unit,
   onOpenSession: (String, String?) -> Unit,
 ) {
-  val commandBack = rememberPredictiveBackPreview(enabled = true, onBack = onDismiss)
+  val releaseInput = rememberInputRelease()
+
+  // Every way out puts the keyboard away before the screen underneath takes over.
+  fun leave(then: () -> Unit) {
+    releaseInput()
+    then()
+  }
+  val commandBack = rememberPredictiveBackPreview(enabled = true, onBack = { leave(onDismiss) })
   var query by rememberSaveable { mutableStateOf("") }
   var scope by rememberSaveable { mutableStateOf(Scope.All) }
   val term = query.trim()
@@ -164,16 +180,16 @@ internal fun GlobalSearch(
   val messages = results.filter { it.snippet != null }
   val pages = if (scope == Scope.Pages || scope == Scope.All) commandItems(term, desktopObserveAvailable, providerSubtitle) else emptyList()
   Surface(Modifier.fillMaxSize().predictiveBackPreview(commandBack), color = ClawTheme.colors.canvas, contentColor = ClawTheme.colors.text) {
-    Column(
-      Modifier
-        .statusBarsPadding()
-        .displayCutoutPadding()
-        .navigationBarsPadding()
-        .imePadding()
-        .padding(horizontal = 8.dp),
-    ) {
+    Column(Modifier.statusBarsPadding()) {
       key(scope, term) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("search-results")) {
+        LazyColumn(
+          Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .displayCutoutPadding()
+            .padding(horizontal = 8.dp)
+            .testTag("search-results"),
+        ) {
           if (threads.isNotEmpty()) {
             item { Heading(if (term.isBlank()) nativeString("Recent chats") else nativeString("Threads")) }
             items(threads) { row ->
@@ -183,7 +199,7 @@ internal fun GlobalSearch(
                 term = term,
                 icon = ClawIcons.Chat,
                 archived = row.archived == true,
-              ) { onOpenSession(row.key, row.ownerAgentId) }
+              ) { leave { onOpenSession(row.key, row.ownerAgentId) } }
             }
           }
           if (messages.isNotEmpty()) {
@@ -197,14 +213,14 @@ internal fun GlobalSearch(
                 term = term,
                 icon = ClawIcons.Chat,
                 archived = (row.archived ?: known?.archived) == true,
-              ) { onOpenSession(row.key, row.ownerAgentId ?: known?.ownerAgentId) }
+              ) { leave { onOpenSession(row.key, row.ownerAgentId ?: known?.ownerAgentId) } }
             }
           }
           if (pages.isNotEmpty()) {
             item { Heading(nativeString("Pages")) }
             items(pages) { row ->
               val label = row.title.resolveNativeTextResource()
-              ResultRow(label, row.subtitle.resolveNativeTextResource(), term, row.icon, clickLabel = commandActionAccessibilityDescription(row.action, label), page = true) { onOpen(row.action) }
+              ResultRow(label, row.subtitle.resolveNativeTextResource(), term, row.icon, clickLabel = commandActionAccessibilityDescription(row.action, label), page = true) { leave { onOpen(row.action) } }
             }
           }
           if (remote && hits.value == null) {
@@ -224,7 +240,7 @@ internal fun GlobalSearch(
           }
         }
       }
-      SearchDock(query, { query = it }, scope, { scope = it }, onDismiss)
+      SearchDock(query, { query = it }, scope, { scope = it }, close = { leave(onDismiss) })
     }
   }
 }
@@ -321,57 +337,82 @@ private fun SearchDock(
     focus.requestFocus()
     keyboard?.show()
   }
-  BoxWithConstraints(Modifier.fillMaxWidth()) {
-    val compact = maxHeight < 180.dp && maxWidth >= 480.dp
-    val controls: @Composable (Modifier) -> Unit = { modifier ->
-      Row(modifier.horizontalScroll(rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Scope.entries.forEach { choice ->
-          Box(Modifier.selectable(choice == scope, role = Role.RadioButton, onClick = { select(choice) }).widthIn(min = 48.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-            Text(
-              choice.label(),
-              Modifier
-                .background(if (choice == scope) colors.fill else Color.Transparent, CircleShape)
-                .border(1.dp, colors.hairlineStrong, CircleShape)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-              style = ClawTheme.type.label,
-              maxLines = 1,
-            )
+  val dock = colors.surfaceRaised
+  var focused by remember { mutableStateOf(false) }
+  Surface(
+    modifier = Modifier.fillMaxWidth().testTag("search-dock"),
+    shape = RoundedCornerShape(topStart = ClawTheme.radii.sheetV3, topEnd = ClawTheme.radii.sheetV3),
+    color = dock,
+    contentColor = colors.text,
+    border = BorderStroke(1.dp, colors.hairlineStrongOn(dock)),
+    shadowElevation = colors.surfaceElevation,
+  ) {
+    // The surface itself reaches the screen edge; only its controls ride above the keyboard.
+    BoxWithConstraints(
+      Modifier
+        .fillMaxWidth()
+        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+        .navigationBarsPadding()
+        .imePadding()
+        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+    ) {
+      val compact = maxHeight < 180.dp && maxWidth >= 480.dp
+      val controls: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier.horizontalScroll(rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          Scope.entries.forEach { choice ->
+            Box(Modifier.selectable(choice == scope, role = Role.RadioButton, onClick = { select(choice) }).widthIn(min = 48.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+              Text(
+                choice.label(),
+                Modifier
+                  .background(if (choice == scope) colors.fill else Color.Transparent, CircleShape)
+                  .border(1.dp, colors.hairlineStrongOn(dock), CircleShape)
+                  .padding(horizontal = 12.dp, vertical = 6.dp),
+                style = ClawTheme.type.label,
+                maxLines = 1,
+              )
+            }
           }
         }
       }
-    }
-    Column {
-      if (!compact) controls(Modifier.fillMaxWidth())
-      Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-        if (compact) controls(Modifier.width(this@BoxWithConstraints.maxWidth * 0.43f))
-        BasicTextField(
-          value = query,
-          onValueChange = change,
-          singleLine = true,
-          textStyle = ClawTheme.type.row.copy(color = colors.text),
-          cursorBrush = SolidColor(colors.text),
-          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-          keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-          modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = label },
-          decorationBox = { field ->
-            Row(
+      Column {
+        if (!compact) controls(Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+          if (compact) controls(Modifier.width(this@BoxWithConstraints.maxWidth * 0.43f))
+          BasicTextField(
+            value = query,
+            onValueChange = change,
+            singleLine = true,
+            textStyle = ClawTheme.type.row.copy(color = colors.text),
+            cursorBrush = SolidColor(colors.text),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+            modifier =
               Modifier
-                .fillMaxWidth()
-                .background(colors.fill, CircleShape)
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 14.dp, vertical = 4.dp),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              ClawIcon(ClawIcons.Search, null, tint = colors.text)
-              Box(Modifier.weight(1f)) {
-                if (query.isEmpty()) Text(label, style = ClawTheme.type.row, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.captionColorOn(colors.rowBackground(colors.canvas, true)))
-                field()
+                .weight(1f)
+                .focusRequester(focus)
+                .onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = label },
+            decorationBox = { field ->
+              Row(
+                Modifier
+                  .fillMaxWidth()
+                  .background(colors.canvas, CircleShape)
+                  .border(1.dp, if (focused) colors.selectionBorder else colors.hairlineStrongOn(colors.canvas), CircleShape)
+                  .heightIn(min = 48.dp)
+                  .padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                ClawIcon(ClawIcons.Search, null, tint = colors.text)
+                Box(Modifier.weight(1f)) {
+                  if (query.isEmpty()) Text(label, style = ClawTheme.type.row, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.captionColorOn(colors.canvas))
+                  field()
+                }
               }
-            }
-          },
-        )
-        ClawPlainIconButton(ClawIcons.Close, nativeString("Close search"), onClick = close)
+            },
+          )
+          ClawPlainIconButton(ClawIcons.Close, nativeString("Close search"), onClick = close)
+        }
       }
     }
   }
