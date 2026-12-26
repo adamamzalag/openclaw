@@ -1,10 +1,12 @@
 package ai.openclaw.app
 
+import ai.openclaw.app.gateway.GatewaySession
 import ai.openclaw.app.node.InvokeDispatcher
 import ai.openclaw.app.protocol.OpenClawTalkCommand
 import ai.openclaw.app.voice.TalkChime
 import ai.openclaw.app.voice.TalkModeManager
 import android.Manifest
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.Service
 import android.content.ComponentName
@@ -21,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,6 +47,7 @@ import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowService
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34, 35, 36], shadows = [TalkBackgroundCallTest.MicrophoneTypeShadow::class])
@@ -127,9 +131,56 @@ class TalkBackgroundCallTest {
     assertNotNull(shadowOf(audio).lastAbandonedAudioFocusRequest)
     await { gateway.requests.any { it.method == "talk.session.close" } }
 
+    runtime.setForeground(true)
     runtime.setMicEnabled(true)
     listening.tap("End")
     assertEquals("A stale End must not stop another capture", VoiceCaptureMode.ManualMic, runtime.voiceCaptureMode.value)
+  }
+
+  @Test
+  fun controlsOfAnEndedCallNeverReachTheNextCall() {
+    startTalk()
+    val firstRelay = callControls()
+    endCall()
+
+    resumeTalk()
+    assertControlsIgnored(firstRelay)
+    assertCallHeld()
+    val secondRelay = callControls()
+    assertFalse(
+      "Android must not merge the controls of two calls",
+      shadowOf(
+        firstRelay
+          .last()
+          .actions
+          .last()
+          .actionIntent,
+      ).savedIntent.filterEquals(
+        shadowOf(
+          secondRelay
+            .last()
+            .actions
+            .last()
+            .actionIntent,
+        ).savedIntent,
+      ),
+    )
+    endCall()
+
+    startWebRtcCall()
+    assertControlsIgnored(firstRelay + secondRelay)
+    assertTrue(checkNotNull(runtime.webRtcTalkCall.value).session.isCurrent())
+    val webRtc = callControls()
+    endCall()
+
+    startWebRtcCall()
+    assertControlsIgnored(webRtc)
+    assertTrue(checkNotNull(runtime.webRtcTalkCall.value).session.isCurrent())
+    endCall()
+
+    resumeTalk()
+    assertControlsIgnored(webRtc)
+    assertCallHeld()
   }
 
   @Test
@@ -163,6 +214,129 @@ class TalkBackgroundCallTest {
     closeRelay()
     awaitCallReleased()
   }
+
+  @Test
+  fun cancellingPushToTalkAfterItsRelayClosedReleasesTheCall() = assertPushToTalkReleasesAClosedCall(OpenClawTalkCommand.PttCancel)
+
+  @Test
+  fun finishingPushToTalkAfterItsRelayClosedReleasesTheCall() = assertPushToTalkReleasesAClosedCall(OpenClawTalkCommand.PttStop)
+
+  private fun assertPushToTalkReleasesAClosedCall(command: OpenClawTalkCommand) {
+    startTalk()
+    // Interrupting a reply keeps the relay open, so its close reaches the paused call.
+    talkEvent(""""type":"responseStarted","turnId":"turn-1"""")
+    startPushToTalk()
+
+    closeRelay()
+
+    assertNotNull("The relay must close first", talkMode().activePushToTalkCaptureId)
+    assertFalse(runtime.talkModeEnabled.value)
+    assertEquals(VoiceCaptureMode.TalkMode, runtime.voiceCaptureMode.value)
+
+    val finished = CoroutineScope(Dispatchers.Default).async { invoke(command) }
+    await {
+      // The recognizer never answers here, so let its release grace period pass.
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+      finished.isCompleted
+    }
+    assertNull(runBlocking { finished.await() }.error)
+
+    awaitCallReleased()
+    await { !runtime.hasActiveGatewaySwitchAudio() }
+  }
+
+  @Test
+  fun mutingPushToTalkBeforeItsRelayClosesReleasesTheCall() {
+    startTalk()
+    talkEvent(""""type":"responseStarted","turnId":"turn-1"""")
+    startPushToTalk()
+    runtime.setTalkMicrophoneMuted(true)
+
+    closeRelay()
+
+    assertNotNull("The relay must close first", talkMode().activePushToTalkCaptureId)
+    await {
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+      talkMode().activePushToTalkCaptureId == null
+    }
+    awaitCallReleased()
+  }
+
+  @Test
+  fun losingTheGatewaySocketEndsAMutedNativeCall() = assertSocketLossEndsOnlyItsOwnCall(::startNativeTalk)
+
+  @Test
+  fun losingTheGatewaySocketEndsAMutedRelayCall() = assertSocketLossEndsOnlyItsOwnCall(::startTalk)
+
+  private fun assertSocketLossEndsOnlyItsOwnCall(start: () -> Unit) {
+    start()
+    runtime.setTalkMicrophoneMuted(true)
+    awaitNotification("Talk · Muted")
+    runtime.setForeground(false)
+    assertCallHeld()
+
+    dropSocket()
+
+    awaitCallReleased()
+    assertNotNull("The user must learn why the call ended", runtime.talkFailureNotice.value)
+
+    await { runtime.gatewayConnectionDisplay.value.isConnected }
+    runtime.setForeground(true)
+    runtime.setTalkModeEnabled(true)
+    await { runtime.talkModeEnabled.value }
+    awaitNotification("Talk · Muted")
+    val session = ReflectionHelpers.getField<GatewaySession>(runtime, "operatorSession")
+    ReflectionHelpers.getField<(String) -> Unit>(session, "onDisconnected")("The first socket closed late")
+    repeat(40) {
+      deliverServiceIntents()
+      Thread.sleep(5)
+    }
+    assertCallHeld()
+
+    dropSocket()
+    awaitCallReleased()
+  }
+
+  @Test
+  fun aHiddenAppCannotStartManualDictation() {
+    startTalk()
+    runtime.setForeground(false)
+    runtime.setMicEnabled(true)
+    assertCallHeld()
+    assertFalse(runtime.prefs.voiceMicEnabled.value)
+
+    notification().tap("End")
+    awaitCallReleased()
+    runtime.setMicEnabled(true)
+    assertEquals(VoiceCaptureMode.Off, runtime.voiceCaptureMode.value)
+
+    runtime.setForeground(true)
+    runtime.setMicEnabled(true)
+    assertEquals(VoiceCaptureMode.ManualMic, runtime.voiceCaptureMode.value)
+    await { dictationSessions() == 1 }
+  }
+
+  @Test
+  fun dictationWaitingForTheMicrophoneNeverOpensItAfterTheAppHides() {
+    startTalk()
+    runtime.setMicEnabled(true)
+    assertFalse("Talk still owns the microphone", runtime.micEnabled.value)
+
+    runtime.setForeground(false)
+
+    await { !runtime.hasActiveGatewaySwitchAudio() }
+    assertEquals(VoiceCaptureMode.Off, runtime.voiceCaptureMode.value)
+    assertFalse(runtime.micEnabled.value)
+    assertEquals(0, dictationSessions())
+  }
+
+  private fun dictationSessions() =
+    gateway.requests.count {
+      it.method == "talk.session.create" &&
+        it.params["mode"]
+          ?.jsonPrimitive
+          ?.content == "transcription"
+    }
 
   @Test
   fun backgroundingStillStopsManualDictation() {
@@ -203,18 +377,84 @@ class TalkBackgroundCallTest {
   }
 
   @Test
-  fun refusedBackgroundServiceStartDoesNotEscapeCaptureCleanup() {
-    val refusing =
-      object : ContextWrapper(app) {
-        override fun getApplicationContext(): Context = app
+  fun refusedServiceStartNeverEscapesAndRetriesInTheForeground() {
+    service.destroy()
+    for (refusal in refusals()) {
+      val refusing =
+        object : ContextWrapper(app) {
+          override fun getApplicationContext(): Context = app
 
-        override fun startService(service: Intent): ComponentName = throw IllegalStateException("background start refused")
+          override fun startService(service: Intent): ComponentName = throw refusal
 
-        override fun startForegroundService(service: Intent): ComponentName = throw IllegalStateException("background start refused")
+          override fun startForegroundService(service: Intent): ComponentName = throw refusal
+        }
+      val starts =
+        VoiceCaptureMode.entries.map { mode -> { NodeForegroundService.setVoiceCaptureMode(refusing, mode) } } +
+          { NodeForegroundService.start(refusing) } +
+          { NodeForegroundService.resume(refusing, startNow = true) }
+      for (start in starts) {
+        runtime.setForeground(false)
+        takeServiceStarts()
+        start()
+        assertEquals(0, takeServiceStarts())
+
+        runtime.setForeground(true)
+        assertEquals("The next visible moment must start the service", 1, takeServiceStarts())
+        runtime.setForeground(false)
+        takeServiceStarts()
+        runtime.setForeground(true)
+        assertEquals("One refusal is retried once", 0, takeServiceStarts())
       }
-
-    VoiceCaptureMode.entries.forEach { NodeForegroundService.setVoiceCaptureMode(refusing, it) }
+    }
+    service = Robolectric.buildService(NodeForegroundService::class.java).create()
   }
+
+  @Test
+  fun refusedPromotionDuringACallReleasesTheWakeLockUntilTheAppReturns() {
+    startTalk()
+    val access = Shadow.extract<MicrophoneTypeShadow>(service.get())
+    for (refusal in refusals()) {
+      runtime.setForeground(false)
+      awaitNotification("Talk · Listening")
+      assertCallHeld()
+
+      access.refusal = refusal
+      runtime.setTalkMicrophoneMuted(true)
+      await { !checkNotNull(callWakeLock()).isHeld }
+      assertEquals("Both the microphone and the base promotion must be refused", listOf(true, false), access.refusedMicrophoneTypes.takeLast(2))
+
+      access.refusal = null
+      runtime.setForeground(true)
+      awaitNotification("Talk · Muted")
+      assertCallHeld()
+      runtime.setTalkMicrophoneMuted(false)
+      awaitNotification("Talk · Listening")
+    }
+  }
+
+  @Test
+  fun refusedPromotionOfARestartedServiceRetriesInTheForeground() {
+    for (refusal in refusals()) {
+      service.destroy()
+      runtime.setForeground(false)
+      service = Robolectric.buildService(NodeForegroundService::class.java)
+      val access = Shadow.extract<MicrophoneTypeShadow>(service.get())
+      access.refusal = refusal
+
+      service.create()
+      service.get().onStartCommand(null, 0, 1)
+      deliverServiceIntents()
+      assertNull(shadowOf(service.get()).lastForegroundNotification)
+
+      access.refusal = null
+      runtime.setForeground(true)
+      await { shadowOf(service.get()).lastForegroundNotification != null }
+    }
+  }
+
+  private fun refusals() = listOf(ForegroundServiceStartNotAllowedException("background start refused"), SecurityException("service type refused"))
+
+  private fun takeServiceStarts(): Int = generateSequence { shadowOf(app).nextStartedService }.count { it.component?.className == NodeForegroundService::class.java.name }
 
   private fun startTalk() {
     gateway.respond = { request ->
@@ -226,24 +466,94 @@ class TalkBackgroundCallTest {
       }
     }
     awaiting {
-      gateway.connect(methods = setOf("agents.list", "talk.config", "talk.session.create", "talk.session.appendAudio", "talk.session.cancelOutput", "talk.session.close"))
+      gateway.connect(
+        methods =
+          setOf(
+            "agents.list",
+            "talk.config",
+            "talk.session.create",
+            "talk.session.appendAudio",
+            "talk.session.cancelOutput",
+            "talk.session.close",
+            "talk.client.create",
+            "talk.client.close",
+          ),
+      )
     }
     await { runtime.gatewayConnectionDisplay.value.isConnected }
+    resumeTalk()
+  }
+
+  private fun resumeTalk() {
     runtime.setTalkModeEnabled(true)
     await { runtime.talkModeListening.value && runtime.talkSpeakerControlAvailable.value }
     awaitNotification("Talk · Listening")
   }
 
+  private fun startNativeTalk() {
+    installSpeechRecognition()
+    gateway.respond = { if (it.method == "talk.config") """{"config":{"talk":{"realtime":{"mode":"stt-tts"}}}}""" else null }
+    awaiting { gateway.connect(methods = setOf("agents.list", "talk.config", "chat.send")) }
+    await { runtime.gatewayConnectionDisplay.value.isConnected }
+    runtime.setTalkModeEnabled(true)
+    awaitNotification("Talk · Listening")
+    assertTrue(gateway.requests.none { it.method == "talk.session.create" })
+  }
+
+  private fun startWebRtcCall() {
+    await { !runtime.hasActiveGatewaySwitchAudio() && runtime.gatewayAgents.value.isNotEmpty() }
+    val session = runtime.prepareLiveCameraSession(runtime.chat.selectedTalkTarget()) {}
+    awaitNotification("Talk · Connecting")
+    runtime.webRtcTalkConnected(session)
+    awaitNotification("Talk · Listening")
+  }
+
+  /** The running call's notifications with Unmute and with Mute. */
+  private fun callControls(): List<Notification> =
+    listOf(true, false).map { muted ->
+      runtime.setTalkMicrophoneMuted(muted)
+      awaitNotification(if (muted) "Talk · Muted" else "Talk · Listening")
+      notification()
+    }
+
+  private fun assertControlsIgnored(stale: List<Notification>) {
+    for (muted in listOf(true, false)) {
+      runtime.setTalkMicrophoneMuted(muted)
+      val label = if (muted) "Unmute" else "Mute"
+      stale.filter { controls -> controls.actions.any { it.title.toString() == label } }.forEach { it.tap(label) }
+      assertEquals("A stale $label must not change this call", muted, runtime.talkMicrophoneMuted.value)
+    }
+    stale.forEach { it.tap("End") }
+    awaitNotification("Talk · Listening")
+  }
+
+  private fun endCall() {
+    notification().tap("End")
+    awaitCallReleased()
+    assertNull(runtime.webRtcTalkCall.value)
+  }
+
+  private fun dropSocket() =
+    gateway.requests
+      .last()
+      .socket
+      .close(1012, "Gateway restarting")
+
   private fun startPushToTalk() {
+    installSpeechRecognition()
+    val result = awaiting { invoke(OpenClawTalkCommand.PttStart) }
+    assertNull(result.error?.message, result.error)
+    assertNotNull(talkMode().activePushToTalkCaptureId)
+  }
+
+  private suspend fun invoke(command: OpenClawTalkCommand) = ReflectionHelpers.getField<InvokeDispatcher>(runtime, "invokeDispatcher").handleInvoke(command.rawValue, null)
+
+  private fun installSpeechRecognition() {
     val recognition = ComponentName(app, "TestSpeechRecognitionService")
     shadowOf(app.packageManager).apply {
       addServiceIfNotPresent(recognition)
       addIntentFilterForService(recognition, IntentFilter(RecognitionService.SERVICE_INTERFACE))
     }
-    val dispatcher = ReflectionHelpers.getField<InvokeDispatcher>(runtime, "invokeDispatcher")
-    val result = awaiting { dispatcher.handleInvoke(OpenClawTalkCommand.PttStart.rawValue, null) }
-    assertNull(result.error?.message, result.error)
-    assertNotNull(talkMode().activePushToTalkCaptureId)
   }
 
   private fun closeRelay() = talkEvent(""""type":"close","reason":"error"""")
@@ -318,11 +628,13 @@ class TalkBackgroundCallTest {
     }
   }
 
-  /** Android 14+ throws when microphone access is not available to a foreground service. */
+  /** Android 14+ throws when microphone access is not available to a foreground service. [refusal] rejects every type. */
   @Implements(Service::class)
   class MicrophoneTypeShadow : ShadowService() {
     var refuseMicrophone = false
     var refusals = 0
+    var refusal: RuntimeException? = null
+    val refusedMicrophoneTypes = mutableListOf<Boolean>()
 
     @Implementation
     override fun startForeground(
@@ -330,6 +642,10 @@ class TalkBackgroundCallTest {
       notification: Notification?,
       foregroundServiceType: Int,
     ) {
+      refusal?.let {
+        refusedMicrophoneTypes += foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE != 0
+        throw it
+      }
       if (refuseMicrophone && foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE != 0) {
         refusals += 1
         throw SecurityException("microphone foreground service type refused")

@@ -183,8 +183,9 @@ internal fun LiveCameraDialog(
       }
     }
   }
+  val isVisible = { lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
   val shareCamera = {
-    if (session?.isCurrent() == true && connected && !cameraPending) {
+    if (isVisible() && session?.isCurrent() == true && connected && !cameraPending) {
       val lease = CameraCaptureManager.tryAcquireCamera()
       if (lease == null) {
         error = nativeString("Camera is busy. Close other camera capture and try again.")
@@ -382,7 +383,7 @@ internal fun LiveCameraDialog(
                         emptyList()
                       },
                     isCurrent = owner::isCurrent,
-                    cameraAllowed = { cameraLease != null && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) },
+                    cameraAllowed = { cameraLease != null && isVisible() },
                     onMessage = cameraMessage@{ message ->
                       if (session !== owner || !owner.isCurrent()) return@cameraMessage
                       when (message.optString("type")) {
@@ -485,8 +486,10 @@ internal fun LiveCameraDialog(
             IconButton(
               enabled = sharing && !cameraPending,
               onClick = {
-                cameraPending = true
-                browser?.command("switchCamera")
+                if (isVisible()) {
+                  cameraPending = true
+                  browser?.command("switchCamera")
+                }
               },
               modifier =
                 Modifier

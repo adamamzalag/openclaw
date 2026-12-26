@@ -20,6 +20,7 @@ import android.os.Looper
 import android.webkit.PermissionRequest
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -129,6 +130,28 @@ class LiveCameraBackgroundTest {
   }
 
   @Test
+  fun aHiddenCallCannotShareOrSwitchTheCamera() {
+    openCall()
+    connectCall()
+    val share = clickAction("Share camera")
+    ui.onNodeWithContentDescription("Share camera").performClick()
+    page("""{"type":"state","camera":true}""")
+    ui.waitForIdle()
+    val switch = clickAction("Switch camera")
+    hideApp()
+    page("""{"type":"state","camera":false}""")
+
+    for (action in listOf(share, switch)) {
+      ui.runOnUiThread { action() }
+      settle()
+      assertEquals("OpenClawCamera.stopCamera()", script())
+      assertFalse(requestCamera())
+      checkNotNull(CameraCaptureManager.tryAcquireCamera()) { "A hidden call must not claim the camera" }.close()
+    }
+    assertCallHeld()
+  }
+
+  @Test
   fun endingACallThatIsStillConnectingClosesItAtTheGateway() {
     val creating = CompletableDeferred<Unit>()
     openCall {
@@ -194,6 +217,16 @@ class LiveCameraBackgroundTest {
     ui.waitForIdle()
     awaitNotification("Talk · Listening")
   }
+
+  /** A tap that Android delivers after the app hides. */
+  private fun clickAction(label: String): () -> Boolean =
+    checkNotNull(
+      ui
+        .onNodeWithContentDescription(label)
+        .fetchSemanticsNode()
+        .config[SemanticsActions.OnClick]
+        .action,
+    )
 
   private fun hideApp() {
     ui.mainClock.autoAdvance = false

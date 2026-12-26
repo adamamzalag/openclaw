@@ -557,7 +557,13 @@ class TalkModeManager internal constructor(
         retireRecognizer()
         if (pttCaptureId != null) {
           closePushToTalkRung()
-          gatewayWorkScope.launch { endPushToTalk(pttCaptureId) }
+          val generation = startGeneration.get()
+          val notifyStopped = relayStopNotification
+          gatewayWorkScope.launch {
+            endPushToTalk(pttCaptureId)
+            // A relay that closed during this turn left its call open for the turn to finish.
+            notifyStopped { synchronized(realtimeCapturePauseLock) { startGeneration.get() == generation && !_isEnabled.value } }
+          }
           return
         }
         // A native silence job may already own a submitted turn; never cancel it.

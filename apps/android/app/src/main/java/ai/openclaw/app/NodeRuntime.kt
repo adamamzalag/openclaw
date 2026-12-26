@@ -1443,6 +1443,13 @@ class NodeRuntime internal constructor(
 
   /** Ownership epoch claimed by the latest continuous Talk start. */
   @Volatile private var talkStartEpoch = 0L
+
+  /** The physical connection the latest native or relay call started on. Guarded by [voiceCaptureOwnershipLock]. */
+  private var talkCallLease: GatewaySession.RequestLease? = null
+  private val talkCallTokenState = MutableStateFlow(0L)
+
+  /** Identifies the latest native or relay call. A WebRTC call carries its own token. */
+  internal val talkCallToken: StateFlow<Long> = talkCallTokenState.asStateFlow()
   private val talkPttCommandEpoch = AtomicLong()
   private val talkPttOwnership = AtomicReference<TalkPttOwnership?>()
 
@@ -1585,6 +1592,8 @@ class NodeRuntime internal constructor(
   ) {
     systemAgentChatController.refresh(startIfNeeded = false)
     micCapture.onGatewayConnectionChanged(connected)
+    // Session callbacks hold the session's notification lock, so take the capture lock elsewhere.
+    if (!connected) scope.launch { endTalkCallAfterConnectionLoss() }
     wearProxyBridge()?.publishConnection(connected = connected, status = status, failure = failure())
   }
 
@@ -3658,6 +3667,7 @@ class NodeRuntime internal constructor(
       refreshNodePermissionSurface()
       refreshVoiceWakeCapabilitySurfaceIfChanged()
       reconnectPreferredGatewayOnForeground(waitForDiscovery = visibilityChanged)
+      NodeForegroundService.retryRefusedStart(appContext)
       scope.launch {
         refreshExecApprovalsFromGateway()
       }
@@ -4522,7 +4532,7 @@ class NodeRuntime internal constructor(
         onCleanupFailure = onCleanupFailure,
         voice = talkMode.voiceSelection.realtimeVoice(),
       )
-    webRtcTalkCallState.value = WebRtcTalkCall(owner)
+    webRtcTalkCallState.value = WebRtcTalkCall(owner, nextTalkCallToken())
     // Android grants background microphone access only to a service that claims it while the app is visible.
     NodeForegroundService.setVoiceCaptureMode(appContext, VoiceCaptureMode.TalkMode)
     return owner
@@ -4535,6 +4545,28 @@ class NodeRuntime internal constructor(
   }
 
   fun setTalkMicrophoneMuted(value: Boolean): Unit = talkMode.setMicrophoneMuted(value)
+
+  /** Mutes or unmutes only the call that [token] identifies. */
+  internal fun setTalkCallMuted(
+    token: Long,
+    muted: Boolean,
+  ) {
+    synchronized(voiceCaptureOwnershipLock) {
+      if (webRtcTalkCallState.value?.token == token || isTalkCallCurrentLocked(token)) talkMode.setMicrophoneMuted(muted)
+    }
+  }
+
+  /** Ends only the call that [token] identifies. */
+  internal fun endTalkCall(token: Long) {
+    val webRtcCall = webRtcTalkCallState.value
+    if (webRtcCall?.token == token) {
+      webRtcCall.session.stop()
+    } else {
+      setVoiceCaptureMode(VoiceCaptureMode.Off, userEndedTalk = true, expectedTalkCallToken = token)
+    }
+  }
+
+  private fun isTalkCallCurrentLocked(token: Long): Boolean = _voiceCaptureMode.value == VoiceCaptureMode.TalkMode && talkCallTokenState.value == token
 
   private suspend fun handleTalkPttStart(): InvokeResult =
     runTalkPttCommand {
@@ -4759,12 +4791,14 @@ class NodeRuntime internal constructor(
 
   private fun finishTalkCaptureIfIdleUnderOwnershipLock(ownershipEpoch: Long): VoiceWakeSuppressionUpdate? {
     if (ownershipEpoch == 0L || voiceCaptureOwnershipEpoch.get() != ownershipEpoch) return null
-    if (!talkMode.isEnabled.value && !talkMode.isListening.value && !talkMode.isSpeaking.value) {
-      talkMode.ttsOnAllResponses = false
-      NodeForegroundService.setVoiceCaptureMode(appContext, VoiceCaptureMode.Off)
-      return setExternalAudioCaptureActiveLocked(false)
-    }
-    return null
+    if (talkMode.isEnabled.value) return null
+    // The call closed during this push-to-talk turn and left its capture mode to the turn.
+    val callClosed = _voiceCaptureMode.value == VoiceCaptureMode.TalkMode
+    if (!callClosed && (talkMode.isListening.value || talkMode.isSpeaking.value)) return null
+    if (callClosed) _voiceCaptureMode.value = VoiceCaptureMode.Off
+    talkMode.ttsOnAllResponses = false
+    NodeForegroundService.setVoiceCaptureMode(appContext, VoiceCaptureMode.Off)
+    return setExternalAudioCaptureActiveLocked(false)
   }
 
   private fun finishTalkModeAfterRelayClose(
@@ -4995,6 +5029,7 @@ class NodeRuntime internal constructor(
     userEndedTalk: Boolean = false,
     expectedTalkTarget: SelectedTalkTarget? = null,
     expectedOwnershipEpoch: Long? = null,
+    expectedTalkCallToken: Long? = null,
   ) {
     // Microphone handoff can suspend while the user switches chats.
     val target = if (mode == VoiceCaptureMode.TalkMode) chat.selectedTalkTarget() else null
@@ -5009,6 +5044,9 @@ class NodeRuntime internal constructor(
     val suppressionUpdate =
       synchronized(voiceCaptureOwnershipLock) {
         if (expectedOwnershipEpoch != null && voiceCaptureOwnershipEpoch.get() != expectedOwnershipEpoch) return
+        if (expectedTalkCallToken != null && !isTalkCallCurrentLocked(expectedTalkCallToken)) return
+        // Dictation ends with the visible app, so a hidden app must not start it or displace a call for it.
+        if (mode == VoiceCaptureMode.ManualMic && !_isForeground.value) return
         if (mode != VoiceCaptureMode.Off && (gatewayConnectionHandoff.value.pending || localMicOwner != null)) return
         // Every mode command cancels queued PTT intent; only a real transition replaces the capture owner.
         talkPttCommandEpoch.incrementAndGet()
@@ -5018,6 +5056,10 @@ class NodeRuntime internal constructor(
         if (_voiceCaptureMode.value == captureMode && isVoiceCaptureModeActive(captureMode)) return
         ownershipEpoch = voiceCaptureOwnershipEpoch.incrementAndGet()
         talkPttOwnership.set(null)
+        if (captureMode == VoiceCaptureMode.TalkMode) {
+          talkCallTokenState.value = nextTalkCallToken()
+          talkCallLease = operatorSession.captureRequestLease()
+        }
         _voiceCaptureMode.value = captureMode
         _activeAudioInputDevicePreference.value = null
         when (captureMode) {
@@ -5088,8 +5130,9 @@ class NodeRuntime internal constructor(
       }
       synchronized(voiceCaptureOwnershipLock) {
         if (voiceCaptureOwnershipEpoch.get() != ownershipEpoch || _voiceCaptureMode.value != startAfterSuppression) return@launch
+        // A hidden app is already stopping its dictation.
         when (startAfterSuppression) {
-          VoiceCaptureMode.ManualMic -> micCapture.setMicEnabled(true)
+          VoiceCaptureMode.ManualMic -> if (_isForeground.value) micCapture.setMicEnabled(true)
           VoiceCaptureMode.TalkMode -> talkMode.setEnabled(true, sessionKey = talkSessionKey, selectedKey = target?.selectedKey)
           else -> Unit
         }
@@ -5139,6 +5182,25 @@ class NodeRuntime internal constructor(
         prefs.setVoiceMicEnabled(false)
         NodeForegroundService.setVoiceCaptureMode(appContext, VoiceCaptureMode.Off)
         _voiceCaptureMode.value = VoiceCaptureMode.Off
+        setExternalAudioCaptureActiveLocked(false)
+      }
+    applyVoiceWakeSuppression(suppressionUpdate)
+  }
+
+  /** Ends a native or relay call whose own connection is gone. A disconnect reported late leaves a newer connection's call alone. */
+  private fun endTalkCallAfterConnectionLoss() {
+    val suppressionUpdate =
+      synchronized(voiceCaptureOwnershipLock) {
+        // A call admitted while connecting has no lease, so it depends on whichever connection is ready.
+        val connected = talkCallLease?.isCurrent() ?: operatorSession.isReady()
+        if (_voiceCaptureMode.value != VoiceCaptureMode.TalkMode || connected) return
+        talkPttCommandEpoch.incrementAndGet()
+        voiceCaptureOwnershipEpoch.incrementAndGet()
+        talkPttOwnership.set(null)
+        talkMode.ttsOnAllResponses = false
+        talkMode.stopAllCapture(failure = nativeText("Gateway not connected"))
+        _voiceCaptureMode.value = VoiceCaptureMode.Off
+        NodeForegroundService.setVoiceCaptureMode(appContext, VoiceCaptureMode.Off)
         setExternalAudioCaptureActiveLocked(false)
       }
     applyVoiceWakeSuppression(suppressionUpdate)

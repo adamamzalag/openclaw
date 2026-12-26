@@ -237,9 +237,11 @@ async function openMedia(
   );
   await offer;
   return {
-    hide() {
+    hide({ notify = true } = {}) {
       page.hidden = true;
-      page.visibilityChanged();
+      if (notify) {
+        page.visibilityChanged();
+      }
     },
     camera: window.OpenClawCamera,
     requestedInputs,
@@ -335,6 +337,52 @@ test("a camera still opening when the app hides never goes live or reports a fai
       false,
     );
     assert.equal(media.microphone.stopped, false);
+    media.camera.stop();
+  }
+});
+
+test("a hidden page requests no camera and releases the native camera claim", async () => {
+  for (const command of ["share", "switchCamera"] as const) {
+    const media = await openMedia();
+    await media.camera.answer("accepted-answer");
+    media.hide();
+    await new Promise(setImmediate);
+    media.messages.length = 0;
+    await media.camera[command]();
+    assert.equal(media.cameraConstraints.length, 0);
+    assert.equal(media.tracks.length, 0);
+    assert.equal(
+      media.sentTracks.every((track) => track === null),
+      true,
+    );
+    assert.equal(media.preview.srcObject, null);
+    assert.deepEqual(media.messages, [{ type: "state", camera: false }]);
+    assert.equal(media.microphone.stopped, false);
+    assert.equal(media.peer.connectionState, "connected");
+    media.camera.stop();
+  }
+});
+
+test("a camera that opens before the hidden page is notified never goes live", async () => {
+  for (const command of ["share", "switchCamera"] as const) {
+    const media = await openMedia();
+    await media.camera.answer("accepted-answer");
+    const opening = media.camera[command]();
+    media.hide({ notify: false });
+    await opening;
+    await new Promise(setImmediate);
+    assert.equal(media.tracks.length, 1);
+    assert.equal(media.tracks[0]!.stopped, true);
+    assert.equal(
+      media.sentTracks.every((track) => track === null),
+      true,
+    );
+    assert.equal(media.preview.hidden, true);
+    assert.equal(media.messages.at(-1)?.camera, false);
+    assert.equal(
+      media.messages.some((message) => message.type === "camera-error" || message.camera === true),
+      false,
+    );
     media.camera.stop();
   }
 });

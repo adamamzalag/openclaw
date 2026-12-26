@@ -113,15 +113,16 @@ class NodeForegroundService : Service() {
         ),
         runtime.talkModeEnabled,
         runtime.talkStartedAtMs,
-      ) { state, enabled, startedAtMs -> TalkCall(state, startedAtMs.takeIf { enabled }) }
+        runtime.talkCallToken,
+      ) { state, enabled, startedAtMs, token -> TalkCall(token, state, startedAtMs.takeIf { enabled }) }
     val webRtcCalls =
       combine(runtime.webRtcTalkCall, runtime.talkMicrophoneMuted) { call, muted ->
         call?.let {
-          TalkCall(talkState(muted, speaking = false, thinking = false, listening = it.connectedAtMs != null), it.connectedAtMs)
+          TalkCall(it.token, talkState(muted, speaking = false, thinking = false, listening = it.connectedAtMs != null), it.connectedAtMs)
         }
       }
     refreshNotificationOnLocaleChanges(
-      // Visibility changes retry a microphone grant that Android refused while backgrounded.
+      // Visibility changes retry foreground and microphone access that Android refused while backgrounded.
       states =
         combine(notificationStates, relayCalls, webRtcCalls, runtime.voiceWakeEnabled, runtime.isForeground) { state, relay, webRtc, _, _ ->
           state to (webRtc ?: relay.takeIf { state.first.mode == VoiceCaptureMode.TalkMode })
@@ -132,11 +133,11 @@ class NodeForegroundService : Service() {
       val (notificationState, talkCall) = update.state
       val (state, capture) = notificationState
       voiceCaptureMode = if (talkCall != null) VoiceCaptureMode.TalkMode else state.mode
-      setTalkWakeLockHeld(talkCall != null)
       if (talkCall != null) {
-        startForegroundWithTypes(notification = buildTalkCallNotification(this, talkCall))
+        setTalkWakeLockHeld(startForegroundWithTypes(notification = buildTalkCallNotification(this, talkCall)))
         return@collect
       }
+      setTalkWakeLockHeld(false)
       val title =
         when {
           state.connection.isConnected && state.mode == VoiceCaptureMode.TalkMode -> nativeString("OpenClaw Node · Talk")
@@ -203,7 +204,7 @@ class NodeForegroundService : Service() {
       }
 
       ACTION_TALK_MUTE, ACTION_TALK_UNMUTE, ACTION_TALK_END -> {
-        controlTalk(intent.action)
+        controlTalk(intent)
       }
     }
     if (!app.nodeServiceStartAllowed) {
@@ -218,15 +219,13 @@ class NodeForegroundService : Service() {
     return START_STICKY
   }
 
-  private fun controlTalk(action: String?) {
+  private fun controlTalk(intent: Intent) {
     val runtime = (application as NodeApp).peekRuntime() ?: return
-    // A tap can arrive after the call ended and another capture took the microphone.
-    val webRtcCall = runtime.webRtcTalkCall.value
-    if (webRtcCall == null && runtime.voiceCaptureMode.value != VoiceCaptureMode.TalkMode) return
-    when {
-      action != ACTION_TALK_END -> runtime.setTalkMicrophoneMuted(action == ACTION_TALK_MUTE)
-      webRtcCall != null -> webRtcCall.session.stop()
-      else -> runtime.setTalkModeEnabled(false)
+    // A tap can arrive after its call ended and another call or capture took the microphone.
+    val token = intent.getLongExtra(EXTRA_TALK_CALL_TOKEN, 0L)
+    when (intent.action) {
+      ACTION_TALK_END -> runtime.endTalkCall(token)
+      else -> runtime.setTalkCallMuted(token, muted = intent.action == ACTION_TALK_MUTE)
     }
   }
 
@@ -295,7 +294,8 @@ class NodeForegroundService : Service() {
       .build()
   }
 
-  private fun startForegroundWithTypes(notification: Notification) {
+  /** Returns false when Android refuses foreground execution. The service keeps running and retries once the app is visible. */
+  private fun startForegroundWithTypes(notification: Notification): Boolean {
     val wakeRequested =
       observedRuntime?.let {
         (application as NodeApp).nodeServiceStartAllowed &&
@@ -311,21 +311,26 @@ class NodeForegroundService : Service() {
     val captureRequested = voiceCaptureMode != VoiceCaptureMode.Off && hasPermission(Manifest.permission.RECORD_AUDIO)
     val serviceTypes =
       if (wakeRequested || captureRequested) baseTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else baseTypes
-    var wakeGranted = wakeRequested
-    try {
-      // Refresh while-in-use eligibility even if a sticky service was created in the background.
-      if (wakeRequested && !wakeMicrophoneGranted) start(this)
-      ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceTypes)
-    } catch (err: RuntimeException) {
-      if (serviceTypes == baseTypes) throw err
-      // Neither a sticky background restart nor a late background start can acquire while-in-use
-      // microphone access. The next foreground visit retries it.
-      Log.w("OpenClawNodeService", "Microphone service type unavailable", err)
-      ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, baseTypes)
-      wakeGranted = false
+    var microphoneGranted = serviceTypes != baseTypes
+    if (microphoneGranted) {
+      try {
+        // Refresh while-in-use eligibility even if a sticky service was created in the background.
+        if (wakeRequested && !wakeMicrophoneGranted) start(this)
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceTypes)
+      } catch (err: RuntimeException) {
+        // Neither a sticky background restart nor a late background start can acquire while-in-use
+        // microphone access. The next foreground visit retries it.
+        Log.w("OpenClawNodeService", "Microphone service type unavailable", err)
+        microphoneGranted = false
+      }
     }
-    wakeMicrophoneGranted = wakeGranted
-    observedRuntime?.setVoiceWakeBackgroundListeningAllowed(wakeGranted)
+    val promoted =
+      microphoneGranted ||
+        attemptForegroundStart { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, baseTypes) }
+    if (promoted) foregroundStartRefused = false else setTalkWakeLockHeld(false)
+    wakeMicrophoneGranted = wakeRequested && microphoneGranted
+    observedRuntime?.setVoiceWakeBackgroundListeningAllowed(wakeMicrophoneGranted)
+    return promoted
   }
 
   private fun isBackgroundLocationActive(): Boolean {
@@ -349,9 +354,34 @@ class NodeForegroundService : Service() {
     internal const val ACTION_TALK_UNMUTE = "ai.openclaw.app.action.TALK_UNMUTE"
     internal const val ACTION_TALK_END = "ai.openclaw.app.action.TALK_END"
 
+    @Volatile private var foregroundStartRefused = false
+
+    /** ForegroundServiceStartNotAllowedException is an IllegalStateException; a refused service type is a SecurityException. */
+    private inline fun attemptForegroundStart(start: () -> Unit): Boolean {
+      val refusal =
+        try {
+          start()
+          return true
+        } catch (err: IllegalStateException) {
+          err
+        } catch (err: SecurityException) {
+          err
+        }
+      Log.w("OpenClawNodeService", "Foreground service start refused", refusal)
+      foregroundStartRefused = true
+      return false
+    }
+
+    /** Starts the service again if Android refused it while the app was hidden. */
+    internal fun retryRefusedStart(context: Context) {
+      if (!foregroundStartRefused) return
+      foregroundStartRefused = false
+      start(context)
+    }
+
     fun start(context: Context) {
       if (!(context.applicationContext as NodeApp).nodeServiceStartAllowed) return
-      context.startForegroundService(Intent(context, NodeForegroundService::class.java))
+      attemptForegroundStart { context.startForegroundService(Intent(context, NodeForegroundService::class.java)) }
     }
 
     fun stop(context: Context) {
@@ -366,7 +396,9 @@ class NodeForegroundService : Service() {
     ): () -> Boolean =
       (context.applicationContext as NodeApp).updateNodeServiceIntent(allowStart = true) {
         if (startNow) {
-          context.startForegroundService(Intent(context, NodeForegroundService::class.java).setAction(ACTION_RESUME))
+          attemptForegroundStart {
+            context.startForegroundService(Intent(context, NodeForegroundService::class.java).setAction(ACTION_RESUME))
+          }
         }
       }
 
@@ -379,17 +411,15 @@ class NodeForegroundService : Service() {
         Intent(context, NodeForegroundService::class.java)
           .setAction(ACTION_SET_VOICE_CAPTURE_MODE)
           .putExtra(EXTRA_VOICE_CAPTURE_MODE, mode.name)
-      try {
+      // Android refuses background starts only while this service is not already foreground.
+      // A call can now end there, and capture cleanup must still finish.
+      attemptForegroundStart {
         if (mode == VoiceCaptureMode.TalkMode) {
           // Microphone foreground service type must be declared before Talk capture starts.
           ContextCompat.startForegroundService(context, intent)
         } else {
           context.startService(intent)
         }
-      } catch (err: IllegalStateException) {
-        // Android refuses background starts only while this service is not already foreground.
-        // A call can now end there, and capture cleanup must still finish.
-        Log.w("OpenClawNodeService", "Voice capture mode not delivered to the service", err)
       }
     }
   }
