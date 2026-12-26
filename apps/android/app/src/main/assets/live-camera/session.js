@@ -67,6 +67,7 @@
       track.addEventListener("ended", () => { if (camera === track) void stopCamera(); });
       state({ camera: true });
     } catch {
+      if (operation !== cameraOperation) return;
       await stopCamera();
       emit({ type: "camera-error" });
     }
@@ -221,6 +222,7 @@
     },
   };
   window.addEventListener("pagehide", stop);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
+  // Hiding the app ends camera use only; the call keeps its audio.
+  document.addEventListener("visibilitychange", () => { if (document.hidden) void stopCamera(); });
   emit({ type: "ready" });
 })();

@@ -2,6 +2,7 @@ package ai.openclaw.app
 
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.talk.TalkState
+import ai.openclaw.app.voice.LiveCameraSession
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,6 +21,12 @@ private const val TALK_CALL_CHANNEL_ID = "talk_call"
 internal data class TalkCall(
   val state: TalkState,
   val startedAtMs: Long?,
+)
+
+/** A WebRTC Talk call. The call screen's WebView owns its media and closes once [session] stops. */
+internal data class WebRtcTalkCall(
+  val session: LiveCameraSession,
+  val connectedAtMs: Long? = null,
 )
 
 internal fun ensureTalkCallChannel(context: Context) {

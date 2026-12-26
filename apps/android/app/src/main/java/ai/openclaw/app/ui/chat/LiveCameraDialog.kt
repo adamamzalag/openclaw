@@ -1,6 +1,7 @@
 package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.MainViewModel
+import ai.openclaw.app.NodeApp
 import ai.openclaw.app.chat.SelectedTalkTarget
 import ai.openclaw.app.gateway.GatewayRealtimeOfferRejected
 import ai.openclaw.app.gateway.GatewayRequestNotEnqueued
@@ -69,6 +70,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,6 +96,8 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -112,13 +116,13 @@ internal fun LiveCameraDialog(
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val scope = rememberCoroutineScope()
+  val runtime = { (context.applicationContext as NodeApp).peekRuntime() }
   var session by remember(target) { mutableStateOf<LiveCameraSession?>(null) }
   var browser by remember(target) { mutableStateOf<LiveCameraWebView?>(null) }
   var connected by remember(target) { mutableStateOf(false) }
   var sharing by remember(target) { mutableStateOf(false) }
   var cameraPending by remember(target) { mutableStateOf(false) }
   val muted by viewModel.talkMicrophoneMuted.collectAsState()
-  val playbackEnabled by viewModel.speakerEnabled.collectAsState()
   var audioReady by remember(target) { mutableStateOf(false) }
   var error by remember(target) { mutableStateOf<String?>(null) }
   var cameraLease by remember(target) { mutableStateOf<AutoCloseable?>(null) }
@@ -136,14 +140,17 @@ internal fun LiveCameraDialog(
     audioReady = false
     cameraLease?.close()
     cameraLease = null
-    session?.let(viewModel::closeLiveCameraSession)
+    val ended = session
     session = null
+    ended?.let(viewModel::closeLiveCameraSession)
     cameraPending = false
     connected = false
     sharing = false
   }
-  LaunchedEffect(audioReady, browser, muted, playbackEnabled) {
-    if (audioReady) browser?.setAudio(viewModel.currentTalkAudioState())
+  // Compose does not recompose a hidden app, so whatever must still reach a background call is collected.
+  LaunchedEffect(target) {
+    combine(snapshotFlow { browser.takeIf { audioReady } }, viewModel.talkMicrophoneMuted, viewModel.speakerEnabled) { ready, _, _ -> ready }
+      .collect { it?.setAudio(viewModel.currentTalkAudioState()) }
   }
   val audioPermission =
     rememberLiveCallPermissionLauncher(
@@ -157,15 +164,22 @@ internal fun LiveCameraDialog(
       },
     )
   session?.let { owner ->
-    val stopped by owner.terminatedByGateway.collectAsState()
-    LaunchedEffect(stopped) {
-      if (stopped) {
-        stop()
-        if (owner.failedAtGateway) {
-          error = nativeString("The Gateway ended live camera after an error. Check OpenAI Platform model access, then close and try again.")
-        } else {
-          onDismiss()
-        }
+    LaunchedEffect(owner) {
+      // The Gateway, the call notification or a lost connection can end this call while the app is hidden.
+      val calls = runtime()?.webRtcTalkCall ?: return@LaunchedEffect
+      combine(
+        calls,
+        viewModel.isConnected,
+        viewModel.chatSelectionGeneration,
+        viewModel.chatSessionKey,
+        viewModel.chatSessionOwnerAgentId,
+      ) { call, connected, _, _, _ -> call?.session === owner && connected && target == viewModel.selectedTalkTarget() }.first { !it }
+      if (session !== owner) return@LaunchedEffect
+      stop()
+      if (owner.failedAtGateway) {
+        error = nativeString("The Gateway ended live camera after an error. Check OpenAI Platform model access, then close and try again.")
+      } else {
+        onDismiss()
       }
     }
   }
@@ -198,10 +212,7 @@ internal fun LiveCameraDialog(
   DisposableEffect(lifecycleOwner, target) {
     val observer =
       LifecycleEventObserver { _, event ->
-        if (event == Lifecycle.Event.ON_STOP) {
-          stop()
-          onDismiss()
-        }
+        if (event == Lifecycle.Event.ON_STOP) browser?.command("stopCamera")
       }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose {
@@ -371,7 +382,7 @@ internal fun LiveCameraDialog(
                         emptyList()
                       },
                     isCurrent = owner::isCurrent,
-                    cameraAllowed = { cameraLease != null },
+                    cameraAllowed = { cameraLease != null && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) },
                     onMessage = cameraMessage@{ message ->
                       if (session !== owner || !owner.isCurrent()) return@cameraMessage
                       when (message.optString("type")) {
@@ -422,7 +433,10 @@ internal fun LiveCameraDialog(
                         }
 
                         "state" -> {
-                          if (message.has("connected")) connected = message.getBoolean("connected")
+                          if (message.has("connected")) {
+                            connected = message.getBoolean("connected")
+                            if (connected) runtime()?.webRtcTalkConnected(owner)
+                          }
                           if (message.has("camera")) {
                             sharing = message.getBoolean("camera")
                             cameraPending = false

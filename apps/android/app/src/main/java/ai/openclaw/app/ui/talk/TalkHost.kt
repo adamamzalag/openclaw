@@ -112,6 +112,7 @@ internal fun TalkHost(
   enabled: Boolean,
   expanded: Boolean,
   started: Long,
+  onReturnToTalk: () -> Unit,
   onShowChat: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -121,16 +122,23 @@ internal fun TalkHost(
   var failure by rememberSaveable { mutableStateOf<TalkFailure?>(null) }
   val currentFailure = failure?.takeIf { it.started == started }
   val recovering = !enabled && currentFailure?.endsTalk == true
-  var returned by rememberSaveable(started) { mutableStateOf(false) }
+  val returnToTalk by rememberUpdatedState(onReturnToTalk)
   val activity = LocalActivity.current as? ComponentActivity
-  DisposableEffect(activity, started) {
+  DisposableEffect(activity) {
     // The call notification reopens a call that was minimized to chat before the app was left.
-    val listener = Consumer<Intent> { if (it.action == ACTION_RETURN_TO_TALK) returned = true }
+    val listener =
+      Consumer<Intent> {
+        if (it.action == ACTION_RETURN_TO_TALK) {
+          it.action = null
+          returnToTalk()
+        }
+      }
+    // A recreated activity receives the tap before this screen exists.
+    activity?.intent?.let(listener::accept)
     activity?.addOnNewIntentListener(listener)
     onDispose { activity?.removeOnNewIntentListener(listener) }
   }
-  val shown = expanded || returned
-  val visible by rememberUpdatedState((enabled && shown) || recovering)
+  val visible by rememberUpdatedState((enabled && expanded) || recovering)
   LaunchedEffect(viewModel) {
     viewModel.talkFailureNotice.filterNotNull().collect { notice ->
       if (!visible) return@collect
@@ -142,7 +150,7 @@ internal fun TalkHost(
   val target = rememberSaveable { viewModel.selectedTalkTarget() }
   val entries by viewModel.talkConversation.collectAsState()
   val previous = rememberSaveable { entries.lastOrNull { it.text.isNotBlank() }?.id.orEmpty() }
-  if (!shown && !recovering) return
+  if (!expanded && !recovering) return
   val connected by viewModel.isConnected.collectAsState()
   val voice by viewModel.talkVoice.collectAsState()
   val voiceSheet = rememberClawSheetController()
@@ -154,7 +162,6 @@ internal fun TalkHost(
   }
   val showChat = {
     dismissFailure()
-    returned = false
     onShowChat()
   }
   val state = currentTalkState(viewModel)

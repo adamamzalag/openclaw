@@ -101,7 +101,7 @@ class NodeForegroundService : Service() {
       ) { base, capture ->
         base to capture
       }
-    val talkCalls =
+    val relayCalls =
       combine(
         combine(
           runtime.talkMicrophoneMuted,
@@ -114,17 +114,26 @@ class NodeForegroundService : Service() {
         runtime.talkModeEnabled,
         runtime.talkStartedAtMs,
       ) { state, enabled, startedAtMs -> TalkCall(state, startedAtMs.takeIf { enabled }) }
+    val webRtcCalls =
+      combine(runtime.webRtcTalkCall, runtime.talkMicrophoneMuted) { call, muted ->
+        call?.let {
+          TalkCall(talkState(muted, speaking = false, thinking = false, listening = it.connectedAtMs != null), it.connectedAtMs)
+        }
+      }
     refreshNotificationOnLocaleChanges(
       // Visibility changes retry a microphone grant that Android refused while backgrounded.
-      states = combine(notificationStates, talkCalls, runtime.voiceWakeEnabled, runtime.isForeground) { state, call, _, _ -> state to call },
+      states =
+        combine(notificationStates, relayCalls, webRtcCalls, runtime.voiceWakeEnabled, runtime.isForeground) { state, relay, webRtc, _, _ ->
+          state to (webRtc ?: relay.takeIf { state.first.mode == VoiceCaptureMode.TalkMode })
+        },
       localeChanges = nativeLocaleChanges,
     ).collect { update ->
       ensureChannelForLocaleRevision(update.localeRevision)
       val (notificationState, talkCall) = update.state
       val (state, capture) = notificationState
-      voiceCaptureMode = state.mode
-      setTalkWakeLockHeld(state.mode == VoiceCaptureMode.TalkMode)
-      if (state.mode == VoiceCaptureMode.TalkMode) {
+      voiceCaptureMode = if (talkCall != null) VoiceCaptureMode.TalkMode else state.mode
+      setTalkWakeLockHeld(talkCall != null)
+      if (talkCall != null) {
         startForegroundWithTypes(notification = buildTalkCallNotification(this, talkCall))
         return@collect
       }
@@ -171,7 +180,14 @@ class NodeForegroundService : Service() {
       }
 
       ACTION_SET_VOICE_CAPTURE_MODE -> {
-        voiceCaptureMode = intent.getStringExtra(EXTRA_VOICE_CAPTURE_MODE).toVoiceCaptureMode()
+        // A WebRTC call has no capture mode of its own. Dropping its microphone type for another
+        // capture's Off could not be undone while the app is hidden.
+        voiceCaptureMode =
+          if (app.peekRuntime()?.webRtcTalkCall?.value != null) {
+            VoiceCaptureMode.TalkMode
+          } else {
+            intent.getStringExtra(EXTRA_VOICE_CAPTURE_MODE).toVoiceCaptureMode()
+          }
         startForegroundWithTypes(
           notification =
             buildNotification(
@@ -205,11 +221,12 @@ class NodeForegroundService : Service() {
   private fun controlTalk(action: String?) {
     val runtime = (application as NodeApp).peekRuntime() ?: return
     // A tap can arrive after the call ended and another capture took the microphone.
-    if (runtime.voiceCaptureMode.value != VoiceCaptureMode.TalkMode) return
-    if (action == ACTION_TALK_END) {
-      runtime.setTalkModeEnabled(false)
-    } else {
-      runtime.setTalkMicrophoneMuted(action == ACTION_TALK_MUTE)
+    val webRtcCall = runtime.webRtcTalkCall.value
+    if (webRtcCall == null && runtime.voiceCaptureMode.value != VoiceCaptureMode.TalkMode) return
+    when {
+      action != ACTION_TALK_END -> runtime.setTalkMicrophoneMuted(action == ACTION_TALK_MUTE)
+      webRtcCall != null -> webRtcCall.session.stop()
+      else -> runtime.setTalkModeEnabled(false)
     }
   }
 

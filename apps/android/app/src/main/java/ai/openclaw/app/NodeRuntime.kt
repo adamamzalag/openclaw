@@ -185,6 +185,7 @@ import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
@@ -4462,7 +4463,8 @@ class NodeRuntime internal constructor(
   /** Revokes the latest Talk start, even while it waits for audio retirement. Newer capture owners are untouched. */
   internal fun cancelTalkStart(): Unit = setVoiceCaptureMode(VoiceCaptureMode.Off, expectedOwnershipEpoch = talkStartEpoch)
 
-  private var liveCameraSession: ai.openclaw.app.voice.LiveCameraSession? = null
+  private val webRtcTalkCallState = MutableStateFlow<WebRtcTalkCall?>(null)
+  internal val webRtcTalkCall: StateFlow<WebRtcTalkCall?> = webRtcTalkCallState.asStateFlow()
 
   internal suspend fun shouldStartWebRtcTalk(target: SelectedTalkTarget): Boolean {
     check(_isForeground.value && chat.selectedTalkTarget() == target) { "Select the conversation before starting Talk." }
@@ -4508,18 +4510,28 @@ class NodeRuntime internal constructor(
       ai.openclaw.app.voice.LiveCameraSession(
         lease = lease,
         target = target,
-        isSelected = { _isForeground.value && chat.selectedTalkTarget() == target },
+        // Starting needs the visible app; the connected call then outlives it.
+        isSelected = { chat.selectedTalkTarget() == target },
         releaseMicrophone = {
-          if (liveCameraSession === owner) {
-            liveCameraSession = null
+          val released = webRtcTalkCallState.getAndUpdate { call -> call?.takeIf { it.session !== owner } }
+          if (released?.session === owner) {
+            NodeForegroundService.setVoiceCaptureMode(appContext, VoiceCaptureMode.Off)
             setCameraAudioCaptureActive(false)
           }
         },
         onCleanupFailure = onCleanupFailure,
         voice = talkMode.voiceSelection.realtimeVoice(),
       )
-    liveCameraSession = owner
+    webRtcTalkCallState.value = WebRtcTalkCall(owner)
+    // Android grants background microphone access only to a service that claims it while the app is visible.
+    NodeForegroundService.setVoiceCaptureMode(appContext, VoiceCaptureMode.TalkMode)
     return owner
+  }
+
+  internal fun webRtcTalkConnected(session: ai.openclaw.app.voice.LiveCameraSession) {
+    webRtcTalkCallState.update { call ->
+      if (call?.session === session && call.connectedAtMs == null) call.copy(connectedAtMs = SystemClock.elapsedRealtime()) else call
+    }
   }
 
   fun setTalkMicrophoneMuted(value: Boolean): Unit = talkMode.setMicrophoneMuted(value)
@@ -5092,6 +5104,8 @@ class NodeRuntime internal constructor(
 
   /** A continuous Talk call outlives the visible app; every other capture ends with it. */
   private fun stopForegroundOnlyVoiceCapture() {
+    // A WebRTC call holds the microphone exclusively, so no other capture can be running.
+    if (webRtcTalkCallState.value != null) return
     val pttCaptureId =
       synchronized(voiceCaptureOwnershipLock) {
         if (_voiceCaptureMode.value == VoiceCaptureMode.TalkMode) {
@@ -6931,7 +6945,7 @@ class NodeRuntime internal constructor(
     }
     handleExecApprovalGatewayEvent(event = event, payloadJson = payloadJson)
     micCapture.handleGatewayEvent(event, payloadJson)
-    liveCameraSession?.handleGatewayEvent(event, payloadJson)
+    webRtcTalkCallState.value?.session?.handleGatewayEvent(event, payloadJson)
     talkMode.handleGatewayEvent(event, payloadJson)
     if (event == "config.changed" && voiceReplySpeakerLazy.isInitialized()) {
       voiceReplySpeaker.handleGatewayEvent(event, payloadJson)

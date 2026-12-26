@@ -443,11 +443,21 @@ fun ShellScreen(
             }
           }
         }
-        TalkHost(viewModel, talkActive, talkExpanded, talkStarted) {
-          nav.selectTab(Tab.Chat)
-          showTranscript = true
-          closeSidebar()
-        }
+        TalkHost(
+          viewModel = viewModel,
+          enabled = talkActive,
+          expanded = talkExpanded,
+          started = talkStarted,
+          onReturnToTalk = {
+            showTranscript = false
+            closeSidebar()
+          },
+          onShowChat = {
+            nav.selectTab(Tab.Chat)
+            showTranscript = true
+            closeSidebar()
+          },
+        )
 
         if (commandOpen) {
           CommandPalette(
