@@ -544,7 +544,9 @@ class TalkModeManager internal constructor(
       // Invalidate both queued PCM and a read spanning either toggle. Neither may
       // replay pre-mute background audio when the user unmutes again.
       microphoneGeneration.incrementAndGet()
-      if (!_isEnabled.value) return
+      // A relay that closed during push-to-talk disabled Talk but left that turn recording.
+      val endsPushToTalk = muted && activePttCaptureId != null
+      if (!_isEnabled.value && !endsPushToTalk) return
       if (muted) {
         if (nativeMuteCompletion != null || pttReleaseCompletion != null) return
         val pttCaptureId = activePttCaptureId

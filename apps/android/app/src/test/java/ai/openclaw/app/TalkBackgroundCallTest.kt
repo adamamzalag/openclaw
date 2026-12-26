@@ -45,6 +45,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAudioRecord
 import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowService
+import org.robolectric.shadows.ShadowSpeechRecognizer
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.time.Duration
@@ -260,6 +261,32 @@ class TalkBackgroundCallTest {
       talkMode().activePushToTalkCaptureId == null
     }
     awaitCallReleased()
+  }
+
+  @Test
+  fun mutingPushToTalkAfterItsRelayClosedReleasesTheCall() {
+    startTalk()
+    talkEvent(""""type":"responseStarted","turnId":"turn-1"""")
+    startPushToTalk()
+    val recognizer = shadowOf(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+
+    closeRelay()
+    deliverServiceIntents()
+
+    assertNotNull("The relay must close first", talkMode().activePushToTalkCaptureId)
+    assertFalse(runtime.talkModeEnabled.value)
+    assertFalse(recognizer.isDestroyed)
+    assertEquals(VoiceCaptureMode.TalkMode, runtime.voiceCaptureMode.value)
+    assertTrue(service.get().hasMicrophoneType())
+    assertTrue(checkNotNull(callWakeLock()).isHeld)
+
+    notification().tap("Mute")
+
+    assertTrue(runtime.talkMicrophoneMuted.value)
+    assertTrue("Mute must stop the recognizer at once", recognizer.isDestroyed)
+    await { talkMode().activePushToTalkCaptureId == null }
+    awaitCallReleased()
+    await { !runtime.hasActiveGatewaySwitchAudio() }
   }
 
   @Test
