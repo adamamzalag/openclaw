@@ -168,7 +168,6 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -4770,7 +4769,11 @@ class ChatComposerLayoutTest {
   @Config(qualifiers = "en-rUS-w390dp-h844dp-mdpi")
   fun bottomModelSheetSearchesExpandableProviderGroups() {
     showChat(viewportWidth = 390.dp, viewportHeight = { 844.dp })
-    composeRule.runOnIdle { controllerFlow<String?>("_defaultModelRef").value = "openai/gpt-5.2" }
+    composeRule.runOnIdle {
+      controllerFlow<String?>("_defaultModelRef").value = "openai/gpt-5.2"
+      // Without a current model, the only OpenAI model stays in its provider group.
+      controllerFlow<String?>("_selectedModelRef").value = null
+    }
     val editor = composerEditor()
     editor.performTextReplacement("Keep this draft")
     composeRule.onNodeWithContentDescription(nativeString("Model")).performClick()
@@ -5807,9 +5810,9 @@ class ChatComposerLayoutTest {
 
         fun openDefaultRow(): SemanticsNodeInteraction {
           composeRule.onNodeWithContentDescription(nativeString("Model")).performClick()
-          composeRule.onNode(hasText("OpenAI") and SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription)).performClick()
-          // The current model also heads the sheet; this is its row in the provider list below.
-          return composeRule.onAllNodes(hasText(nativeString("Default")) and hasClickAction()).onLast()
+          // OpenAI offers only this model, and it already heads the sheet as the current one.
+          composeRule.onNode(hasText("OpenAI") and SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription)).assertDoesNotExist()
+          return composeRule.onNode(hasText(nativeString("Default")) and hasClickAction())
         }
 
         for (reason in listOf(GatewayModelUnavailableReason.MissingAuth, GatewayModelUnavailableReason.AuthFailed, GatewayModelUnavailableReason.Cooldown)) {
@@ -5842,7 +5845,6 @@ class ChatComposerLayoutTest {
         composeRule.runOnIdle { (checkNotNull(ShadowDialog.getLatestDialog()) as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
         publishAvailability(null)
         composeRule.onNodeWithContentDescription(nativeString("Model")).performClick()
-        composeRule.onNode(hasText("OpenAI") and SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription)).performClick()
         composeRule.onNode(hasText(nativeString("Default")) and hasClickAction()).performClick()
         composeRule.waitUntil { admitted.size == 1 }
         composeRule.onNode(isDialog()).assertDoesNotExist()
@@ -5869,7 +5871,6 @@ class ChatComposerLayoutTest {
         assertEquals(originalOwner.gatewayStableId, gateway)
         assertEquals(JsonPrimitive(originalSession), payload["key"])
         assertEquals(JsonPrimitive(originalOwner.agentId), payload["agentId"])
-        composeRule.onNode(hasText("OpenAI") and SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription)).performClick()
         composeRule.onNode(hasText("GPT-5.2") and hasText(nativeString("Default")) and hasClickAction()).assertIsDisplayed()
         composeRule.onNodeWithText(nativeString("Default model")).performScrollTo().performClick()
         composeRule.waitUntil { admitted.size == 2 }

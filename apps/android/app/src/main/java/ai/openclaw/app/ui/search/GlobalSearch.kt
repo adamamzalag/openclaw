@@ -15,7 +15,7 @@ import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.hairlineStrongOn
-import ai.openclaw.app.ui.design.selectionBorder
+import ai.openclaw.app.ui.design.selectionMarkerOn
 import ai.openclaw.app.ui.design.surfaceElevation
 import ai.openclaw.app.ui.isActiveMemorySessionKey
 import ai.openclaw.app.ui.predictiveBackPreview
@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -187,6 +188,8 @@ internal fun GlobalSearch(
             .weight(1f)
             .fillMaxWidth()
             .displayCutoutPadding()
+            // The dock below already clears a bottom bar; a landscape side bar would cover the rows.
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
             .padding(horizontal = 8.dp)
             .testTag("search-results"),
         ) {
@@ -321,6 +324,10 @@ private fun ResultRow(
   }
 }
 
+/** The focus ring sits between the field and the dock, so it has to show against both. */
+internal val ClawColors.searchFocusBorder: Color
+  get() = selectionMarkerOn(listOf(canvas, surfaceRaised))
+
 @Composable
 private fun SearchDock(
   query: String,
@@ -397,7 +404,7 @@ private fun SearchDock(
                 Modifier
                   .fillMaxWidth()
                   .background(colors.canvas, CircleShape)
-                  .border(1.dp, if (focused) colors.selectionBorder else colors.hairlineStrongOn(colors.canvas), CircleShape)
+                  .border(1.dp, if (focused) colors.searchFocusBorder else colors.hairlineStrongOn(colors.canvas), CircleShape)
                   .heightIn(min = 48.dp)
                   .padding(horizontal = 14.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

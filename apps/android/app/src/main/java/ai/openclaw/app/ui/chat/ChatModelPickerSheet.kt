@@ -54,7 +54,9 @@ import androidx.compose.ui.unit.dp
 internal data class ChatModelQuickPicks(
   val current: GatewayModelSummary?,
   val favorites: List<GatewayModelSummary>,
-)
+) {
+  val refs: Set<String> = (listOfNotNull(current) + favorites).mapTo(mutableSetOf()) { it.providerQualifiedRef() }
+}
 
 /** The current model stays out of the favorites below it; its own star says it is one. Favorites keep their pinned order. */
 internal fun chatModelQuickPicks(
@@ -145,7 +147,8 @@ internal fun ChatModelPickerContent(
               pinned = selectedModelRef in favorites,
               selected = true,
               isDefault = selectedModelRef == defaultModelRef,
-              onSelect = null,
+              // A session can run the default without pinning it, and this is that model's only row.
+              onSelect = if (selectedModelRef == defaultModelRef) ({ if (admit()) onSelect(selectedModelRef) }) else null,
               onOpenProviders = { if (admit()) onOpenProviders(selectedModelRef) },
               onToggleFavorite = { if (admit()) onToggleFavorite(selectedModelRef) },
             )
@@ -172,7 +175,9 @@ internal fun ChatModelPickerContent(
       }
     }
 
-    matchingModels.groupBy { it.provider }.entries.sortedBy { if (query.isBlank() && it.key == defaultModel?.provider) 0 else 1 }.forEach { (provider, entries) ->
+    // A provider whose every model is already above has nothing left to expand, so it drops out.
+    val providerModels = if (query.isBlank()) matchingModels.filterNot { it.providerQualifiedRef() in quickPicks.refs } else matchingModels
+    providerModels.groupBy { it.provider }.entries.sortedBy { if (query.isBlank() && it.key == defaultModel?.provider) 0 else 1 }.forEach { (provider, entries) ->
       val expanded = query.isNotBlank() || provider in expandedProviders
       item(key = "provider-$provider") {
         Surface(
@@ -231,7 +236,7 @@ private fun ChatModelPickerHeading(label: String) {
   )
 }
 
-/** A null [onSelect] states the current model: there is nothing to choose, only a pin or a sign-in to act on. */
+/** A null [onSelect] states a current model that is already chosen: only its star or a sign-in is left to act on. */
 @Composable
 private fun ChatModelPickerRow(
   model: GatewayModelSummary,

@@ -3,9 +3,11 @@ package ai.openclaw.app.ui.chat
 import ai.openclaw.app.AppearanceThemeFamily
 import ai.openclaw.app.appearanceAccentPalette
 import ai.openclaw.app.chat.ChatThinkingLevelOption
+import ai.openclaw.app.ui.design.ClawColors
 import ai.openclaw.app.ui.design.ClawMinimumTextContrast
 import ai.openclaw.app.ui.design.clawColorsForTheme
 import ai.openclaw.app.ui.design.contrastRatio
+import ai.openclaw.app.ui.search.searchFocusBorder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -42,14 +44,48 @@ class ChatEffortSheetTest {
           val label = "$family dark=$dark accent=${accent?.toString(16)}"
           val on = chatEffortSliderColors(theme, enabled = true)
           val off = chatEffortSliderColors(theme, enabled = false)
-          assertEquals(label, theme.accent to theme.accent, on.fill to on.thumb)
+          assertEquals(label, on.fill, on.thumb)
+          if (listOf(on.thumbRing, on.track).all { contrastRatio(theme.accent, it) >= 3f }) assertEquals("$label keeps an accent that shows", theme.accent, on.fill)
           assertNotEquals(label, on.fill, off.fill)
           assertNotEquals(label, on.thumb, off.thumb)
           assertTrue("$label active label", contrastRatio(on.label, on.thumbRing) >= ClawMinimumTextContrast)
-          assertTrue("$label reached tick", contrastRatio(on.reachedStop, on.fill) >= 3f)
-          assertTrue("$label open tick", contrastRatio(on.stop, on.track) >= 2f)
+          assertControlsShow(label, theme)
         }
       }
+    }
+  }
+
+  @Test
+  fun accentsThatVanishOnLightPaperShiftUntilTheyShow() {
+    val gold = clawColorsForTheme(dark = false, family = AppearanceThemeFamily.Manuscript, accentArgb = 0xFFFFC233)
+    val goldSlider = chatEffortSliderColors(gold, enabled = true)
+    assertTrue("Gold alone does not show on Manuscript paper", contrastRatio(gold.accent, goldSlider.thumbRing) < 3f)
+    assertNotEquals(gold.accent, goldSlider.fill)
+    assertControlsShow("Manuscript light with gold", gold)
+    assertControlsShow("Dash light", clawColorsForTheme(dark = false, family = AppearanceThemeFamily.Dash, accentArgb = null))
+  }
+
+  private fun assertControlsShow(
+    label: String,
+    theme: ClawColors,
+  ) {
+    val slider = chatEffortSliderColors(theme, enabled = true)
+    val focus = theme.searchFocusBorder
+    val pairs =
+      listOf(
+        Triple("fill on track", slider.fill, slider.track),
+        Triple("fill on sheet", slider.fill, slider.thumbRing),
+        Triple("thumb on its ring", slider.thumb, slider.thumbRing),
+        Triple("thumb on track", slider.thumb, slider.track),
+        Triple("ring on fill", slider.thumbRing, slider.fill),
+        Triple("unreached tick on track", slider.stop, slider.track),
+        Triple("reached tick on fill", slider.reachedStop, slider.fill),
+        Triple("focused Search border on field", focus, theme.canvas),
+        Triple("focused Search border on dock", focus, theme.surfaceRaised),
+      )
+    for ((name, ink, paper) in pairs) {
+      val ratio = contrastRatio(ink, paper)
+      assertTrue("$label $name is $ratio:1", ratio >= 3f)
     }
   }
 }

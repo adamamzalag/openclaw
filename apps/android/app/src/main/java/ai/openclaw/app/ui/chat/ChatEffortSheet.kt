@@ -10,6 +10,7 @@ import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.accentInkOn
 import ai.openclaw.app.ui.design.clawSwitchColors
 import ai.openclaw.app.ui.design.contrastRatio
+import ai.openclaw.app.ui.design.selectionMarkerOn
 import ai.openclaw.app.ui.design.sheetBackground
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -61,6 +62,9 @@ import kotlin.math.roundToInt
 
 private val ChatEffortThumbSize = 28.dp
 
+/** Quietest first: an unreached stop takes the faintest tone that still shows on the track. */
+private val openStopAlphas = listOf(0.55f, 0.65f, 0.75f, 0.85f)
+
 @Immutable
 internal data class ChatEffortSliderColors(
   val track: Color,
@@ -72,7 +76,10 @@ internal data class ChatEffortSliderColors(
   val label: Color,
 )
 
-/** The accent means "this is your level". A slider that cannot change drops it rather than fading it. */
+/**
+ * The accent means "this is your level", shifted toward the text color where it would not show at 3:1.
+ * A slider that cannot change drops it rather than fading it.
+ */
 internal fun chatEffortSliderColors(
   colors: ClawColors,
   enabled: Boolean,
@@ -80,14 +87,16 @@ internal fun chatEffortSliderColors(
   val sheet = colors.sheetBackground
 
   fun ink(alpha: Float) = colors.text.copy(alpha = alpha).compositeOver(sheet)
-  val fill = if (enabled) colors.accent else ink(0.16f)
+  val track = ink(if (enabled) 0.10f else 0.06f)
+  val level = colors.selectionMarkerOn(listOf(sheet, track))
+  val fill = if (enabled) level else ink(0.16f)
   val onFill = listOf(Color.White, Color.Black).maxBy { contrastRatio(it, fill) }
   return ChatEffortSliderColors(
-    track = ink(if (enabled) 0.10f else 0.06f),
+    track = track,
     fill = fill,
-    thumb = if (enabled) colors.accent else ink(0.38f),
+    thumb = if (enabled) level else ink(0.38f),
     thumbRing = sheet,
-    stop = ink(if (enabled) 0.55f else 0.28f),
+    stop = if (enabled) openStopAlphas.map(::ink).firstOrNull { contrastRatio(it, track) >= 3f } ?: colors.text else ink(0.28f),
     reachedStop = onFill.copy(alpha = if (enabled) 0.80f else 0.38f).compositeOver(fill),
     label = if (enabled) colors.accentInkOn(sheet) else colors.textMuted,
   )

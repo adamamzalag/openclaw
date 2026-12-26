@@ -3,16 +3,20 @@ package ai.openclaw.app.ui.search
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.design.assertCompleteText
+import android.view.View
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -34,6 +38,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -53,6 +61,7 @@ class GlobalSearchTest {
   private val revision = mutableStateOf(1L)
   private val chat = ChatSessionEntry("key", 42L, ownerAgentId = "agent", label = "Release notes")
   private var opened: Pair<String, String?>? = null
+  private lateinit var view: View
 
   private fun render(
     scale: Float = 1f,
@@ -60,6 +69,12 @@ class GlobalSearchTest {
     search: suspend (String, Long, String) -> SessionSearchResult = { _, _, _ -> SessionSearchResult() },
   ) {
     ui.setContent {
+      val activity = checkNotNull(LocalActivity.current)
+      val localView = LocalView.current
+      SideEffect {
+        WindowCompat.setDecorFitsSystemWindows(activity.window, false)
+        view = localView
+      }
       DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(scale)) {
         ClawDesignTheme {
           GlobalSearch(threads, gateway.value, revision.value, true, false, "Ready", search, {}, {}, { key, agent -> opened = key to agent })
@@ -199,6 +214,52 @@ class GlobalSearchTest {
     assertTrue("Field $field stays inside the dock $dock", field.top > dock.top && field.bottom < dock.bottom && field.height >= 48f)
     assertTrue("Scopes sit above the field", chip("All").fetchSemanticsNode().boundsInRoot.bottom <= field.top)
     assertTrue("Close $close stays beside the field", close.left >= field.right && close.width >= 48f && close.right <= dock.right)
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w800dp-h360dp-mdpi")
+  fun aSideNavigationBarNeverCoversTheResults() {
+    render()
+    val gutter = 8f
+
+    fun assertResults(
+      left: Float,
+      right: Float,
+    ) {
+      val results = ui.onNodeWithTag("search-results").fetchSemanticsNode().boundsInRoot
+      val dock = ui.onNodeWithTag("search-dock").fetchSemanticsNode().boundsInRoot
+      val row = ui.onNode(hasText("Release notes") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+      assertEquals(left + gutter to 800f - right - gutter, results.left to results.right)
+      assertEquals(results.left to results.right, row.left to row.right)
+      assertEquals("The dock alone clears the bottom", dock.top, results.bottom, 0.5f)
+    }
+    applyInsets(navigation = Insets.of(0, 0, 48, 0))
+    assertResults(left = 0f, right = 48f)
+    applyInsets(navigation = Insets.of(48, 0, 0, 0))
+    assertResults(left = 48f, right = 0f)
+    applyInsets(navigation = Insets.of(0, 0, 48, 0), cutout = Insets.of(30, 0, 0, 0))
+    assertResults(left = 30f, right = 48f)
+    applyInsets(navigation = Insets.of(0, 0, 48, 0), cutout = Insets.of(0, 0, 30, 0))
+    assertResults(left = 0f, right = 48f)
+    applyInsets(navigation = Insets.of(0, 0, 0, 24))
+    assertResults(left = 0f, right = 0f)
+  }
+
+  private fun applyInsets(
+    navigation: Insets,
+    cutout: Insets = Insets.NONE,
+  ) {
+    ui.runOnIdle {
+      ViewCompat.dispatchApplyWindowInsets(
+        view,
+        WindowInsetsCompat
+          .Builder()
+          .setInsets(WindowInsetsCompat.Type.navigationBars(), navigation)
+          .setInsets(WindowInsetsCompat.Type.displayCutout(), cutout)
+          .build(),
+      )
+    }
+    ui.waitForIdle()
   }
 
   private fun chip(label: String) = ui.onNode(hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
