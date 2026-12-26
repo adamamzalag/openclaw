@@ -72,6 +72,7 @@ class NodeForegroundService : Service() {
             return@launch
           } ?: return@launch
         observedRuntime = runtime
+        runtime.setReconnectWakeServiceRunning(true)
         if (app.nodeServiceStartAllowed) collectNotificationState(runtime)
       }
   }
@@ -242,9 +243,10 @@ class NodeForegroundService : Service() {
 
   override fun onDestroy() {
     scope.cancel()
+    // The runtime outlives this service, and its retries must not wake the phone without it.
+    observedRuntime?.setReconnectWakeServiceRunning(false)
     setTalkWakeLockHeld(false)
     observedRuntime?.setVoiceWakeBackgroundListeningAllowed(false)
-    observedRuntime?.releaseGatewayReconnectWake()
     observedRuntime = null
     super.onDestroy()
   }

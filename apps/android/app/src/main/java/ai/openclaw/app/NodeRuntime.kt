@@ -2065,7 +2065,7 @@ class NodeRuntime internal constructor(
     if (reconnectWake.onAlarm()) retryGatewaySessionsAfterNetworkRestore()
   }
 
-  internal fun releaseGatewayReconnectWake() = reconnectWake.release()
+  internal fun setReconnectWakeServiceRunning(running: Boolean) = reconnectWake.setServiceRunning(running)
 
   private val notificationOutbox: NotificationNodeEventOutbox by lazy {
     NotificationNodeEventOutbox(
@@ -5821,8 +5821,13 @@ class NodeRuntime internal constructor(
           launchGatewayLifecycle({ isCurrentConnectAttempt(connectAttemptId) }) {
             finishGatewayConnectionOperation(intent)
             if (!isCurrentConnectAttempt(connectAttemptId)) return@launchGatewayLifecycle
+            // A restarting gateway can accept the connection and close it before showing a certificate.
+            // That leaves nothing to approve, so automatic recovery waits instead of asking.
+            val retryWithoutCertificate = intent.automatic && tlsProbe.failure != null && tlsProbe.fingerprintSha256 == null
             val decision =
-              if (browserTarget != null && storedFingerprint != null && tlsProbe.fingerprintSha256 == null) {
+              if ((retryWithoutCertificate && storedFingerprint.isNullOrBlank()) ||
+                (browserTarget != null && storedFingerprint != null && tlsProbe.fingerprintSha256 == null)
+              ) {
                 GatewayTlsTrustDecision.Failed(tlsProbe.failure ?: GatewayTlsProbeFailure.TLS_UNAVAILABLE)
               } else {
                 decideGatewayTlsTrust(
@@ -5877,7 +5882,7 @@ class NodeRuntime internal constructor(
               }
 
               is GatewayTlsTrustDecision.Failed -> {
-                if (intent.automatic && decision.reason != GatewayTlsProbeFailure.TLS_UNAVAILABLE) {
+                if (retryWithoutCertificate) {
                   scheduleTlsRetry(endpoint, auth, intent, connectAttemptId)
                 } else {
                   clearAcceptedConnectAttempt()
@@ -5886,7 +5891,7 @@ class NodeRuntime internal constructor(
                   when (decision.reason) {
                     GatewayTlsProbeFailure.ENDPOINT_UNREACHABLE -> gatewayConnectionProblem(gatewayNetworkConnectError(), false, endpoint)
                     GatewayTlsProbeFailure.TLS_HANDSHAKE_TIMEOUT -> gatewayConnectionProblem(gatewayNetworkConnectError(timedOut = true).copy(message = gatewayTlsTimeoutText.source), false, endpoint).copy(reason = GATEWAY_TLS_HANDSHAKE_TIMEOUT_REASON)
-                    GatewayTlsProbeFailure.TLS_UNAVAILABLE -> null
+                    GatewayTlsProbeFailure.TLS_UNAVAILABLE -> if (retryWithoutCertificate) gatewayConnectionProblem(gatewayNetworkConnectError(), false, endpoint) else null
                   }
                 setStandaloneGatewayStatus(problem?.message ?: gatewayTlsProbeFailureMessage(decision.reason), problem, operation = intent)
               }

@@ -20,9 +20,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31, 34, 36])
@@ -34,7 +39,7 @@ class GatewayReconnectWakeTest {
   fun setUp() {
     app = RuntimeEnvironment.getApplication()
     ShadowPowerManager.clearWakeLocks()
-    wake = GatewayReconnectWake(app)
+    wake = GatewayReconnectWake(app).apply { setServiceRunning(true) }
   }
 
   @Test
@@ -147,7 +152,7 @@ class GatewayReconnectWakeTest {
     wake.setNeeded(Role.Operator, true)
     val reconnect = checkNotNull(ShadowPowerManager.getLatestWakeLock())
 
-    wake.release()
+    wake.setNeeded(Role.Operator, false)
     assertFalse(reconnect.isHeld)
     assertTrue(talk.isHeld)
 
@@ -169,7 +174,7 @@ class GatewayReconnectWakeTest {
               return super.getSystemService(name)
             }
           },
-        )
+        ).apply { setServiceRunning(true) }
       restricted.setNeeded(Role.Node, true)
       if (refused == Context.ALARM_SERVICE) {
         assertNotNull(ShadowPowerManager.getLatestWakeLock())
@@ -184,6 +189,156 @@ class GatewayReconnectWakeTest {
     }
   }
 
+  @Test
+  fun aStoppedServiceIgnoresLateFailuresUntilItRunsAgain() {
+    wake.setNeeded(Role.Operator, true)
+    val lock = checkNotNull(ShadowPowerManager.getLatestWakeLock())
+
+    wake.setServiceRunning(false)
+    // The attempt that was running at shutdown can still settle, fail, and be reported by both sockets.
+    wake.setNeeded(Role.Operator, true)
+    wake.setNeeded(Role.Operator, false)
+    wake.setNeeded(Role.Operator, true)
+    wake.setNeeded(Role.Node, true)
+
+    assertFalse(lock.isHeld)
+    assertTrue(alarms().isEmpty())
+    assertFalse("A late alarm must not wake sessions without the service", wake.onAlarm())
+    assertFalse(lock.isHeld)
+    assertTrue(alarms().isEmpty())
+
+    wake.setServiceRunning(true)
+    assertTrue("The outage is still going on", lock.isHeld)
+    assertEquals(1, alarms().size)
+  }
+
+  @Test
+  fun nothingIsHeldBeforeTheServiceRuns() {
+    val early = GatewayReconnectWake(app)
+
+    early.setNeeded(Role.Operator, true)
+
+    assertNull(ShadowPowerManager.getLatestWakeLock())
+    assertTrue(alarms().isEmpty())
+  }
+
+  @Test
+  @Config(shadows = [FaultyWakeLock::class])
+  fun anAlarmInsideTheCurrentHoldDoesNotRenewIt() {
+    wake.setNeeded(Role.Operator, true)
+    val lock = faultyLock()
+    lock.refuseAcquire = true
+
+    advance(30_000L)
+    assertTrue(wake.onAlarm())
+
+    assertEquals(1, lock.acquires)
+    assertTrue(lock.held())
+    advance(GATEWAY_RECONNECT_WAKE_LOCK_MS - 30_000L)
+    assertFalse("The original timeout must survive the alarm", lock.held())
+  }
+
+  @Test
+  @Config(shadows = [FaultyWakeLock::class])
+  fun aRefusedRenewalLeavesNoUntimedWakeLock() {
+    wake.setNeeded(Role.Operator, true)
+    val lock = faultyLock()
+    advance(GATEWAY_RECONNECT_WAKE_LOCK_MS - 1)
+    lock.refuseAcquire = true
+
+    assertTrue(wake.onAlarm())
+
+    assertEquals(2, lock.acquires)
+    assertFalse(lock.held())
+    assertEquals("Alarms still drive the retries", 1, alarms().size)
+  }
+
+  @Test
+  @Config(shadows = [FaultyWakeLock::class])
+  fun aRefusedRenewalAndReleaseIsCleanedUpByTheNextReport() {
+    wake.setNeeded(Role.Operator, true)
+    val lock = faultyLock()
+    advance(GATEWAY_RECONNECT_WAKE_LOCK_MS - 1)
+    lock.refuseAcquire = true
+    lock.refuseRelease = true
+    assertTrue(wake.onAlarm())
+    advance(GATEWAY_RECONNECT_WAKE_LOCK_MS * 10)
+    assertTrue("Android left the lock held without a timeout", lock.held())
+
+    lock.refuseRelease = false
+    wake.setNeeded(Role.Operator, true)
+
+    assertFalse(lock.held())
+  }
+
+  @Test
+  @Config(shadows = [FaultyWakeLock::class])
+  fun everyLaterCallRetriesARefusedRelease() {
+    for (cleanUp in listOf<() -> Unit>(
+      { wake.setNeeded(Role.Operator, false) },
+      { wake.setServiceRunning(true) },
+      { wake.setServiceRunning(false) },
+      { assertFalse(wake.onAlarm()) },
+    )) {
+      ShadowPowerManager.clearWakeLocks()
+      wake = GatewayReconnectWake(app).apply { setServiceRunning(true) }
+      wake.setNeeded(Role.Operator, true)
+      val lock = faultyLock()
+      lock.refuseRelease = true
+      wake.setNeeded(Role.Operator, false)
+      assertTrue(lock.held())
+      assertTrue(alarms().isEmpty())
+
+      lock.refuseRelease = false
+      cleanUp()
+
+      assertFalse(lock.held())
+    }
+  }
+
+  @Test
+  @Config(shadows = [FaultyWakeLock::class])
+  fun aRefusedReleaseRetriesOnItsOwnButNotForever() {
+    wake.setNeeded(Role.Operator, true)
+    val lock = faultyLock()
+    lock.refuseRelease = true
+    wake.setServiceRunning(false)
+    assertEquals(1, lock.releases)
+
+    ShadowLooper.idleMainLooper(GATEWAY_RECONNECT_RELEASE_RETRY_MS, TimeUnit.MILLISECONDS)
+    assertEquals(2, lock.releases)
+    assertTrue(lock.held())
+    lock.refuseRelease = false
+    ShadowLooper.idleMainLooper(GATEWAY_RECONNECT_RELEASE_RETRY_MS, TimeUnit.MILLISECONDS)
+    assertFalse(lock.held())
+    assertEquals(3, lock.releases)
+
+    wake.setServiceRunning(true)
+    lock.refuseRelease = true
+    wake.setServiceRunning(false)
+    ShadowLooper.idleMainLooper(1, TimeUnit.HOURS)
+    assertEquals(3 + 1 + GATEWAY_RECONNECT_RELEASE_RETRIES, lock.releases)
+  }
+
+  @Test
+  @Config(shadows = [FaultyWakeLock::class])
+  fun aNewOutageRestoresTheTimeoutOfALockThatCouldNotBeReleased() {
+    wake.setNeeded(Role.Operator, true)
+    val lock = faultyLock()
+    lock.refuseRelease = true
+    wake.setNeeded(Role.Operator, false)
+    advance(GATEWAY_RECONNECT_SETTLED_MS)
+
+    wake.setNeeded(Role.Operator, true)
+
+    assertEquals(2, lock.acquires)
+    assertTrue(lock.held())
+    advance(GATEWAY_RECONNECT_WAKE_LOCK_MS)
+    assertFalse(lock.held())
+  }
+
+  private fun faultyLock(): FaultyWakeLock = Shadow.extract(checkNotNull(ShadowPowerManager.getLatestWakeLock()))
+
   private fun reconnectAlarmIntent(context: Context): PendingIntent? =
     PendingIntent.getBroadcast(
       context,
@@ -197,4 +352,38 @@ class GatewayReconnectWakeTest {
   private fun now() = android.os.SystemClock.elapsedRealtime()
 
   private fun advance(ms: Long) = ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
+}
+
+/**
+ * Follows Android 16's order for a lock without reference counting: acquire and release both drop
+ * the pending timeout before calling the power service, so a refusal leaves a held lock untimed.
+ */
+@Implements(PowerManager.WakeLock::class)
+class FaultyWakeLock : ShadowPowerManager.ShadowWakeLock() {
+  var refuseAcquire = false
+  var refuseRelease = false
+  var acquires = 0
+  var releases = 0
+  private var heldUntilMs = 0L
+
+  fun held(): Boolean = android.os.SystemClock.elapsedRealtime() < heldUntilMs
+
+  @Implementation
+  public override fun acquire(timeout: Long) {
+    acquires += 1
+    if (held()) heldUntilMs = Long.MAX_VALUE
+    if (refuseAcquire) throw SecurityException("acquire refused")
+    heldUntilMs = android.os.SystemClock.elapsedRealtime() + timeout
+  }
+
+  @Implementation
+  public override fun release(flags: Int) {
+    releases += 1
+    if (held()) heldUntilMs = Long.MAX_VALUE
+    if (refuseRelease) throw IllegalStateException("release refused")
+    heldUntilMs = 0L
+  }
+
+  @Implementation
+  public override fun isHeld(): Boolean = held()
 }

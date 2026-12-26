@@ -7,7 +7,6 @@ import ai.openclaw.app.gateway.GATEWAY_CONNECT_TIMEOUT_MS
 import ai.openclaw.app.gateway.GatewayBootstrapHandoff
 import ai.openclaw.app.gateway.GatewayConnectOptions
 import ai.openclaw.app.gateway.GatewayEndpoint
-import ai.openclaw.app.gateway.GatewayReconnectWake
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.gateway.GatewaySession
 import ai.openclaw.app.gateway.GatewayTlsParams
@@ -160,7 +159,7 @@ class NodeForegroundServiceTest {
 
   @Test
   @Config(shadows = [ServiceRuntimePrefsShadow::class])
-  fun destroyingTheServiceReleasesTheReconnectWake() {
+  fun destroyingTheServiceReleasesTheReconnectWakeAndIgnoresLateFailures() {
     val app = RuntimeEnvironment.getApplication() as NodeApp
     val runtime = app.ensureRuntime()
     val controller = Robolectric.buildService(NodeForegroundService::class.java).create()
@@ -172,13 +171,29 @@ class NodeForegroundServiceTest {
         }
       }
       val alarms = Shadows.shadowOf(app.getSystemService(AlarmManager::class.java))
-      ReflectionHelpers.getField<GatewayReconnectWake>(runtime, "reconnectWake").setNeeded(GatewayReconnectWake.Role.Operator, true)
+      // The callbacks the runtime's own sessions use to report each retry.
+      val reports =
+        listOf("operatorSession", "nodeSession").map {
+          ReflectionHelpers.getField<(Boolean) -> Unit>(ReflectionHelpers.getField<GatewaySession>(runtime, it), "onReconnectWakeNeeded")
+        }
+      reports.first()(true)
       val lock = checkNotNull(ShadowPowerManager.getLatestWakeLock())
       assertTrue(lock.isHeld)
       assertEquals(1, alarms.scheduledAlarms.size)
 
       controller.destroy()
 
+      assertFalse(lock.isHeld)
+      assertEquals(0, alarms.scheduledAlarms.size)
+
+      // The application still owns the runtime, so a retry in progress can end after the service.
+      assertSame(runtime, app.peekRuntime())
+      reports.forEach { report ->
+        report(false)
+        report(true)
+      }
+      runtime.onGatewayReconnectAlarm()
+      assertSame("No new wake lock", lock, ShadowPowerManager.getLatestWakeLock())
       assertFalse(lock.isHeld)
       assertEquals(0, alarms.scheduledAlarms.size)
     } finally {

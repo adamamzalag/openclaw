@@ -27,6 +27,7 @@ import ai.openclaw.app.gateway.ReverseProxyBrowserSessions
 import ai.openclaw.app.gateway.admitBrowserOperator
 import ai.openclaw.app.gateway.gatewayProxyDestination
 import ai.openclaw.app.gateway.gatewayTlsTestFixture
+import ai.openclaw.app.gateway.probeGatewayTlsFingerprint
 import ai.openclaw.app.gateway.tlsTestCauses
 import ai.openclaw.app.node.ConnectionManager
 import ai.openclaw.app.node.InvokeDispatcher
@@ -126,6 +127,7 @@ import java.lang.reflect.Field
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.ProxySelector
+import java.net.ServerSocket
 import java.net.SocketAddress
 import java.net.URI
 import java.security.cert.CertificateException
@@ -138,6 +140,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.coroutines.CoroutineContext
 
 @RunWith(RobolectricTestRunner::class)
@@ -3190,9 +3193,10 @@ class GatewayBootstrapAuthTest {
   private inner class RestartingTlsGateway(
     private val failures: Int,
     private val failure: GatewayTlsProbeResult = unreachable,
+    private val recovered: GatewayTlsProbeResult = trusted,
   ) {
     val probes = AtomicInteger()
-    private val fixture = gatewayFixture { _, _ -> if (probes.incrementAndGet() <= failures) failure else trusted }
+    private val fixture = gatewayFixture { _, _ -> if (probes.incrementAndGet() <= failures) failure else recovered }
     val runtime = fixture.runtime
     val prefs = fixture.prefs
     val endpoint = tlsGatewayEndpoint()
@@ -3240,6 +3244,71 @@ class GatewayBootstrapAuthTest {
 
         gateway.assertConnectsToSavedGateway()
         assertEquals(2, gateway.probes.get())
+      }
+    }
+
+  /** Runs the real TLS check against a server that accepts the connection and ends it before any certificate. */
+  private suspend fun closedBeforeCertificate(reset: Boolean): GatewayTlsProbeResult =
+    ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+      val worker =
+        thread(isDaemon = true) {
+          server.accept().use { socket ->
+            // Zero linger sends a reset. Otherwise read the client's hello first, so closing is a clean end of stream.
+            if (reset) socket.setSoLinger(true, 0) else socket.getInputStream().read(ByteArray(8_192))
+          }
+        }
+      probeGatewayTlsFingerprint("127.0.0.1", server.localPort).also { worker.join(5_000) }
+    }
+
+  @Test
+  fun automaticReconnectSurvivesAGatewayThatClosesBeforeItsCertificate() =
+    runBlocking {
+      for (reset in listOf(false, true)) {
+        val closed = closedBeforeCertificate(reset)
+        assertEquals(GatewayTlsProbeResult(failure = GatewayTlsProbeFailure.TLS_UNAVAILABLE), closed)
+        for (start in listOf<(NodeRuntime) -> Unit>(
+          ::invokeAutoConnectIfNeeded,
+          {
+            it.setForeground(false)
+            it.setForeground(true)
+          },
+        )) {
+          val gateway = RestartingTlsGateway(failures = 1, failure = closed)
+
+          start(gateway.runtime)
+
+          gateway.awaitUntil { gateway.retrying() && !gateway.runtime.gatewayConnectionHandoff.value.pending }
+          assertNull(readField<GatewayEndpoint?>(gateway.runtime, "connectingEndpoint"))
+          assertNull(gateway.runtime.pendingGatewayTrust.value)
+          gateway.assertConnectsToSavedGateway()
+          assertEquals(2, gateway.probes.get())
+          assertNull(gateway.runtime.pendingGatewayTrust.value)
+        }
+      }
+    }
+
+  @Test
+  fun automaticReconnectStillAsksAboutACertificateItCannotTrust() =
+    runBlocking {
+      val pin = "cd".repeat(32)
+      val presented = GatewayTlsProbeResult(fingerprintSha256 = "ab".repeat(32))
+      for (savedPin in listOf(null, pin)) {
+        // A saved pin skips the wait: without a certificate the session itself enforces the pin.
+        val failures = if (savedPin == null) 1 else 0
+        val gateway = RestartingTlsGateway(failures, GatewayTlsProbeResult(failure = GatewayTlsProbeFailure.TLS_UNAVAILABLE), presented)
+        savedPin?.let { gateway.prefs.saveGatewayTlsFingerprint(gateway.endpoint.stableId, it) }
+
+        invokeAutoConnectIfNeeded(gateway.runtime)
+
+        gateway.awaitUntil { gateway.runtime.pendingGatewayTrust.value != null }
+        val prompt = checkNotNull(gateway.runtime.pendingGatewayTrust.value)
+        assertEquals(presented.fingerprintSha256, prompt.fingerprintSha256)
+        assertEquals(savedPin, prompt.previousFingerprintSha256)
+        assertFalse(gateway.retrying())
+        assertNull(desiredConnection(gateway.runtime, "nodeSession"))
+        delay(1_200)
+        assertEquals("Nothing retries past the question", failures + 1, gateway.probes.get())
+        assertSame(prompt, gateway.runtime.pendingGatewayTrust.value)
       }
     }
 
@@ -3341,6 +3410,7 @@ class GatewayBootstrapAuthTest {
       prefs.setManualTls(false)
       val sessions = listOf("operatorSession", "nodeSession").map { readField<GatewaySession>(runtime, it) }
       sessions.forEach { writeField(it, "lifecycleDispatcher", FrozenTimers) }
+      runtime.setReconnectWakeServiceRunning(true)
       val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
       val originalRuntime = app.peekRuntime()
       bindNodeRuntimeTestFixture(app, runtime)

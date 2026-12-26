@@ -435,7 +435,7 @@ class GatewaySessionReconnectTest {
     val timers = ReconnectTestDispatcher()
     val ready = Channel<Unit>(Channel.UNLIMITED)
     val paused = Channel<Boolean>(Channel.UNLIMITED)
-    val wake = GatewayReconnectWake(RuntimeEnvironment.getApplication())
+    val wake = GatewayReconnectWake(RuntimeEnvironment.getApplication()).apply { setServiceRunning(true) }
     val server = startDialServer()
     val harness =
       createReconnectHarness(
@@ -508,6 +508,27 @@ class GatewaySessionReconnectTest {
         assertEquals(3, phone.server.requestCount)
         assertTrue(phone.session.isReady())
         phone.assertSettled()
+      }
+    }
+
+  @Test
+  fun aRetryThatFailsAfterTheServiceStopsHoldsNothing() =
+    runBlocking {
+      SleepingPhone().use { phone ->
+        connectSession(phone.session, phone.server.port)
+        phone.awaitReady()
+        phone.dropAndSleep()
+        phone.assertArmed()
+
+        phone.wake.setServiceRunning(false)
+        phone.assertSettled()
+        phone.session.retryAfterNetworkRestore()
+        withTimeout(LIFECYCLE_TEST_TIMEOUT_MS) { phone.timers.awaitNextTimeoutRegistration() }
+        assertEquals("The surviving session really retried", 2, phone.server.requestCount)
+        phone.assertSettled()
+
+        phone.wake.setServiceRunning(true)
+        phone.assertArmed()
       }
     }
 
