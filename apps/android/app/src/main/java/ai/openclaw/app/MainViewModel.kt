@@ -710,7 +710,11 @@ class MainViewModel internal constructor(
 
   internal val sessionViewOptions = prefs.sessionViewOptions
 
-  internal fun setSessionViewOptions(options: SessionViewOptions) = prefs.setSessionViewOptions(options)
+  internal fun setSessionViewOptions(options: SessionViewOptions) {
+    val requestPreviews = options.preview && !sessionViewOptions.value.preview
+    prefs.setSessionViewOptions(options)
+    if (requestPreviews) refreshCurrentChatSessionWindow()
+  }
 
   val sidebarPageOrder: StateFlow<List<String>> = prefs.sidebarPageOrder
   val sidebarVisiblePages: StateFlow<List<String>> = prefs.sidebarVisiblePages

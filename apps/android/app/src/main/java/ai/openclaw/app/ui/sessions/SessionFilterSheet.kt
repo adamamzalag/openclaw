@@ -15,22 +15,71 @@ import ai.openclaw.app.ui.design.rememberClawSheetController
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
+internal enum class SessionGrouping {
+  Category,
+  Project,
+  Person,
+  None,
+}
+
+private fun SessionGrouping.label(): String =
+  when (this) {
+    SessionGrouping.Category -> nativeString("Category")
+    SessionGrouping.Project -> nativeString("Project")
+    SessionGrouping.Person -> nativeString("Person")
+    SessionGrouping.None -> nativeString("None")
+  }
+
 internal data class SessionViewOptions(
   val status: SessionFilter = SessionFilter.Recent,
   val newest: Boolean = true,
-  val folders: Boolean = true,
+  val grouping: SessionGrouping = SessionGrouping.Category,
+  val automations: Boolean = false,
+  val system: Boolean = false,
+  val hideEmpty: Boolean = false,
+  val preview: Boolean = false,
 ) {
-  val modified get() = this != SessionViewOptions()
+  constructor(
+    status: SessionFilter = SessionFilter.Recent,
+    newest: Boolean = true,
+    folders: Boolean,
+  ) : this(status, newest, if (folders) SessionGrouping.Category else SessionGrouping.None)
 
-  fun encode() = listOf(status.name, newest, folders).joinToString(":")
+  val folders get() = grouping == SessionGrouping.Category
+  val modified get() = this != SessionViewOptions()
+  val extended get() = status == SessionFilter.All || grouping == SessionGrouping.Person || grouping == SessionGrouping.Project || automations || system || hideEmpty || preview
+
+  fun summary(): String =
+    listOfNotNull(
+      sessionStatusLabel(status),
+      grouping.label(),
+      if (newest) nativeString("Newest first") else nativeString("Oldest first"),
+      nativeString("Automations").takeIf { automations },
+      nativeString("System").takeIf { system },
+      nativeString("Hide empty groups").takeIf { hideEmpty },
+      nativeString("Show preview").takeIf { preview },
+    ).joinToString(" · ")
+
+  // The first three fields remain readable by older apps.
+  fun encode() = listOf(status.name, newest, folders, grouping.name, automations, system, hideEmpty, preview).joinToString(":")
 
   companion object {
     fun decode(raw: String?): SessionViewOptions {
       val parts = raw?.split(':') ?: return SessionViewOptions()
+
+      fun flag(
+        index: Int,
+        fallback: Boolean = false,
+      ) = parts.getOrNull(index)?.toBooleanStrictOrNull() ?: fallback
+      val legacy = if (flag(2, true)) SessionGrouping.Category else SessionGrouping.None
       return SessionViewOptions(
         status = SessionFilter.entries.firstOrNull { it.name == parts.first() } ?: SessionFilter.Recent,
-        newest = parts.getOrNull(1)?.toBooleanStrictOrNull() ?: true,
-        folders = parts.getOrNull(2)?.toBooleanStrictOrNull() ?: true,
+        newest = flag(1, true),
+        grouping = SessionGrouping.entries.firstOrNull { it.name == parts.getOrNull(3) } ?: legacy,
+        automations = flag(4),
+        system = flag(5),
+        hideEmpty = flag(6),
+        preview = flag(7),
       )
     }
   }
@@ -39,6 +88,7 @@ internal data class SessionViewOptions(
 internal fun sessionStatusLabel(status: SessionFilter): String =
   when (status) {
     SessionFilter.Recent -> nativeString("Active")
+    SessionFilter.All -> nativeString("All")
     SessionFilter.Current -> nativeString("Current")
     SessionFilter.Snoozed -> nativeString("Snoozed")
     SessionFilter.Automations -> nativeString("Automations")
@@ -64,6 +114,7 @@ internal fun SessionFilterButton(
   options: SessionViewOptions,
   onChange: (SessionViewOptions) -> Unit,
   dotRing: Color = ClawTheme.colors.canvas,
+  sidebar: Boolean = false,
   extraChoices: SessionFilterGroups.() -> Unit = {},
 ) {
   val sheet = rememberClawSheetController()
@@ -74,7 +125,10 @@ internal fun SessionFilterButton(
     dot = ClawDot.Applied.takeIf { options.modified },
     dotRing = dotRing,
   )
-  if (sheet.isOpen) SessionFilterSheet(sheet, options, onChange, extraChoices)
+  if (sheet.isOpen) {
+    val extended = androidx.compose.runtime.remember { sidebar || options.extended }
+    SessionFilterSheet(sheet, options, onChange, extended, extraChoices)
+  }
 }
 
 @Composable
@@ -82,15 +136,34 @@ private fun SessionFilterSheet(
   controller: ClawSheetController,
   options: SessionViewOptions,
   onChange: (SessionViewOptions) -> Unit,
+  extended: Boolean,
   extraChoices: SessionFilterGroups.() -> Unit,
 ) {
   val choices =
     SessionFilterGroups().apply {
+      val statuses =
+        if (extended) {
+          listOf(SessionFilter.Recent, SessionFilter.Current, SessionFilter.Snoozed, SessionFilter.Archived, SessionFilter.All) +
+            listOfNotNull(SessionFilter.Automations.takeIf { options.status == it })
+        } else {
+          listOf(SessionFilter.Recent, SessionFilter.Current, SessionFilter.Snoozed, SessionFilter.Automations, SessionFilter.Archived)
+        }
       Choices(
         nativeString("Status"),
         options.status,
-        listOf(SessionFilter.Recent, SessionFilter.Current, SessionFilter.Snoozed, SessionFilter.Automations, SessionFilter.Archived).map { it to sessionStatusLabel(it) },
+        statuses.map { it to if (extended && it == SessionFilter.Automations) nativeString("Automation threads only") else sessionStatusLabel(it) },
       ) { onChange(options.copy(status = it)) }
+      if (extended && options.status != SessionFilter.Automations && options.status != SessionFilter.Current) {
+        groups +=
+          ClawFilterGroup(
+            nativeString("Include"),
+            listOf(
+              ClawFilterChoice(nativeString("Automations"), options.automations) { onChange(options.copy(automations = !options.automations)) },
+              ClawFilterChoice(nativeString("System"), options.system) { onChange(options.copy(system = !options.system)) },
+            ),
+            singleChoice = false,
+          )
+      }
       Choices(
         nativeString("Sort"),
         options.newest,
@@ -99,14 +172,26 @@ private fun SessionFilterSheet(
           false to nativeString("Oldest first"),
         ),
       ) { onChange(options.copy(newest = it)) }
-      Choices(
-        nativeString("Group by"),
-        options.folders,
-        listOf(
-          true to nativeString("Folders"),
-          false to nativeString("None"),
-        ),
-      ) { onChange(options.copy(folders = it)) }
+      if (extended) {
+        Choices(nativeString("Group by"), options.grouping, SessionGrouping.entries.map { it to it.label() }) {
+          onChange(options.copy(grouping = it))
+        }
+        groups +=
+          ClawFilterGroup(
+            nativeString("Display"),
+            listOf(
+              ClawFilterChoice(nativeString("Hide empty groups"), options.hideEmpty) { onChange(options.copy(hideEmpty = !options.hideEmpty)) },
+              ClawFilterChoice(nativeString("Show preview"), options.preview) { onChange(options.copy(preview = !options.preview)) },
+            ),
+            singleChoice = false,
+          )
+      } else {
+        Choices(
+          nativeString("Group by"),
+          options.folders,
+          listOf(true to nativeString("Folders"), false to nativeString("None")),
+        ) { onChange(options.copy(grouping = if (it) SessionGrouping.Category else SessionGrouping.None)) }
+      }
       extraChoices()
     }
   ClawFilterSheet(

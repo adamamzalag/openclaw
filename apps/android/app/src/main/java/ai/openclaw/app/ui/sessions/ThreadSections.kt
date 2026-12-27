@@ -105,7 +105,14 @@ internal fun buildSessionTreeSections(
   catalogOrder: Boolean = false,
   needsInput: (ChatSessionEntry) -> Boolean = { false },
   triage: ThreadTriage? = null,
+  grouping: SessionGrouping = if (groupByFolders) SessionGrouping.Category else SessionGrouping.None,
+  hideEmpty: Boolean = false,
 ): List<SessionTreeSection> {
+  if (grouping == SessionGrouping.Project || grouping == SessionGrouping.Person) {
+    return metadataSections(entries, grouping).map { section ->
+      SessionTreeSection(section.title, section.entries.map { SessionTreeEntry(it, 0, false) })
+    }
+  }
   if (entries.isEmpty() && (!groupByFolders || knownGroups.isEmpty())) return emptyList()
   val families = ThreadFamilies(entries, nested = groupByFolders)
   val visited = mutableSetOf<String>()
@@ -159,7 +166,7 @@ internal fun buildSessionTreeSections(
       catalogOrder -> catalogOrderedSections(families.roots, knownGroups)
       else -> groupSessionEntries(families.roots, knownGroups = knownGroups)
     }
-  return sections.map { section ->
+  return sections.filterNot { hideEmpty && it.entries.isEmpty() }.map { section ->
     SessionTreeSection(
       title = section.title,
       entries = section.entries.flatMap { root -> flatten(root, depth = 0) },
@@ -258,4 +265,22 @@ internal fun groupSessionEntries(
       add(SessionSection(title = nativeString("Ungrouped").takeIf { pinned.isNotEmpty() || folders.isNotEmpty() }, entries = ungrouped))
     }
   }
+}
+
+/** Metadata headings are not editable folders. A child with another owner belongs under that owner. */
+internal fun metadataSections(
+  entries: List<ChatSessionEntry>,
+  grouping: SessionGrouping,
+): List<SessionSection> {
+  val project = grouping == SessionGrouping.Project
+  val fallback = if (project) nativeString("No project") else nativeString("Unassigned")
+  val grouped = entries.groupBy { (if (project) it.projectId else it.personId)?.trim()?.takeIf(String::isNotEmpty) }
+  val labels = grouped.mapValues { (id, rows) -> if (project || id == null) id ?: fallback else rows.firstNotNullOfOrNull { it.personLabel } ?: id }
+  val duplicates = labels.values.groupingBy { it }.eachCount()
+  return grouped
+    .map { (id, rows) ->
+      val label = labels.getValue(id)
+      val title = if (id != null && duplicates.getValue(label) > 1) "$label · $id" else label
+      SessionSection(title, rows)
+    }.sortedBy { it.title?.lowercase() }
 }

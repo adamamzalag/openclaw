@@ -2448,6 +2448,7 @@ class NodeRuntime internal constructor(
           gatewayAdvertisesMethod = ::gatewayAdvertisesMethod,
           gatewayAdvertisesCapability = ::gatewayAdvertisesCapability,
           currentGatewayCatalogRevision = { gatewayMethodsEpoch.value },
+          sessionPreviewsEnabled = { prefs.sessionViewOptions.value.preview },
           inboundMediaBasePath = { _gatewaySourcePreviewConfig.value?.basePath },
           commandOutbox = chatCommandOutbox,
           recordModelRecent = prefs::recordModelRecent,

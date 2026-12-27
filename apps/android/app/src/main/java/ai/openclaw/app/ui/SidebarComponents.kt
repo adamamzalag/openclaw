@@ -468,6 +468,7 @@ internal fun SidebarSessionRow(
   children: SidebarSessionChildren? = null,
   actions: SidebarRowActions? = null,
   showDivider: Boolean = false,
+  showPreview: Boolean = false,
 ) {
   val activity =
     sidebarSessionActivity(
@@ -476,7 +477,8 @@ internal fun SidebarSessionRow(
       hasActiveRun = session.hasActiveRun,
       unread = session.unread == true,
     )
-  val row = sidebarRowState(sessionPresentationTitle(session) { session.key }, session, activity, attention, selected, nowMs)
+  val base = sidebarRowState(sessionPresentationTitle(session) { session.key }, session, activity, attention, selected, nowMs)
+  val row = if (showPreview && session.lastMessagePreview != null) base.copy(channel = session.lastMessagePreview) else base
   SidebarRowSurface(
     selected = selected,
     stateDescription = row.unseenStatus,

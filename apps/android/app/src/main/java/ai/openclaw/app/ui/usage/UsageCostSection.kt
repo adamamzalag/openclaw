@@ -5,12 +5,16 @@ import ai.openclaw.app.providerDisplayName
 import ai.openclaw.app.ui.SettingsMessagePanel
 import ai.openclaw.app.ui.chat.chatModelDisplayName
 import ai.openclaw.app.ui.design.ClawGroupedCard
-import ai.openclaw.app.ui.design.ClawGroupedRow
 import ai.openclaw.app.ui.design.ClawPill
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.tabularNumerals
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,7 +23,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.text.DateFormat
@@ -44,21 +51,29 @@ internal fun UsageCostSection(
   refresh: Int,
   currentAgentId: String?,
   load: suspend (JsonObject) -> JsonObject?,
+  knownAgents: List<String> = emptyList(),
 ) {
   var period by rememberSaveable { mutableStateOf(UsagePeriod.Month) }
   var allAgents by rememberSaveable { mutableStateOf(true) }
-  val agentId = currentAgentId.takeUnless { allAgents }
+  var picked by remember(revision) { mutableStateOf<String?>(null) }
+  var discovered by remember(revision) { mutableStateOf(emptyList<String>()) }
+  val agentId = picked ?: currentAgentId.takeUnless { allAgents }
   val query = remember(revision, period, agentId, refresh) { period.params(agentId = agentId) }
   var snapshot by remember(revision, query) { mutableStateOf<UsageSnapshot?>(null) }
   var failure by remember(revision, query) { mutableStateOf<UsageFailure?>(null) }
   LaunchedEffect(revision, query, refresh) {
     if (snapshot == null) failure = null
     try {
-      snapshot = load(query)?.let { UsageSnapshot(parseSessionUsage(it), Date()) }
+      val response = load(query)
+      ensureActive()
+      snapshot = response?.let { UsageSnapshot(parseSessionUsage(it), Date()) }
+      if (agentId == null) discovered = snapshot?.report?.agents.orEmpty()
       failure = if (snapshot == null) UsageFailure.Unsupported else null
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: SecurityException) {
+      ensureActive()
+      discovered = emptyList()
       snapshot = null
       failure = UsageFailure.Permission
     } catch (_: Exception) {
@@ -73,21 +88,39 @@ internal fun UsageCostSection(
           UsagePeriod.Day -> nativeString("Today")
           UsagePeriod.Week -> nativeString("7d")
           UsagePeriod.Month -> nativeString("30d")
+          UsagePeriod.Quarter -> nativeString("90d")
+          UsagePeriod.Year -> nativeString("1y")
+          UsagePeriod.All -> nativeString("All")
         }
       ClawPill(text = label, selected = option == period, onClick = { period = option })
     }
   }
-  FlowRow(horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
-    ClawPill(text = nativeString("All agents"), selected = agentId == null, onClick = { allAgents = true })
+  Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
+    ClawPill(text = nativeString("All agents"), selected = agentId == null, onClick = {
+      picked = null
+      allAgents = true
+    })
     if (currentAgentId != null) {
-      ClawPill(text = nativeString("Current agent"), selected = agentId != null, onClick = { allAgents = false })
+      ClawPill(text = nativeString("Current agent"), selected = agentId == currentAgentId, onClick = {
+        picked = null
+        allAgents = false
+      })
+    }
+    if (failure != UsageFailure.Permission) {
+      (knownAgents + discovered + snapshot?.report?.agents.orEmpty() + listOfNotNull(picked))
+        .distinct()
+        .filter { it.isNotBlank() && it != currentAgentId }
+        .sorted()
+        .forEach { id ->
+          ClawPill(text = id, selected = id == agentId, onClick = { picked = id })
+        }
     }
   }
   val range =
-    if (period == UsagePeriod.Day) {
-      nativeString("Today since midnight")
-    } else {
-      "${query.getValue("startDate").jsonPrimitive.content} – ${query.getValue("endDate").jsonPrimitive.content}"
+    when (period) {
+      UsagePeriod.Day -> nativeString("Today since midnight")
+      UsagePeriod.All -> nativeString("Available history")
+      else -> "${query.getValue("startDate").jsonPrimitive.content} – ${query.getValue("endDate").jsonPrimitive.content}"
     }
   val zone = query.getValue("timeZone").jsonPrimitive.content
   Text(
@@ -110,6 +143,9 @@ internal fun UsageCostSection(
     color = ClawTheme.colors.textMuted,
   )
   val usage = result.report
+  if (period == UsagePeriod.All && usage.warning != null) {
+    SettingsMessagePanel(text = nativeString("History may be incomplete. Totals cover reported usage only."), color = ClawTheme.colors.warning)
+  }
   when {
     usage.warning != null && !usage.hasUsage -> SettingsMessagePanel(text = usage.warning, color = ClawTheme.colors.warning)
     !usage.hasUsage && usage.sessions == 0L -> SettingsMessagePanel(text = nativeString("No usage in this date range."))
@@ -117,7 +153,7 @@ internal fun UsageCostSection(
   }
 }
 
-private fun formatCost(cost: Double?): String =
+internal fun formatCost(cost: Double?): String =
   when {
     cost == null -> "—"
     cost > 0 && cost < 0.01 -> "<$0.01"
@@ -161,27 +197,62 @@ internal fun usageModelNames(refs: List<String>): Map<String, UsageModelName> {
 }
 
 @Composable
-private fun UsageReportCards(usage: SessionUsage) {
+private fun UsageReportCards(report: SessionUsage) {
   val numbers = NumberFormat.getIntegerInstance()
-  usage.warning?.let { SettingsMessagePanel(text = it, color = ClawTheme.colors.warning) }
+  report.warning?.let { SettingsMessagePanel(text = it, color = ClawTheme.colors.warning) }
+  val modelNames = remember(report.models) { usageModelNames(report.models.map(UsageAttribution::label)) }
+  val providerIds = report.providers.map { it.label }
+  var provider by remember(providerIds) { mutableStateOf<String?>(null) }
+  val modelIds = report.models.map { it.label }.filter { provider == null || it.startsWith("$provider/") }
+  var model by remember(provider, modelIds) { mutableStateOf<String?>(null) }
+  UsageFilterRow(providerIds, provider, nativeString("All providers"), { id ->
+    nativeString("Provider: \$name", providerDisplayName(id))
+  }) { provider = it }
+  UsageFilterRow(modelIds, model, nativeString("All models"), { id ->
+    val name = modelNames.getValue(id)
+    nativeString("Model: \$name", listOfNotNull(name.title, name.provider).joinToString(" · "))
+  }) { model = it }
+  val usage = remember(report, provider, model) { report.filtered(provider, model) }
   ClawGroupedCard(header = nativeString("Usage & Cost")) {
     UsageMetric(nativeString("Total cost"), formatCost(usage.cost))
-    UsageMetric(nativeString("Input tokens"), numbers.format(usage.input))
-    UsageMetric(nativeString("Output tokens"), numbers.format(usage.output))
-    UsageMetric(nativeString("Cached tokens"), numbers.format(usage.cached))
-    UsageMetric(nativeString("Sessions"), usage.sessions?.let { numbers.format(it) } ?: "—")
+    UsageMetric(nativeString("Total tokens"), numbers.format(usage.totalTokens))
+    if (model == null && provider == null) UsageMetric(nativeString("Sessions"), usage.sessions?.let { numbers.format(it) } ?: "—")
   }
   if (usage.missingPrices || usage.cost == null) {
     Text(nativeString("Cost excludes usage without pricing."), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
   }
-  val modelNames = remember(usage.models) { usageModelNames(usage.models.map(UsageAttribution::label)) }
+  DailyUsageChart(usage)
+  usage.mix?.let { mix ->
+    ClawGroupedCard(header = nativeString("Token mix")) {
+      UsageMetric(nativeString("Input tokens"), numbers.format(mix.input))
+      UsageMetric(nativeString("Output tokens"), numbers.format(mix.output))
+      UsageMetric(nativeString("Cached tokens"), numbers.format(mix.cacheRead + mix.cacheWrite))
+      UsageMetric(nativeString("Cache read"), numbers.format(mix.cacheRead))
+      UsageMetric(nativeString("Cache write"), numbers.format(mix.cacheWrite))
+    }
+  }
+  UsageBreakdown(nativeString("By Provider"), usage.providers, title = ::providerDisplayName)
   UsageBreakdown(
     header = nativeString("By Model"),
     rows = usage.models,
     title = { modelNames.getValue(it).title },
     subtitle = { modelNames.getValue(it).provider },
   )
-  UsageBreakdown(nativeString("By Provider"), usage.providers, title = ::providerDisplayName)
+}
+
+@Composable
+private fun UsageFilterRow(
+  ids: List<String>,
+  selected: String?,
+  all: String,
+  label: (String) -> String,
+  change: (String?) -> Unit,
+) {
+  if (ids.size < 2) return
+  Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
+    ClawPill(all, selected = selected == null) { change(null) }
+    ids.forEach { id -> ClawPill(label(id), selected = id == selected) { change(id) } }
+  }
 }
 
 @Composable
@@ -190,7 +261,14 @@ private fun UsageMetric(
   value: String,
   subtitle: String? = null,
 ) {
-  ClawGroupedRow(title = label, subtitle = subtitle, trailing = { Text(value, style = ClawTheme.type.body.tabularNumerals(), color = ClawTheme.colors.text) })
+  FlowRow(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Text(label, style = ClawTheme.type.label, color = ClawTheme.colors.text)
+    subtitle?.let { Text(it, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted) }
+    Text(value, style = ClawTheme.type.body.tabularNumerals(), color = ClawTheme.colors.text)
+  }
 }
 
 @Composable

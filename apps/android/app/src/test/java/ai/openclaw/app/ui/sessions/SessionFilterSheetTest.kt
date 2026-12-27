@@ -17,6 +17,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
@@ -25,6 +27,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -112,6 +115,44 @@ class SessionFilterSheetTest {
     composeRule.runOnIdle { drawerLayout.value = null }
     composeRule.onNodeWithText("Sidebar layout").assertDoesNotExist()
     chip("Active").assertIsDisplayed()
+  }
+
+  @Test
+  fun sidebarTogglesStayIndependentWhenStatusChangesAndResetTogether() {
+    composeRule.setContent {
+      ClawDesignTheme {
+        SessionFilterButton(options.value, { options.value = it }, sidebar = true)
+      }
+    }
+    open()
+    chip("All").performClick().assertIsSelected()
+    composeRule
+      .onNodeWithText("Automations")
+      .assertIsOff()
+      .performClick()
+      .assertIsOn()
+    composeRule
+      .onNodeWithText("System")
+      .assertIsOff()
+      .performClick()
+      .assertIsOn()
+    chip("Archived").performClick().assertIsSelected()
+    chip("Person").performScrollTo().performClick().assertIsSelected()
+    composeRule
+      .onNodeWithText("Show preview")
+      .performScrollTo()
+      .performClick()
+      .assertIsOn()
+    composeRule
+      .onNodeWithText("Hide empty groups")
+      .performScrollTo()
+      .performClick()
+      .assertIsOn()
+    composeRule.runOnIdle {
+      assertEquals(SessionViewOptions(SessionFilter.Archived, true, SessionGrouping.Person, true, true, true, true), options.value)
+    }
+    composeRule.onNodeWithText("Reset").performScrollTo().performClick()
+    composeRule.runOnIdle { assertEquals(SessionViewOptions(), options.value) }
   }
 
   private fun show() {

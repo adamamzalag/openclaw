@@ -245,7 +245,9 @@ private fun UsageSettingsScreen(
       sessionKey = viewModel.chatSessionKey.collectAsState().value,
       mainSessionKey = viewModel.mainSessionKey.collectAsState().value,
     )
+  val sessions by viewModel.chatSessions.collectAsState()
   UsageSettingsScreen(
+    knownAgents = sessions.mapNotNull { it.ownerAgentId }.distinct(),
     usageState = usageState,
     isConnected = isConnected,
     revision = revision,
@@ -258,6 +260,7 @@ private fun UsageSettingsScreen(
 
 @Composable
 internal fun UsageSettingsScreen(
+  knownAgents: List<String> = emptyList(),
   usageState: GatewaySummaryState<GatewayUsageSummary>,
   isConnected: Boolean,
   revision: Long,
@@ -298,7 +301,7 @@ internal fun UsageSettingsScreen(
       }
     }
     // The variable-height cost report must not move quota rows when it arrives.
-    if (isConnected) UsageCostSection(revision, refresh, currentAgentId, load)
+    if (isConnected) UsageCostSection(revision, refresh, currentAgentId, load, knownAgents)
   }
 }
 

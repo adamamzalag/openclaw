@@ -58,6 +58,33 @@ class ChatControllerSessionSearchTest {
       ?.content
 
   @Test
+  fun sessionMetadataAndOptInPreviewUseGatewayFields() =
+    runTest {
+      var preview = false
+      val gateway = ScriptedGateway(json)
+      gateway.respond("sessions.list") { params ->
+        assertEquals(if (preview) "true" else null, paramField(params, "includeLastMessage"))
+        """{"sessions":[{"key":"agent:main:chat","projectId":"mobile","owner":{"actor":{"type":"human","identity":{"id":"person-1"},"label":"Lee"}},"lastMessagePreview":"Reply"}]}"""
+      }
+      val controller =
+        ChatController(
+          scope = this,
+          commandOutbox = createChatCommandOutbox(),
+          cacheScope = { ChatCacheScope("gateway-test", 1L) },
+          json = json,
+          requestGateway = gateway::request,
+          sessionPreviewsEnabled = { preview },
+        )
+      val first = requireNotNull(controller.fetchSessionPage(search = null, archived = false)).entries.single()
+      assertEquals("mobile", first.projectId)
+      assertEquals("person-1", first.personId)
+      assertEquals("Lee", first.personLabel)
+      preview = true
+      val second = requireNotNull(controller.fetchSessionPage(search = null, archived = false)).entries.single()
+      assertEquals("Reply", second.lastMessagePreview)
+    }
+
+  @Test
   fun filterSessionEntriesMatchesDisplayNameLabelCategoryKeyAndLocalTitle() {
     val sessions =
       listOf(

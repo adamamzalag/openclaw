@@ -247,6 +247,7 @@ class ChatController internal constructor(
   private val gatewayAdvertisesMethod: (method: String) -> Boolean? = { null },
   private val gatewayAdvertisesCapability: (capability: String) -> Boolean? = { null },
   private val currentGatewayCatalogRevision: () -> Long = { 0L },
+  private val sessionPreviewsEnabled: () -> Boolean = { false },
   sessionRouting: StateFlow<GatewaySessionRouting?>? = null,
   private val captureRequestLease: (gatewayScope: ChatCacheScope?) -> GatewaySession.RequestLease? =
     { gatewayScope ->
@@ -303,6 +304,7 @@ class ChatController internal constructor(
     gatewayAdvertisesMethod: (method: String) -> Boolean? = { null },
     gatewayAdvertisesCapability: (capability: String) -> Boolean? = { null },
     currentGatewayCatalogRevision: () -> Long = { 0L },
+    sessionPreviewsEnabled: () -> Boolean = { false },
     inboundMediaBasePath: () -> String? = { null },
     commandOutbox: ChatCommandOutbox,
     recordModelRecent: (String) -> Unit = {},
@@ -324,6 +326,7 @@ class ChatController internal constructor(
     gatewayAdvertisesMethod = gatewayAdvertisesMethod,
     gatewayAdvertisesCapability = gatewayAdvertisesCapability,
     currentGatewayCatalogRevision = currentGatewayCatalogRevision,
+    sessionPreviewsEnabled = sessionPreviewsEnabled,
     sessionRouting = session.sessionRouting,
     captureRequestLease = { gatewayScope ->
       if (isGatewayReady()) session.captureRequestLease(gatewayScope?.gatewayId) else null
@@ -2896,7 +2899,7 @@ class ChatController internal constructor(
     }
     val page =
       runCatchingCancellable {
-        val params = sessionListParams(ownerAgentId, limit, archived, query, offset = offset)
+        val params = sessionListParams(ownerAgentId, limit, archived, query, offset = offset, preview = sessionPreviewsEnabled())
         val parsed = parseSessions(requestGatewayBound(requestCacheScope?.gatewayId, "sessions.list", params.toString()), offset ?: 0)
         SessionBrowserPage(
           entries = parsed.sessions.map { session -> session.copy(ownerAgentId = ownerAgentId) },
@@ -6099,7 +6102,7 @@ class ChatController internal constructor(
             refresh.settingsSnapshots.clear()
             settingsMutationRevision(requestCacheScope)
           }
-        val params = sessionListParams(requestAgentId, requestLimit, archived, offset = offset)
+        val params = sessionListParams(requestAgentId, requestLimit, archived, offset = offset, preview = sessionPreviewsEnabled())
         val pinLease =
           if (!append && gatewayAdvertisesCapability(PERSONAL_SESSION_PINS_CAPABILITY) == true) wakeLease ?: captureRequestLease(requestCacheScope) else null
         val res =
@@ -9618,8 +9621,15 @@ class ChatController internal constructor(
         ?: obj.nonBlankString("sessionKey")
         ?: fallbackKey?.trim()?.takeIf(String::isNotEmpty)
         ?: return null
+    val owner = obj["owner"].asObjectOrNull()?.get("actor").asObjectOrNull()
+    val person = owner?.takeIf { it.nonBlankString("type") == "human" }
     return ChatSessionEntry(
       key = key,
+      projectId = obj.nonBlankString("projectId"),
+      personId = person?.get("identity").asObjectOrNull()?.nonBlankString("id") ?: person?.nonBlankString("id"),
+      personLabel = person?.nonBlankString("label"),
+      lastMessagePreview = obj.nonBlankString("lastMessagePreview"),
+      createdSurface = obj.nonBlankString("createdSurface"),
       sessionId = obj.nonBlankString("sessionId"),
       updatedAtMs = obj["updatedAt"].asLongOrNull(),
       ownerAgentId = obj.nonBlankString("agentId"),
@@ -10258,8 +10268,10 @@ private fun sessionListParams(
   archived: Boolean = false,
   search: String? = null,
   offset: Int? = null,
+  preview: Boolean = false,
 ): JsonObject =
   buildJsonObject {
+    if (preview) put("includeLastMessage", JsonPrimitive(true))
     put("includeGlobal", JsonPrimitive(true))
     put("includeUnknown", JsonPrimitive(false))
     put("agentId", JsonPrimitive(ownerAgentId))
@@ -11107,6 +11119,11 @@ internal fun mergeChatSessionEntry(
     sessionId = next.sessionId ?: existing.sessionId,
     updatedAtMs = next.updatedAtMs ?: existing.updatedAtMs,
     ownerAgentId = next.ownerAgentId ?: existing.ownerAgentId,
+    projectId = next.projectId ?: existing.projectId,
+    personId = next.personId ?: existing.personId,
+    personLabel = if (next.personId != null) next.personLabel else existing.personLabel,
+    lastMessagePreview = next.lastMessagePreview ?: existing.lastMessagePreview,
+    createdSurface = next.createdSurface ?: existing.createdSurface,
     createdActorType = next.createdActorType ?: existing.createdActorType,
     createdVia = next.createdVia ?: existing.createdVia,
     subject = next.subject ?: existing.subject,

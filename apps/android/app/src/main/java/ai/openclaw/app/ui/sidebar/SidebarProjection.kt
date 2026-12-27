@@ -157,9 +157,11 @@ internal fun sidebarSessionPresentation(
   personalPins: Boolean = false,
   status: SessionFilter = SessionFilter.Recent,
   newest: Boolean = true,
+  filtered: List<ChatSessionEntry>? = null,
+  hideEmpty: Boolean = false,
 ): SidebarSessionPresentation {
   val activeSessions =
-    if (status == SessionFilter.Recent && newest) {
+    filtered ?: if (status == SessionFilter.Recent && newest) {
       sidebarRecentSessions(sessions, currentSessionKey, nowMs, personalPins)
     } else {
       resolveSessionBrowserEntries(sessions, currentSessionKey, status, newest, nowMs, personalPins)
@@ -196,7 +198,7 @@ internal fun sidebarSessionPresentation(
 
   return SidebarSessionPresentation(
     pinned = pinned,
-    groups = sidebarSessionGroupSections(grouped, knownGroups),
+    groups = sidebarSessionGroupSections(grouped, knownGroups).filterNot { hideEmpty && it.entries.isEmpty() },
     chatGroups = chatGroups,
     recent = recent,
     recentAcrossFolders = navigable.filterNot { isHomeSession(it.key, it) },

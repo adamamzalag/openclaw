@@ -6,12 +6,17 @@ import ai.openclaw.app.GatewayUsageSummary
 import ai.openclaw.app.ui.UsageSettingsScreen
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.usageProviderSubtitle
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -330,5 +335,80 @@ class UsageSettingsScreenTest {
     ui.onNodeWithText("Could not load usage. Refresh to try again.").assertExists()
     ui.onNodeWithText("Total cost").assertDoesNotExist()
     ui.onNodeWithText("Example AI").assertExists()
+  }
+
+  @Test
+  fun historyAndAgentSelectionUseServerScopeAndDisplayIncompleteWarning() {
+    val calls = mutableListOf<JsonObject>()
+    render { request ->
+      calls += request
+      JsonObject(detailedReport() + ("partial" to Json.parseToJsonElement("""{"reason":"time-budget","message":"Time limit"}""")))
+    }
+    for (preset in listOf("90d", "1y", "All")) {
+      ui
+        .onNodeWithText(preset)
+        .performScrollTo()
+        .performClick()
+        .assertIsSelected()
+    }
+    ui
+      .onNodeWithText("helper")
+      .performScrollTo()
+      .performClick()
+      .assertIsSelected()
+    ui.onNodeWithText("History may be incomplete", substring = true).performScrollTo().assertIsDisplayed()
+    assertEquals(UsagePeriod.All.params(agentId = "helper"), calls.last())
+    ui
+      .onNodeWithText("All agents")
+      .performScrollTo()
+      .performClick()
+      .assertIsSelected()
+    ui.waitForIdle()
+    assertEquals(UsagePeriod.All.params(), calls.last())
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w320dp-h720dp-mdpi")
+  fun dailyBarsExposeBothValuesAndFollowProviderAndModelChips() {
+    render { detailedReport() }
+    ui.onNodeWithText("Cache read").performScrollTo().assertIsDisplayed()
+    ui.onNodeWithText("Cache write").performScrollTo().assertIsDisplayed()
+    ui.onNodeWithContentDescription("20 tokens · $1.25", substring = true).performScrollTo().assertIsDisplayed()
+    ui
+      .onNodeWithText("Cost")
+      .performScrollTo()
+      .performClick()
+      .assertIsSelected()
+    ui
+      .onNodeWithText("Provider: OpenAI")
+      .performScrollTo()
+      .performClick()
+      .assertIsSelected()
+    ui.onNodeWithContentDescription("18 tokens · $1.25", substring = true).performScrollTo().assertIsDisplayed()
+    ui
+      .onNodeWithText("Model: one · OpenAI")
+      .performScrollTo()
+      .performClick()
+      .assertIsSelected()
+    ui.onNodeWithContentDescription("17 tokens · $1.20", substring = true).performScrollTo().assertIsDisplayed()
+    ui.onNodeWithText("All providers").performScrollTo().performClick()
+    ui.onNodeWithText("Cost excludes usage without pricing.").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  @Config(qualifiers = "en-rUS-w320dp-h720dp-mdpi")
+  fun largeTypeChartKeepsDateAndCostVisible() {
+    val report = parseSessionUsage(detailedReport())
+    ui.setContent {
+      DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(1.8f)) {
+        ClawDesignTheme {
+          Column { DailyUsageChart(report) }
+        }
+      }
+    }
+    ui.onNodeWithText("Cost").performClick().assertIsSelected()
+    val bar = ui.onNodeWithContentDescription("20 tokens · $1.25", substring = true).assertIsDisplayed().fetchSemanticsNode()
+    assertTrue(bar.boundsInRoot.width in 160f..320f)
+    assertTrue(bar.boundsInRoot.height > 56f)
   }
 }
