@@ -91,7 +91,14 @@ internal fun GatewayUpdatesScreen(
       title = if (target != null) nativeString("Update available") else nativeString("No update reported"),
       text = listOfNotNull(offer?.summary, updates.message).joinToString("\n").ifEmpty { nativeString("Refresh to check for new releases.") },
     )
-    if (connection.admin && target != null && !updates.running && offer.managed != true && connection.supports("update.run")) {
+    if (updates.retryVerification) {
+      ClawPrimaryButton(
+        text = nativeString("Retry"),
+        onClick = { scope.launch { updates.refresh() } },
+        enabled = !updates.loading,
+        modifier = Modifier.fillMaxWidth(),
+      )
+    } else if (connection.admin && target != null && !updates.running && offer.managed != true && connection.supports("update.run")) {
       ClawPrimaryButton(
         text = nativeString("Review update"),
         onClick = updates::review,

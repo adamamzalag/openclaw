@@ -144,13 +144,68 @@ class GatewayUpdatesTest {
       val reopened = GatewayUpdates(watch)
       reopened.bind(
         "gateway",
-        opsConnection(revision = 2) { _, _ ->
+        opsConnection(revision = 2) { method, params ->
+          assertEquals("update.status", method)
+          assertEquals("""{"refreshCheckout":true}""", params)
           """{"updateAvailable":null,"schedule":{"install":{"kind":"git","git":{"currentSha":"$sha"}}}}"""
         },
       )
       reopened.refresh()
       assertTrue(reopened.message.orEmpty().contains("Verified"))
       assertNull(watch.pending.value)
+    }
+
+  @Test
+  fun gitVerificationSurvivesMissingCheckoutAndTransientFailureUntilRetryMatches() =
+    runTest {
+      val sha = "a".repeat(40)
+      connect()
+      status = """{"updateAvailable":{"latestVersion":"1.0","upstreamSha":"$sha"}}"""
+      updates.refresh()
+      updates.review()
+      updates.confirm()
+      val pending = requireNotNull(updates.attempt)
+      var checks = 0
+      updates.bind(
+        "gateway",
+        opsConnection(revision = 2) { method, params ->
+          assertEquals("update.status", method)
+          assertEquals("""{"refreshCheckout":true}""", params)
+          when (++checks) {
+            1 -> """{"updateAvailable":null}"""
+            2 -> error("Temporary connection failure")
+            else -> """{"updateAvailable":null,"schedule":{"install":{"git":{"currentSha":"$sha"}}}}"""
+          }
+        },
+      )
+      repeat(2) {
+        updates.refresh()
+        assertEquals(pending, updates.attempt)
+        assertTrue(updates.retryVerification)
+        assertTrue(updates.message.orEmpty().contains("Still verifying"))
+        assertFalse(updates.loading)
+        assertFalse(updates.canUpdate)
+      }
+      updates.refresh()
+      assertNull(updates.attempt)
+      assertFalse(updates.retryVerification)
+      assertTrue(updates.message.orEmpty().contains("Verified"))
+    }
+
+  @Test
+  fun gitVerificationEndsOnDefiniteMismatchEvenWhenVersionMatches() =
+    runTest {
+      connect()
+      status = """{"updateAvailable":{"latestVersion":"1.0","upstreamSha":"${"a".repeat(40)}"}}"""
+      updates.refresh()
+      updates.review()
+      updates.confirm()
+      connect(revision = 2)
+      status = """{"updateAvailable":null,"schedule":{"install":{"git":{"currentSha":"${"b".repeat(40)}"}}}}"""
+      updates.refresh()
+      assertNull(updates.attempt)
+      assertFalse(updates.retryVerification)
+      assertTrue(updates.message.orEmpty().contains("Could not verify"))
     }
 
   @Test

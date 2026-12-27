@@ -69,6 +69,8 @@ internal class GatewayUpdates(
     private set
   var running by mutableStateOf(false)
     private set
+  var retryVerification by mutableStateOf(false)
+    private set
   var confirmation by mutableStateOf<UpdateOffer?>(null)
     private set
   private var connection: OpsConnection? = null
@@ -81,6 +83,7 @@ internal class GatewayUpdates(
     client: OpsConnection?,
   ) {
     watch.retain(gatewayId)
+    retryVerification = false
     connection = client?.takeIf { it.gatewayId == gatewayId && it.current }
     offer = connection?.offer(null)
     confirmation = null
@@ -103,6 +106,7 @@ internal class GatewayUpdates(
     if (loading || confirmation != null) return
     eligible = false
     loading = true
+    val verifyingGit = attempt?.let { it.offer.sha != null && it.revision != client.revision } == true
     try {
       if (!client.admin || !client.supports("update.status")) {
         offer = client.offer(null)
@@ -114,14 +118,27 @@ internal class GatewayUpdates(
           }
         return
       }
-      val status = client.request("update.status", if (manual && !running) """{"refreshCheckout":true}""" else "{}")
+      val refreshCheckout = verifyingGit || (manual && !running)
+      val status = client.request("update.status", if (refreshCheckout) """{"refreshCheckout":true}""" else "{}")
       if (client === connection && client.current) applyStatus(client, status)
     } catch (_: Exception) {
       currentCoroutineContext().ensureActive()
-      if (client === connection) message = nativeString("Could not refresh update status. The last reading may be stale.")
+      if (client === connection && client.current) {
+        message =
+          if (verifyingGit) {
+            stillVerifying()
+          } else {
+            nativeString("Could not refresh update status. The last reading may be stale.")
+          }
+      }
     } finally {
       if (client === connection) loading = false
     }
+  }
+
+  private fun stillVerifying(): String {
+    retryVerification = true
+    return nativeString("Still verifying the installed commit. Retry to check again.")
   }
 
   private fun applyStatus(
@@ -129,13 +146,17 @@ internal class GatewayUpdates(
     status: JsonObject,
   ) {
     check("updateAvailable" in status)
+    retryVerification = false
     val latest = client.offer(status)
     offer = latest
     val active = status.obj("activeRun")
     val last = status.obj("lastRun")
-    val applying = status.obj("schedule")?.obj("campaign")?.field("state") == "applying"
+    val schedule = status.obj("schedule")
+    val applying = schedule?.obj("campaign")?.field("state") == "applying"
     running = active != null || applying
     val pending = attempt
+    val expectedSha = pending?.offer?.sha
+    val currentSha = schedule?.obj("install")?.obj("git")?.field("currentSha")
     val run = last?.takeIf { pending?.runId != null && it.field("runId") == pending.runId }
     val failure = run?.field("status") in setOf("failed", "rolled-back", "skipped")
     eligible =
@@ -143,6 +164,10 @@ internal class GatewayUpdates(
       (latest.current != latest.target || latest.sha != null)
     message =
       when {
+        expectedSha != null && client.revision != pending.revision && currentSha == null -> {
+          stillVerifying()
+        }
+
         failure -> {
           attempt = null
           run.failureMessage()
@@ -154,22 +179,16 @@ internal class GatewayUpdates(
 
         pending != null && client.revision != pending.revision -> {
           val expected = pending.offer
-          val git = status.obj("schedule")?.obj("install")?.obj("git")
-          val verified =
-            if (expected.sha != null) {
-              git?.field("currentSha") == expected.sha && client.version != null
-            } else {
-              client.version != null && client.version == expected.target
-            }
+          val verified = if (expectedSha != null) currentSha == expectedSha else client.version != null && client.version == expected.target
           attempt = null
           if (verified) {
-            nativeString("Verified after reconnect: \$version", client.version.orEmpty())
+            nativeString("Verified after reconnect: \$version", client.version ?: expected.targetLabel.orEmpty())
           } else {
             nativeString("Could not verify \$target after reconnect. Check the current Gateway version.", expected.targetLabel.orEmpty())
           }
         }
 
-        pending != null && run?.field("status") == "succeeded" -> {
+        pending != null && (expectedSha != null || run?.field("status") == "succeeded") -> {
           nativeString("Waiting for restart and version verification…")
         }
 
