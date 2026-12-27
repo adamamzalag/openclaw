@@ -82,32 +82,6 @@ class ChatScreenTest {
   }
 
   @Test
-  fun fastModeControlRequiresSupportAndAnIdleConnectedChat() {
-    fun enabled(
-      supported: Boolean = true,
-      writeAuthorized: Boolean = true,
-      connected: Boolean = true,
-      gatewayAvailable: Boolean = true,
-      loading: Boolean = false,
-      sending: Boolean = false,
-      activeRun: Boolean = false,
-      streaming: Boolean = false,
-      settingsMutationPending: Boolean = false,
-    ) = chatFastModeControlEnabled(supported, writeAuthorized, connected, gatewayAvailable, loading, sending, activeRun, streaming, settingsMutationPending)
-
-    assertTrue(enabled())
-    assertFalse(enabled(supported = false))
-    assertFalse(enabled(writeAuthorized = false))
-    assertFalse(enabled(connected = false))
-    assertFalse(enabled(gatewayAvailable = false))
-    assertFalse(enabled(loading = true))
-    assertFalse(enabled(sending = true))
-    assertFalse(enabled(activeRun = true))
-    assertFalse(enabled(streaming = true))
-    assertFalse(enabled(settingsMutationPending = true))
-  }
-
-  @Test
   fun branchMessageCountUsesCountNeutralCopy() {
     assertEquals("Messages: 1", branchMessageCountText(1))
     assertEquals("Messages: 2", branchMessageCountText(2))

@@ -10111,7 +10111,7 @@ class NodeRuntime internal constructor(
         val id = obj.nonBlankString("provider") ?: return@mapObjects null
         GatewayModelProviderSummary(
           id = id,
-          displayName = obj.nonBlankString("displayName") ?: providerDisplayName(id),
+          displayName = obj.nonBlankString("displayName")?.let(::gatewayProviderDisplayName) ?: providerDisplayName(id),
           status = obj.nonBlankString("status") ?: "unknown",
           profileCount = ((obj["profiles"] as? JsonArray)?.size ?: 0),
         )
@@ -10122,7 +10122,7 @@ class NodeRuntime internal constructor(
       .mapObjects { obj ->
         val displayName = obj.nonBlankString("displayName") ?: return@mapObjects null
         GatewayUsageProviderSummary(
-          displayName = displayName,
+          displayName = gatewayProviderDisplayName(displayName),
           plan = obj.nonBlankString("plan"),
           error = obj.nonBlankString("error"),
           windows = parseUsageWindows(obj["windows"] as? JsonArray),
@@ -10386,6 +10386,11 @@ data class GatewayUsageSummary(
   val refreshing: Boolean = false,
 )
 
+private val unsafeUsagePlan =
+  Regex("""(?i)[*@•●…⋯]|\.\.|x{4,}|(?:^|\s)(?:sk|key|acct|account|token|bearer|org)[-_: ]|[a-f0-9]{8,}|[a-z0-9_-]{20,}""")
+
+internal fun usagePlanLabel(plan: String?): String? = plan?.trim()?.takeIf { it.isNotEmpty() && it.length <= 64 && it.none(Char::isISOControl) && !unsafeUsagePlan.containsMatchIn(it) }
+
 data class GatewayUsageProviderSummary(
   val displayName: String,
   val plan: String?,
@@ -10600,31 +10605,6 @@ private fun parseGatewayStringArray(items: JsonArray?): List<String> =
   items
     ?.mapNotNull { it.asStringOrNull()?.trim()?.takeIf { value -> value.isNotEmpty() } }
     .orEmpty()
-
-fun providerDisplayName(provider: String): String =
-  when (provider.trim().lowercase()) {
-    "openai" -> {
-      "OpenAI"
-    }
-
-    "openrouter" -> {
-      "OpenRouter"
-    }
-
-    "codex" -> {
-      "Codex"
-    }
-
-    "ollama", "ollama-local" -> {
-      "Ollama Local"
-    }
-
-    else -> {
-      gatewayIdentifierDisplayName(provider)
-        .replace(" Ai", " AI")
-        .ifBlank { "Provider" }
-    }
-  }
 
 fun channelDisplayLabel(channel: String): String =
   when (channel.trim().lowercase()) {

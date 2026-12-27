@@ -5,6 +5,8 @@ import ai.openclaw.app.GatewayUsageProviderSummary
 import ai.openclaw.app.GatewayUsageSummary
 import ai.openclaw.app.ui.UsageSettingsScreen
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.usageProviderSubtitle
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
@@ -38,13 +40,15 @@ class UsageSettingsScreenTest {
 
   private fun render(
     currentAgentId: String? = "coder",
+    usage: () -> GatewaySummaryState<GatewayUsageSummary> = {
+      GatewaySummaryState(summary = GatewayUsageSummary(null, listOf(GatewayUsageProviderSummary("Example AI", "Team", null, emptyList()))))
+    },
     load: suspend (JsonObject) -> JsonObject?,
   ) {
-    val provider = GatewayUsageProviderSummary("Example AI", "Team", null, emptyList())
     ui.setContent {
       ClawDesignTheme {
         UsageSettingsScreen(
-          usageState = GatewaySummaryState(summary = GatewayUsageSummary(null, listOf(provider))),
+          usageState = usage(),
           isConnected = true,
           revision = 1L,
           currentAgentId = currentAgentId,
@@ -55,6 +59,41 @@ class UsageSettingsScreenTest {
       }
     }
     ui.waitForIdle()
+  }
+
+  @Test
+  fun emptyProvidersOnlyReadZeroAfterRefreshConverges() {
+    val empty = GatewayUsageSummary(null, emptyList())
+    val state = mutableStateOf(GatewaySummaryState(summary = empty, refreshing = true))
+    render(usage = { state.value }) { null }
+    ui.onAllNodesWithText("0").assertCountEquals(0)
+    ui.runOnIdle { state.value = GatewaySummaryState(summary = empty.copy(refreshing = true)) }
+    ui.onAllNodesWithText("0").assertCountEquals(0)
+    ui.runOnIdle { state.value = GatewaySummaryState(summary = empty) }
+    ui.onAllNodesWithText("0").assertCountEquals(2)
+    ui.onNodeWithText("No usage data yet.").assertExists()
+  }
+
+  @Test
+  fun quotaStaysInPlaceWhenTheCostReportArrives() {
+    lateinit var response: Continuation<JsonObject>
+    render { suspendCoroutine { response = it } }
+    val quota = ui.onNodeWithText("Example AI")
+    val before = quota.fetchSemanticsNode().positionInRoot.y
+    ui.runOnIdle { response.resume(reportFixture()) }
+    ui.onNodeWithText("Usage & Cost").assertExists()
+    assertEquals(before, quota.fetchSemanticsNode().positionInRoot.y, 1f)
+  }
+
+  @Test
+  fun planSubtitlesOmitCredentialsButKeepPlanNames() {
+    val provider = GatewayUsageProviderSummary("Example", null, null, emptyList())
+    for (plan in listOf("Pro", "Max", "Plus", "Team", "Team Plan", "Max 5x", "Enterprise")) {
+      assertEquals(plan, usageProviderSubtitle(provider.copy(plan = plan)))
+    }
+    for (plan in listOf("sk-abc…1234", "acct_****1234", "abc...xyz", "••••9021", "xxxxxxxx1234", "abc@example.org", "deadbeef9123", "sk-test-123456")) {
+      assertEquals("No limits reported", usageProviderSubtitle(provider.copy(plan = plan)))
+    }
   }
 
   @Test
@@ -168,10 +207,11 @@ class UsageSettingsScreenTest {
              {"provider":"anthropic","model":"claude-opus-5-6","totals":{"totalTokens":4}},
              {"provider":"openrouter","model":"anthropic/claude-opus-5-6","totals":{"totalTokens":3}},
              {"model":"gpt-5.5","totals":{"totalTokens":2}}
-           ]}}
+           ],"byProvider":[{"provider":"openai","totals":{"totalTokens":2}}]}}
           """.trimIndent(),
         ).jsonObject
     }
+    ui.onNodeWithText("OpenAI").assertExists()
     ui.onNode(hasText("Anthropic")).assertExists()
     ui.onNode(hasText("OpenRouter")).assertExists()
     ui.onAllNodesWithText("Claude Opus 5.6").assertCountEquals(2)
@@ -186,7 +226,7 @@ class UsageSettingsScreenTest {
     assertEquals(listOf("foo/" to "OpenRouter"), titles("openrouter/foo/"))
     assertEquals(listOf("foo/large" to "OpenRouter", "bar/large" to "OpenRouter"), titles("openrouter/foo/large", "openrouter/bar/large"))
     assertEquals("Another provider already tells them apart", listOf("large" to "OpenRouter", "large" to "Mistral"), titles("openrouter/foo/large", "mistral/large"))
-    assertEquals("Two providers can share a name", listOf("ollama/x" to "Ollama Local", "ollama-local/x" to "Ollama Local"), titles("ollama/x", "ollama-local/x"))
+    assertEquals("Two providers can share a name", listOf("ollama_local/x" to "Ollama Local", "ollama-local/x" to "Ollama Local"), titles("ollama_local/x", "ollama-local/x"))
     val awkward = titles("ollama/x", "ollama-local/x", "ollama/ollama/x", "ollama/", "ollama/a-b", "ollama/a_b")
     assertEquals(awkward.toString(), 6, awkward.toSet().size)
     assertTrue(awkward.toString(), awkward.none { it.first.isBlank() })

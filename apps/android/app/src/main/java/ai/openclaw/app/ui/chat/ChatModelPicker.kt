@@ -2,6 +2,7 @@ package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.GatewayModelSummary
 import ai.openclaw.app.GatewayModelUnavailableReason
+import ai.openclaw.app.brandDisplayName
 import ai.openclaw.app.i18n.NativeText
 import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.providerDisplayName
@@ -18,16 +19,13 @@ internal fun chatModelDisplayName(
   val id = ref.substringAfterLast('/')
   val name = catalogName?.trim().orEmpty()
   if (name.isNotEmpty() && name != ref && name != id) return name
-  if ('-' !in id && '_' !in id) return id
+  if ('-' !in id && '_' !in id) return brandDisplayName(id) ?: id
   return modelVersion
     .replace(id, "$1.$2")
     .split('-', '_')
     .filter(String::isNotBlank)
     .joinToString(" ") { part ->
-      when (part) {
-        "gpt" -> "GPT"
-        else -> part.replaceFirstChar { it.titlecase(Locale.ROOT) }
-      }
+      brandDisplayName(part) ?: part.replaceFirstChar { it.titlecase(Locale.ROOT) }
     }.ifEmpty { id }
 }
 
@@ -38,7 +36,10 @@ internal class ChatModelSearch(
     val model: GatewayModelSummary,
   ) {
     val ref = model.providerQualifiedRef()
-    val fields = listOf(model.name, model.id, ref, model.provider, providerDisplayName(model.provider)).map(::normalizeModelSearch)
+
+    // Keep the previous Ollama Local search alias even when its label is just Ollama.
+    private val localAlias = "ollama-local".takeIf { model.provider.equals("ollama", ignoreCase = true) }
+    val fields = listOfNotNull(model.name, model.id, ref, model.provider, providerDisplayName(model.provider), localAlias).map(::normalizeModelSearch)
     val words = fields.flatMap { it.split(' ') }.filter { it.isNotEmpty() }.distinct()
   }
 
@@ -123,24 +124,20 @@ internal fun thinkingSupportedForSelection(
   return catalog.firstOrNull { it.providerQualifiedRef() == selected }?.thinkingLevels?.any { it.id != "off" } == true
 }
 
-internal fun fastModeRequestSupportedForSelection(
+/** Only unanimous published capability authorizes a request. Missing or conflicting data is unknown. */
+internal fun fastModeCapabilityForSelection(
   selectedModelRef: String?,
   sessionModelProvider: String?,
   catalog: List<GatewayModelSummary>,
-): Boolean {
-  val selected = selectedModelRef?.trim() ?: return false
+): Boolean? {
+  val selected = selectedModelRef?.trim()?.takeIf(String::isNotEmpty) ?: return null
   val qualified = catalog.filter { it.providerQualifiedRef().equals(selected, ignoreCase = true) }
   val matches =
     qualified.ifEmpty {
       catalog.filter { it.id == selected && it.provider == sessionModelProvider }
     }
-  return matches.isNotEmpty() && matches.all { it.supportsFastMode == true }
+  return matches.map { it.supportsFastMode }.distinct().singleOrNull()
 }
-
-internal fun fastModeSupportedForSelection(
-  requestSupported: Boolean,
-  hasConfiguredFastModeOverride: Boolean,
-): Boolean = requestSupported || hasConfiguredFastModeOverride
 
 internal fun chatModelPickerAction(model: GatewayModelSummary): ChatModelPickerAction =
   when {

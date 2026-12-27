@@ -181,7 +181,7 @@ private fun UsageReportCards(usage: SessionUsage) {
     title = { modelNames.getValue(it).title },
     subtitle = { modelNames.getValue(it).provider },
   )
-  UsageBreakdown(nativeString("By Provider"), usage.providers)
+  UsageBreakdown(nativeString("By Provider"), usage.providers, title = ::providerDisplayName)
 }
 
 @Composable
@@ -197,7 +197,7 @@ private fun UsageMetric(
 private fun UsageBreakdown(
   header: String,
   rows: List<UsageAttribution>,
-  title: (String) -> String = { it },
+  title: (String) -> String,
   subtitle: (String) -> String? = { null },
 ) {
   if (rows.isEmpty()) return

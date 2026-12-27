@@ -91,6 +91,7 @@ import ai.openclaw.app.ui.talk.TalkVoicePickerSheet
 import ai.openclaw.app.ui.talk.talkVoiceValue
 import ai.openclaw.app.ui.usage.UsageCostSection
 import ai.openclaw.app.uppercaseFirstGraphemeOrNull
+import ai.openclaw.app.usagePlanLabel
 import ai.openclaw.app.voice.AudioInputDeviceOption
 import ai.openclaw.app.voice.TalkChime
 import ai.openclaw.app.voice.TalkVoiceState
@@ -270,18 +271,18 @@ internal fun UsageSettingsScreen(
   SettingsRefreshOnConnect(isConnected, refreshUsage)
 
   SettingsDetailFrame(subtitle = "", route = SettingsRoute.Usage, onBack = onBack) {
-    if (isConnected) UsageCostSection(revision, refresh, currentAgentId, load)
     Text(nativeString("Provider limits and quota health."), style = ClawTheme.type.sectionQuiet, color = ClawTheme.colors.captionColor)
     SettingsRefreshControls(isConnected, usageConverging, usageState.errorText, onRefresh = {
       refresh++
       refreshUsage()
     })
     SettingsSummaryContent(usageState, isConnected, nativeString("Connect the gateway to load usage.")) { usageSummary ->
+      val unknown = usageSummary.providers.isEmpty() && (usageConverging || usageState.errorText != null)
       SettingsMetricPanel(
         rows =
           listOf(
-            SettingsMetric(nativeString("Providers"), usageSummary.providers.size.toString()),
-            SettingsMetric(nativeString("Issues"), usageSummary.providers.count { it.error != null }.toString()),
+            SettingsMetric(nativeString("Providers"), if (unknown) nativeString("—") else usageSummary.providers.size.toString()),
+            SettingsMetric(nativeString("Issues"), if (unknown) nativeString("—") else usageSummary.providers.count { it.error != null }.toString()),
             SettingsMetric(nativeString("Updated"), formatUsageUpdated(usageSummary.updatedAtMs)),
           ),
       )
@@ -296,6 +297,8 @@ internal fun UsageSettingsScreen(
         )
       }
     }
+    // The variable-height cost report must not move quota rows when it arrives.
+    if (isConnected) UsageCostSection(revision, refresh, currentAgentId, load)
   }
 }
 
@@ -3408,7 +3411,7 @@ internal fun usageProviderSubtitle(provider: GatewayUsageProviderSummary): Strin
       val remaining = (100.0 - it.usedPercent).coerceIn(0.0, 100.0).toInt()
       nativeString("\${remaining}% left \${label}", remaining, it.label)
     }
-  return listOfNotNull(provider.plan, quota).joinToString(" · ").ifBlank {
+  return listOfNotNull(usagePlanLabel(provider.plan), quota).joinToString(" · ").ifBlank {
     nativeString("No limits reported")
   }
 }

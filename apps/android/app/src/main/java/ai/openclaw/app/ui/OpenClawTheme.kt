@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 
 internal val LocalResolvedAppearanceIsDark = staticCompositionLocalOf { false }
@@ -51,11 +52,19 @@ fun OpenClawTheme(
 }
 
 @Composable
-internal fun OpenClawSystemBarAppearance(lightAppearance: Boolean) {
+internal fun OpenClawSystemBarAppearance(
+  lightAppearance: Boolean,
+  modal: Boolean = false,
+) {
   val view = LocalView.current
   if (!view.isInEditMode) {
     SideEffect {
-      val window = (view.context as? Activity)?.window ?: return@SideEffect
+      val window =
+        if (modal) {
+          (view.parent as? DialogWindowProvider)?.window
+        } else {
+          (view.context as? Activity)?.window
+        } ?: return@SideEffect
       WindowCompat.getInsetsController(window, window.decorView).apply {
         isAppearanceLightStatusBars = lightAppearance
         isAppearanceLightNavigationBars = lightAppearance
