@@ -119,7 +119,14 @@ internal class GatewayUpdates(
         return
       }
       val refreshCheckout = verifyingGit || (manual && !running)
-      val status = client.request("update.status", if (refreshCheckout) """{"refreshCheckout":true}""" else "{}")
+      val status =
+        try {
+          client.request("update.status", if (refreshCheckout) """{"refreshCheckout":true}""" else "{}")
+        } catch (error: Exception) {
+          currentCoroutineContext().ensureActive()
+          if (!verifyingGit || client !== connection || !client.current) throw error
+          client.request("update.status")
+        }
       if (client === connection && client.current) applyStatus(client, status)
     } catch (_: Exception) {
       currentCoroutineContext().ensureActive()
@@ -164,13 +171,13 @@ internal class GatewayUpdates(
       (latest.current != latest.target || latest.sha != null)
     message =
       when {
-        expectedSha != null && client.revision != pending.revision && currentSha == null -> {
-          stillVerifying()
-        }
-
         failure -> {
           attempt = null
           run.failureMessage()
+        }
+
+        expectedSha != null && client.revision != pending.revision && currentSha == null -> {
+          stillVerifying()
         }
 
         running -> {
@@ -188,7 +195,7 @@ internal class GatewayUpdates(
           }
         }
 
-        pending != null && (expectedSha != null || run?.field("status") == "succeeded") -> {
+        pending != null && run?.field("status") == "succeeded" -> {
           nativeString("Waiting for restart and version verification…")
         }
 

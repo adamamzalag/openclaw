@@ -13,7 +13,8 @@ class GatewayUpdatesTest {
   private val updates = GatewayUpdates()
   private val sent = mutableListOf<Pair<String, String?>>()
   private var status = available
-  private var admission = accepted
+  private var admission: String? = accepted
+  private val sha = "a".repeat(40)
 
   private fun connect(
     version: String = "1.0",
@@ -23,7 +24,7 @@ class GatewayUpdatesTest {
       "gateway",
       opsConnection(version = version, revision = revision) { method, params ->
         sent += method to params
-        if (method == "update.run") admission else status
+        if (method == "update.run") admission ?: throw java.util.concurrent.TimeoutException() else status
       },
     )
   }
@@ -131,7 +132,6 @@ class GatewayUpdatesTest {
     runTest {
       val watch = UpdateWatch()
       val screen = GatewayUpdates(watch)
-      val sha = "a".repeat(40)
       val git = """{"updateAvailable":{"currentVersion":"1.0","latestVersion":"1.0","upstreamRef":"origin/main","upstreamSha":"$sha","channel":"dev"}}"""
       val client = opsConnection { method, _ -> if (method == "update.status") git else accepted }
       screen.bind("gateway", client)
@@ -155,25 +155,77 @@ class GatewayUpdatesTest {
       assertNull(watch.pending.value)
     }
 
+  private suspend fun submitGitUpdate(): UpdateAttempt {
+    connect()
+    status = """{"updateAvailable":{"latestVersion":"1.0","upstreamSha":"$sha"}}"""
+    updates.refresh()
+    updates.review()
+    updates.confirm()
+    return requireNotNull(updates.attempt)
+  }
+
+  private fun reconnectWithoutCheckout() {
+    sent.clear()
+    updates.bind(
+      "gateway",
+      opsConnection(revision = 2) { method, params ->
+        sent += method to params
+        assertEquals("update.status", method)
+        if (params == """{"refreshCheckout":true}""") error("UNAVAILABLE")
+        assertEquals("{}", params)
+        status
+      },
+    )
+  }
+
+  @Test
+  fun gitRollbackTakesPrecedenceOverMissingCheckoutAfterReconnect() =
+    runTest {
+      val pending = submitGitUpdate()
+      connect(revision = 2)
+      status = """{"updateAvailable":null}"""
+      updates.refresh()
+      assertTrue(updates.retryVerification)
+      status = """{"updateAvailable":null,"lastRun":{"runId":"${pending.runId}","status":"rolled-back","reason":"validation failed"}}"""
+      updates.refresh()
+      assertTrue(updates.message.orEmpty().contains("validation failed"))
+      assertNull(updates.attempt)
+      assertFalse(updates.retryVerification)
+    }
+
+  @Test
+  fun rejectedCheckoutFallsBackToRunHistoryAndOnlySettlesMatchingFailure() =
+    runTest {
+      val pending = submitGitUpdate()
+      reconnectWithoutCheckout()
+      status = """{"updateAvailable":null,"lastRun":{"runId":"other","status":"failed"}}"""
+      updates.refresh()
+      assertEquals(listOf("update.status" to """{"refreshCheckout":true}""", "update.status" to "{}"), sent)
+      assertEquals(pending, updates.attempt)
+      assertTrue(updates.retryVerification)
+      assertTrue(updates.message.orEmpty().contains("Still verifying"))
+      assertFalse(updates.canUpdate)
+      status = """{"updateAvailable":null,"lastRun":{"runId":"${pending.runId}","status":"failed","reason":"install failed"}}"""
+      updates.refresh()
+      assertTrue(updates.message.orEmpty().contains("install failed"))
+      assertNull(updates.attempt)
+      assertFalse(updates.retryVerification)
+    }
+
   @Test
   fun gitVerificationSurvivesMissingCheckoutAndTransientFailureUntilRetryMatches() =
     runTest {
-      val sha = "a".repeat(40)
-      connect()
-      status = """{"updateAvailable":{"latestVersion":"1.0","upstreamSha":"$sha"}}"""
-      updates.refresh()
-      updates.review()
-      updates.confirm()
-      val pending = requireNotNull(updates.attempt)
+      val pending = submitGitUpdate()
       var checks = 0
       updates.bind(
         "gateway",
         opsConnection(revision = 2) { method, params ->
           assertEquals("update.status", method)
-          assertEquals("""{"refreshCheckout":true}""", params)
-          when (++checks) {
+          checks++
+          assertEquals(if (checks == 3) "{}" else """{"refreshCheckout":true}""", params)
+          when (checks) {
             1 -> """{"updateAvailable":null}"""
-            2 -> error("Temporary connection failure")
+            2, 3 -> error("Temporary connection failure")
             else -> """{"updateAvailable":null,"schedule":{"install":{"git":{"currentSha":"$sha"}}}}"""
           }
         },
@@ -195,17 +247,54 @@ class GatewayUpdatesTest {
   @Test
   fun gitVerificationEndsOnDefiniteMismatchEvenWhenVersionMatches() =
     runTest {
-      connect()
-      status = """{"updateAvailable":{"latestVersion":"1.0","upstreamSha":"${"a".repeat(40)}"}}"""
-      updates.refresh()
-      updates.review()
-      updates.confirm()
+      submitGitUpdate()
       connect(revision = 2)
       status = """{"updateAvailable":null,"schedule":{"install":{"git":{"currentSha":"${"b".repeat(40)}"}}}}"""
       updates.refresh()
       assertNull(updates.attempt)
       assertFalse(updates.retryVerification)
       assertTrue(updates.message.orEmpty().contains("Could not verify"))
+    }
+
+  @Test
+  fun plainStatusCanVerifyGitCommitOrResolveMismatchEvenWhenVersionMatches() =
+    runTest {
+      for (matches in listOf(true, false)) {
+        submitGitUpdate()
+        reconnectWithoutCheckout()
+        val installed = if (matches) sha else "b".repeat(40)
+        status = """{"updateAvailable":null,"schedule":{"install":{"git":{"currentSha":"$installed"}}}}"""
+        updates.refresh()
+        assertNull(updates.attempt)
+        assertFalse(updates.retryVerification)
+        assertTrue(updates.message.orEmpty().contains(if (matches) "Verified" else "Could not verify"))
+      }
+    }
+
+  @Test
+  fun timedOutGitUpdateWithoutDisconnectCanBeReviewedAgainAfterIdleStatus() =
+    runTest {
+      admission = null
+      val pending = submitGitUpdate()
+      assertNull(pending.runId)
+      assertTrue(updates.message.orEmpty().contains("interrupted"))
+      updates.refresh()
+      assertNull(updates.attempt)
+      assertFalse(updates.retryVerification)
+      assertTrue(updates.message.orEmpty().contains("No matching update is running"))
+      updates.review()
+      assertEquals(sha, updates.confirmation?.sha)
+      assertEquals(1, sent.count { it.first == "update.run" })
+    }
+
+  @Test
+  fun matchingGitSuccessStillWaitsForReconnect() =
+    runTest {
+      val pending = submitGitUpdate()
+      status = """{"updateAvailable":null,"lastRun":{"runId":"${pending.runId}","status":"succeeded"}}"""
+      updates.refresh()
+      assertEquals(pending, updates.attempt)
+      assertTrue(updates.message.orEmpty().contains("Waiting for restart"))
     }
 
   @Test
