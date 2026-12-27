@@ -199,6 +199,7 @@ import java.util.Locale
 internal fun SettingsDetailScreen(
   viewModel: MainViewModel,
   route: SettingsRoute,
+  onOpenUpdates: () -> Unit = {},
   onBack: () -> Unit,
 ) {
   when (route) {
@@ -221,7 +222,7 @@ internal fun SettingsDetailScreen(
     SettingsRoute.Gateway -> GatewaySettingsScreen(viewModel = viewModel, onBack = onBack)
     SettingsRoute.Appearance -> AppearanceSettingsScreen(viewModel = viewModel, onBack = onBack)
     SettingsRoute.Health -> HealthLogsSettingsScreen(viewModel = viewModel, onBack = onBack)
-    SettingsRoute.About -> AboutSettingsScreen(viewModel = viewModel, onBack = onBack)
+    SettingsRoute.About -> AboutSettingsScreen(viewModel = viewModel, onBack = onBack, onOpenUpdates = onOpenUpdates)
     SettingsRoute.Licenses -> LicensesSettingsScreen(onBack = onBack)
   }
 }
@@ -2488,6 +2489,7 @@ private val LocationMode.displayLabel: String
 
 @Composable
 private fun AboutSettingsScreen(
+  onOpenUpdates: () -> Unit,
   viewModel: MainViewModel,
   onBack: () -> Unit,
 ) {
@@ -2518,13 +2520,13 @@ private fun AboutSettingsScreen(
     ClawGroupedCard {
       AboutStatusRow(title = nativeString("Gateway"), value = serverName?.takeIf { it.isNotBlank() } ?: nativeString("Home Gateway"), healthy = isConnected)
       AboutStatusRow(title = nativeString("Runtime"), value = currentGatewayVersion ?: nativeString("Waiting"), healthy = currentGatewayVersion != null)
-      AboutStatusRow(
-        title = nativeString("Update"),
-        value = latestVersion?.let { nativeString("v\$it available", it) } ?: nativeString("Up to date"),
-        healthy = latestVersion == null,
+      ClawGroupedRow(
+        title = nativeString("Gateway software updates"),
+        subtitle = latestVersion?.let { nativeString("v\$it available", it) } ?: nativeString("View update status"),
+        onClick = onOpenUpdates,
+        trailing = { ClawIcon(ClawIcons.ChevronRight, contentDescription = null) },
       )
     }
-    SettingsMessagePanel(text = aboutUpdateText(latestVersion = latestVersion))
     AboutLinksPanel()
     Text(
       text = nativeString("© 2026 OpenClaw Foundation — MIT License."),
@@ -2685,13 +2687,6 @@ private fun AboutStatusRow(
     trailing = { ClawStatusPill(text = if (healthy) "OK" else nativeString("Check"), status = if (healthy) ClawStatus.Success else ClawStatus.Warning) },
   )
 }
-
-private fun aboutUpdateText(latestVersion: String?): String =
-  if (latestVersion == null) {
-    nativeString("OpenClaw turns this phone into a clean mobile command surface for threads, voice, providers, and Gateway.")
-  } else {
-    nativeString("A Gateway update is available. Run the update from the Web UI or CLI when you are ready.")
-  }
 
 @Composable
 internal fun SettingsMessagePanel(

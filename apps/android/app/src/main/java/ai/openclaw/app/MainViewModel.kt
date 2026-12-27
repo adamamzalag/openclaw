@@ -88,6 +88,7 @@ import ai.openclaw.app.ui.chat.toCheckpointValues
 import ai.openclaw.app.ui.chat.toOutgoingAttachment
 import ai.openclaw.app.ui.chat.toPendingAttachments
 import ai.openclaw.app.ui.gatewayProxyAccountLockedMessage
+import ai.openclaw.app.ui.ops.UpdateWatch
 import ai.openclaw.app.ui.sessions.SessionViewOptions
 import ai.openclaw.app.voice.AndroidAudioInputSession
 import ai.openclaw.app.voice.AudioInputDeviceOption
@@ -785,6 +786,7 @@ class MainViewModel internal constructor(
   internal val gatewayConnectionHandoff: StateFlow<GatewayConnectionHandoff> =
     runtimeState(initial = GatewayConnectionHandoff()) { it.gatewayConnectionHandoff }
   val pairedGateways: StateFlow<List<GatewayRegistryEntry>> = prefs.gatewayRegistry.entries
+  internal val updateWatch = UpdateWatch()
   private val pendingTalkSetupMessageMutable = MutableStateFlow<NativeText?>(null)
   val pendingTalkSetupMessage: StateFlow<NativeText?> = pendingTalkSetupMessageMutable
   val activeGatewayStableId: StateFlow<String?> = prefs.gatewayRegistry.activeStableId
@@ -792,7 +794,10 @@ class MainViewModel internal constructor(
 
   init {
     viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-      activeGatewayStableId.drop(1).collect { pendingTalkSetupMessageMutable.value = null }
+      activeGatewayStableId.drop(1).collect {
+        updateWatch.retain(it)
+        pendingTalkSetupMessageMutable.value = null
+      }
     }
   }
 
@@ -862,6 +867,12 @@ class MainViewModel internal constructor(
   val chatSessionKey: StateFlow<String> = runtimeState(initial = "main") { it.chat.sessionKey }
   internal val chatPermissionSettingsAvailable: StateFlow<Boolean> = runtimeState(initial = false) { it.chatPermissionSettingsAvailable }
   internal val chatSelectionGeneration: StateFlow<Long> = runtimeState(initial = 0L) { it.chat.selectionGeneration }
+
+  internal fun gatewayOps(
+    gatewayId: String,
+    revision: Long,
+  ) = runtimeRef.value?.gatewayOps(gatewayId, revision)
+
   internal val gatewayCatalogRevision: StateFlow<Long> = runtimeState(initial = 0L) { it.gatewayCatalogRevision }
 
   internal fun prepareFullMessageRead(

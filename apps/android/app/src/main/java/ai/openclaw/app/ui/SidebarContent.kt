@@ -174,15 +174,24 @@ internal enum class SidebarDestination(
   Usage(stableId = "usage", settingsRoute = SettingsRoute.Usage),
   Terminal(stableId = "terminal", settingsRoute = SettingsRoute.Terminal),
   Desktop(stableId = "desktop", settingsRoute = SettingsRoute.Desktop),
+  Updates(stableId = "updates", tab = Tab.GatewayUpdates, icon = ClawIcons.ArrowDown),
+  Busyness(stableId = "system-busyness", tab = Tab.SystemBusyness, icon = ClawIcons.Health),
 }
 
 internal fun SidebarDestination.localizedLabel(): String =
   when (this) {
+    SidebarDestination.Updates -> nativeString("Updates")
+    SidebarDestination.Busyness -> nativeString("System busyness")
     SidebarDestination.Work -> nativeString("Overview")
     SidebarDestination.Home -> nativeString("Home")
     SidebarDestination.Threads -> nativeString("Threads")
     else -> checkNotNull(settingsRoute).title.resolveNativeText()
   }
+
+internal fun sidebarMorePages(
+  ordered: List<SidebarDestination>,
+  visible: List<SidebarDestination>,
+): List<SidebarDestination> = (ordered - visible.toSet()) + listOf(SidebarDestination.Updates, SidebarDestination.Busyness)
 
 internal fun orderedSidebarDestinations(pageIds: List<String>): List<SidebarDestination> {
   val byId = SidebarDestination.entries.associateBy(SidebarDestination::stableId)
@@ -1087,7 +1096,7 @@ internal fun OpenClawSidebar(
               )
             }
           }
-          val morePages = orderedPages - visiblePages.toSet()
+          val morePages = sidebarMorePages(orderedPages, visiblePages)
           SidebarMorePagesRow(
             expanded = morePagesExpanded,
             selected = !morePagesExpanded && activeDestination in morePages,

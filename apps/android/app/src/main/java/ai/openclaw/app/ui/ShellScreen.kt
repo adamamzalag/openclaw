@@ -48,6 +48,8 @@ import ai.openclaw.app.ui.design.rememberClawMotionSpec
 import ai.openclaw.app.ui.design.sessionRowNeedsDivider
 import ai.openclaw.app.ui.design.surfaceElevation
 import ai.openclaw.app.ui.design.tabularNumerals
+import ai.openclaw.app.ui.ops.GatewayUpdatesScreen
+import ai.openclaw.app.ui.ops.SystemBusynessScreen
 import ai.openclaw.app.ui.sessions.SessionTreeEntry
 import ai.openclaw.app.ui.talk.TalkHost
 import ai.openclaw.app.ui.talk.TalkReturnPill
@@ -127,6 +129,8 @@ internal enum class Tab {
   ProvidersModels,
   Files,
   Dashboard,
+  GatewayUpdates,
+  SystemBusyness,
 }
 
 private const val overviewRecentSessionLimit = 50
@@ -454,6 +458,14 @@ fun ShellScreen(
                     )
                   }
 
+                  Tab.GatewayUpdates -> {
+                    GatewayUpdatesScreen(viewModel, nav::back)
+                  }
+
+                  Tab.SystemBusyness -> {
+                    SystemBusynessScreen(viewModel, nav::back)
+                  }
+
                   Tab.Settings -> {
                     SettingsShellScreen(
                       viewModel = viewModel,
@@ -461,6 +473,7 @@ fun ShellScreen(
                       showSidebarButton = !permanentSidebar,
                       onOpenSidebar = openSidebar,
                       onRouteChange = nav::openSettingsRouteFromHome,
+                      onOpenUpdates = { nav.openDetailTab(Tab.GatewayUpdates) },
                       onBack = nav::back,
                       onOpenCommand = { commandOpen = true },
                     )
@@ -1134,13 +1147,14 @@ private fun SettingsShellScreen(
   showSidebarButton: Boolean,
   onOpenSidebar: () -> Unit,
   onRouteChange: (SettingsRoute) -> Unit,
+  onOpenUpdates: () -> Unit,
   onBack: () -> Unit,
   onOpenCommand: () -> Unit,
 ) {
   // Detail destinations own their own refreshes; opening an operational page must
   // not start all of the Settings Home subscriptions and requests.
   if (route != SettingsRoute.Home) {
-    SettingsDetailScreen(viewModel = viewModel, route = route, onBack = onBack)
+    SettingsDetailScreen(viewModel = viewModel, route = route, onBack = onBack, onOpenUpdates = onOpenUpdates)
     return
   }
   val displayName by viewModel.displayName.collectAsState()

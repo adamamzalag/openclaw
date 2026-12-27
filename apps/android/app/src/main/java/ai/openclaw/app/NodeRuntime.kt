@@ -119,6 +119,7 @@ import ai.openclaw.app.node.resolveGatewayThemeMode
 import ai.openclaw.app.node.resolveProfileAccentArgb
 import ai.openclaw.app.systemagent.SystemAgentChatController
 import ai.openclaw.app.systemagent.SystemAgentGatewayAccess
+import ai.openclaw.app.ui.ops.OpsConnection
 import ai.openclaw.app.voice.AndroidOnDeviceVoiceWakeRecognizer
 import ai.openclaw.app.voice.GatewayTranscriptionSession
 import ai.openclaw.app.voice.MicCaptureManager
@@ -2960,6 +2961,17 @@ class NodeRuntime internal constructor(
     val methods = captureGatewayMethods()
     operatorAgentBootstrapJob?.cancel()
     operatorAgentBootstrapJob = scope.launch { refreshAgentsFromGateway(gatewayScope, methods) }
+  }
+
+  internal fun gatewayOps(
+    gatewayId: String,
+    revision: Long,
+  ): OpsConnection? {
+    val owner = captureGatewayDataScope()?.takeIf { it.stableId == gatewayId } ?: return null
+    val lease = operatorSession.captureRequestLease(gatewayId) ?: return null
+    return OpsConnection(lease, revision, _gatewayVersion.value, _operatorRoleAllowsAdmin.value, { _gatewayUpdateAvailable.value }) {
+      operatorConnected && gatewayMethodsEpoch.value == revision && activeGatewayStableId.value == gatewayId && isGatewayDataScopeCurrent(owner)
+    }.takeIf { it.current }
   }
 
   internal fun supportsCronAdd(revision: Long): Boolean = gatewayMethodsEpoch.value == revision && gatewayAdvertisesMethod("cron.add") == true
