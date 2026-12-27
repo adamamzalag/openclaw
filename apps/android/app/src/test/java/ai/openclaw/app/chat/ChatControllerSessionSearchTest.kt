@@ -18,6 +18,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -56,6 +57,55 @@ class ChatControllerSessionSearchTest {
       ?.let { json.parseToJsonElement(it).jsonObject[field] }
       ?.jsonPrimitive
       ?.content
+
+  @Test
+  fun sessionMetadataAndOptInPreviewUseGatewayFields() =
+    runTest {
+      var preview = false
+      val gateway = ScriptedGateway(json)
+      gateway.respond("sessions.list") { params ->
+        assertEquals(if (preview) "true" else null, paramField(params, "includeLastMessage"))
+        """{"sessions":[{"key":"agent:main:chat","projectId":"mobile","owner":{"actor":{"type":"human","identity":{"id":"person-1"},"label":"Lee"}},"lastMessagePreview":"Reply"}]}"""
+      }
+      val controller =
+        ChatController(
+          scope = this,
+          commandOutbox = createChatCommandOutbox(),
+          cacheScope = { ChatCacheScope("gateway-test", 1L) },
+          json = json,
+          requestGateway = gateway::request,
+          sessionPreviewsEnabled = { preview },
+        )
+      val first = requireNotNull(controller.fetchSessionPage(search = null, archived = false)).entries.single()
+      assertEquals("mobile", first.projectId)
+      assertEquals("person-1", first.personId)
+      assertEquals("Lee", first.personLabel)
+      preview = true
+      val second = requireNotNull(controller.fetchSessionPage(search = null, archived = false)).entries.single()
+      assertEquals("Reply", second.lastMessagePreview)
+    }
+
+  @Test
+  fun projectPathsUseTheSameExecutionContextAsWeb() =
+    runTest {
+      val gateway = ScriptedGateway(json)
+      gateway.respond("sessions.list") {
+        """
+        {"sessions":[
+          {"key":"device","deviceFolder":{"path":"/device/Notes"},"repository":{"url":"other"}},
+          {"key":"repo","repository":{"url":"https://example.com/team/Mobile.git"},"worktree":{"repoRoot":"/other"},"projectId":"workspace:main"},
+          {"key":"tree","worktree":{"repoRoot":"/src/Core"},"spawnedCwd":"/src/feature"},
+          {"key":"workspace","spawnedWorkspaceDir":"/work/Docs","spawnedCwd":"/other"},
+          {"key":"cwd","spawnedCwd":"/work/Web"},
+          {"key":"remote","execNode":"remote","execCwd":"/remote/Api","worktree":{"repoRoot":"/local"}},
+          {"key":"fallback","execNode":"remote","spawnedWorkspaceDir":"/local","projectId":"workspace:main"}
+        ]}
+        """.trimIndent()
+      }
+      val rows = requireNotNull(newController(gateway).fetchSessionList(search = null, archived = false))
+      assertEquals(listOf("/device/Notes", "https://example.com/team/Mobile", "/src/Core", "/work/Docs", "/work/Web", "/remote/Api", null), rows.map { it.projectPath })
+      assertEquals("workspace:main", rows.last().projectId)
+    }
 
   @Test
   fun filterSessionEntriesMatchesDisplayNameLabelCategoryKeyAndLocalTitle() {
@@ -216,6 +266,30 @@ class ChatControllerSessionSearchTest {
       assertEquals(listOf("200", "200", "400", "200", "200"), calls.map { paramField(it, "limit") })
       assertTrue(calls.all { paramField(it, "search") == "trip" && paramField(it, "archived") == "true" && paramField(it, "agentId") == "main" })
       assertEquals(activeRows, controller.sessions.value)
+    }
+
+  @Test
+  fun truncatedRosterWithoutACursorStaysPartialUntilARetrySucceeds() =
+    runTest {
+      val gateway = ScriptedGateway(json)
+      var partial = true
+      gateway.respond("sessions.list") {
+        if (partial) {
+          """{"sessions":[{"key":"first"}],"hasMore":true,"nextOffset":0}"""
+        } else {
+          """{"sessions":[{"key":"first"},{"key":"second"}],"hasMore":false}"""
+        }
+      }
+      val controller = newController(gateway)
+      controller.refreshSessions()
+      advanceUntilIdle()
+      assertTrue(controller.sessionRosterHasMore.value)
+      assertTrue(controller.sessionRosterLoadFailed.value)
+      partial = false
+      assertTrue(controller.loadMoreSessions())
+      assertFalse(controller.sessionRosterHasMore.value)
+      assertFalse(controller.sessionRosterLoadFailed.value)
+      assertEquals(listOf("first", "second"), controller.sessions.value.map { it.key })
     }
 
   @Test

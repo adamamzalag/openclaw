@@ -512,17 +512,7 @@ internal fun ChatScreen(
   val modelSelectionLocked = activeSession?.modelSelectionLocked == true
   val permissionModePending = activeSession?.permissionModePending == true
   val sessionSettingsPending = sessionKey in pendingSessionSettingsKeys
-  val fastModeRequestSupported =
-    fastModeRequestSupportedForSelection(
-      selectedModelRef = selectedModelRef,
-      sessionModelProvider = activeSession?.modelProvider,
-      catalog = modelCatalog,
-    )
-  val fastModeSupported =
-    fastModeSupportedForSelection(
-      requestSupported = fastModeRequestSupported,
-      hasConfiguredFastModeOverride = activeSession?.fastMode != null,
-    )
+  val fastModeCapability = fastModeCapabilityForSelection(selectedModelRef, activeSession?.modelProvider, modelCatalog)
   val gatewayAddress = gatewayDiagnosticsEndpoint(remoteAddress = remoteAddress, manualHost = manualHost, manualPort = manualPort, manualTls = manualTls)
   val gatewayProblemMessage = gatewayConnectionDisplay.problem?.message?.takeIf { it.isNotBlank() }
   val offlineStatus = gatewayConnectionStatusForDisplay(gatewayProblemMessage ?: gatewayConnectionDisplay.statusText)
@@ -703,13 +693,6 @@ internal fun ChatScreen(
       isActiveSessionChoice(it.key, viewModel.chatSessionKey.value, viewModel.mainSessionKey.value)
     }
 
-  fun currentFastModeRequestSupported() =
-    fastModeRequestSupportedForSelection(
-      selectedModelRef = viewModel.chatSelectedModelRef.value,
-      sessionModelProvider = currentEffortSession()?.modelProvider,
-      catalog = viewModel.chatModelCatalog.value,
-    )
-
   fun canChangeThinking() =
     operatorScopesAllowWrite(viewModel.operatorScopes.value) &&
       chatThinkingSupported(
@@ -717,13 +700,11 @@ internal fun ChatScreen(
         fallbackSupported = thinkingSupportedForSelection(viewModel.chatSelectedModelRef.value, viewModel.chatModelCatalog.value),
       )
 
-  fun canChangeFastMode(expected: ChatComposerOwner) =
-    chatFastModeControlEnabled(
-      supported =
-        fastModeSupportedForSelection(
-          requestSupported = currentFastModeRequestSupported(),
-          hasConfiguredFastModeOverride = currentEffortSession()?.fastMode != null,
-        ),
+  fun currentFastModeControl(expected: ChatComposerOwner): ChatFastModeControl {
+    val session = currentEffortSession()
+    return chatFastModeControl(
+      capability = fastModeCapabilityForSelection(viewModel.chatSelectedModelRef.value, session?.modelProvider, viewModel.chatModelCatalog.value),
+      hasOverride = session?.fastMode != null,
       writeAuthorized = operatorScopesAllowWrite(viewModel.operatorScopes.value),
       connected = viewModel.gatewayConnectionDisplay.value.isConnected,
       gatewayAvailable = viewModel.chatHealthOk.value,
@@ -733,6 +714,7 @@ internal fun ChatScreen(
       streaming = viewModel.chatStreamingAssistant.value?.text != null,
       settingsMutationPending = viewModel.chatSessionKey.value in viewModel.chatPendingSessionSettingsKeys.value,
     )
+  }
 
   val chatSelection = ChatSelection(composerOwner, selectionGeneration)
   val sheetFocus = remember { ChatSheetFocus() }
@@ -756,7 +738,8 @@ internal fun ChatScreen(
     if (modelPicker.visible !== previous) modelPickerPage = page
   }
 
-  val effortPicker = rememberChatPicker(viewModel, chatSelection) { expected -> canChangeThinking() || canChangeFastMode(expected) }
+  // Readers can inspect disabled settings. Every mutation separately rechecks write access.
+  val effortPicker = rememberChatPicker(viewModel, chatSelection) { operatorScopesAllowRead(viewModel.operatorScopes.value) }
   var effortPreview by remember(
     effortPicker.visible,
     composerOwner,
@@ -1487,9 +1470,10 @@ internal fun ChatScreen(
       }
     }
   }
-  val fastModeEnabled =
-    chatFastModeControlEnabled(
-      supported = fastModeSupported,
+  val fastModeControl =
+    chatFastModeControl(
+      capability = fastModeCapability,
+      hasOverride = activeSession?.fastMode != null,
       writeAuthorized = canWriteSessionSettings,
       connected = gatewayConnectionDisplay.isConnected,
       gatewayAvailable = healthOk,
@@ -1651,9 +1635,8 @@ internal fun ChatScreen(
       thinkingLevel = effortPreview ?: thinkingLevel,
       thinkingOptions = thinkingLevelSelection.options,
       thinkingSupported = thinkingSupported,
-      thinkingLevelEnabled = canWriteSessionSettings,
+      effortPickerEnabled = operatorScopesAllowRead(operatorScopes) && (thinkingSupported || fastModeCapability == true || activeSession?.fastMode != null),
       fastMode = fastMode,
-      fastModeEnabled = fastModeEnabled,
       selectedModelLabel = selectedModelLabel,
       selectedModelProvider = selectedCatalogModel?.provider?.takeUnless { modelSelectionLocked },
       modelPickerEnabled = gatewayConnectionDisplay.isConnected && canWriteSessionSettings,
@@ -1867,7 +1850,7 @@ internal fun ChatScreen(
         thinkingSupported = thinkingSupported,
         thinkingLevelEnabled = canWriteSessionSettings,
         fastMode = fastMode,
-        fastModeEnabled = canChangeFastMode(opening.composerOwner),
+        fastModeControl = fastModeControl,
         onPreviewChange = { level ->
           if (level == null || (selectionIsCurrent() && effortPicker.admit(opening) && canChangeThinking())) {
             effortPreview = level
@@ -1879,11 +1862,12 @@ internal fun ChatScreen(
           }
         },
         onFastModeChange = { enabled ->
-          if (selectionIsCurrent() && effortPicker.admit(opening) && canChangeFastMode(opening.composerOwner)) {
+          // A stale switch must not clear an override, nor a stale reset send a new setting.
+          if (selectionIsCurrent() && effortPicker.admit(opening) && fastModeControl.enabled && currentFastModeControl(opening.composerOwner) == fastModeControl) {
             viewModel.setChatSessionFastMode(
               sessionKey = opening.sessionKey,
               enabled = enabled,
-              clearOverride = !currentFastModeRequestSupported(),
+              clearOverride = fastModeControl.clearsOverride,
             )
           }
         },
@@ -3829,9 +3813,8 @@ private fun ChatComposer(
   thinkingLevel: String,
   thinkingOptions: List<ChatThinkingLevelOption>,
   thinkingSupported: Boolean,
-  thinkingLevelEnabled: Boolean,
+  effortPickerEnabled: Boolean,
   fastMode: Boolean,
-  fastModeEnabled: Boolean,
   selectedModelLabel: String,
   selectedModelProvider: String?,
   modelPickerEnabled: Boolean,
@@ -4006,9 +3989,8 @@ private fun ChatComposer(
             options = thinkingOptions,
             selectedId = thinkingLevel,
             thinkingSupported = thinkingSupported,
-            thinkingLevelEnabled = thinkingLevelEnabled,
+            enabled = effortPickerEnabled,
             fastMode = fastMode,
-            fastModeEnabled = fastModeEnabled,
             onOpen = onOpenEffortPicker,
           )
         }
@@ -4295,12 +4277,10 @@ private fun ChatThinkingLevelPicker(
   options: List<ChatThinkingLevelOption>,
   selectedId: String,
   thinkingSupported: Boolean,
-  thinkingLevelEnabled: Boolean,
+  enabled: Boolean,
   fastMode: Boolean,
-  fastModeEnabled: Boolean,
   onOpen: () -> Unit,
 ) {
-  val enabled = (thinkingSupported && thinkingLevelEnabled) || fastModeEnabled
   val languageTag = currentAppLanguage().languageTag
   val position = resolveChatEffortPosition(selectedId, options)
   val description = nativeString("Thinking")
@@ -4965,27 +4945,6 @@ internal fun chatThinkingSupported(
   } else {
     fallbackSupported
   }
-
-internal fun chatFastModeControlEnabled(
-  supported: Boolean,
-  writeAuthorized: Boolean,
-  connected: Boolean,
-  gatewayAvailable: Boolean,
-  loading: Boolean,
-  sending: Boolean,
-  activeRun: Boolean,
-  streaming: Boolean,
-  settingsMutationPending: Boolean,
-): Boolean =
-  supported &&
-    writeAuthorized &&
-    connected &&
-    gatewayAvailable &&
-    !loading &&
-    !sending &&
-    !activeRun &&
-    !streaming &&
-    !settingsMutationPending
 
 /** Toolbar-sized level name; Gateway-provided labels stay as authored. */
 internal fun chatThinkingShortLabel(

@@ -195,18 +195,13 @@ internal fun SessionsScreen(
   var deleteSessionTarget by
     rememberSaveable(stateSaver = SessionActionTargetSaver) { mutableStateOf<SessionActionTarget?>(null) }
   val searchState =
-    rememberSessionBrowserSearchState(
-      viewModel = viewModel,
-      sessions = sessions,
-      query = searchText,
-      archived = filter == SessionFilter.Archived,
-    )
+    rememberSessionBrowserView(viewModel, sessions, searchText, options)
   val emptyMode =
     sessionEmptyMode(
       query = searchState.query,
       loading = searchState.loading,
       unavailable = searchState.unavailable,
-      incomplete = searchState.continuation?.partial == true,
+      incomplete = searchState.partial,
     )
   val pinAccess by viewModel.personalSessionPinAccess.collectAsState()
   val personalPins = pinAccess != PersonalSessionPinAccess.Unsupported
@@ -219,6 +214,7 @@ internal fun SessionsScreen(
       nowMs = sessionStatusNowMs,
       personalPins = personalPins && options.folders,
       searchQuery = searchState.query,
+      options = options,
     )
   val windowWake by viewModel.sessionWindowWake.collectAsState()
   val nextWake = SessionSnooze.nextWake(searchState.entries, sessionStatusNowMs, windowWake)
@@ -254,6 +250,8 @@ internal fun SessionsScreen(
             entries = visibleSessions,
             knownGroups = if (showEmptyFolders) folders.names else folders.names.filter { name -> visibleSessions.any { it.category?.trim() == name } },
             groupByFolders = options.folders,
+            grouping = options.grouping,
+            hideEmpty = options.hideEmpty,
             catalogOrder = true,
             collapsedSessionKeys = collapsedSessionKeys,
             currentSessionKey = chatSessionKey,
@@ -407,7 +405,10 @@ internal fun SessionsScreen(
                 )
               }
             }
-            if (searchState.continuation?.partial == true) {
+            if (filter == SessionFilter.All && searchState.unavailable) {
+              item(key = "archive-unavailable") { ThreadListNote(nativeString("Some sessions could not be loaded.")) }
+            }
+            if (searchState.partial) {
               item(key = "session-partial-sort") { ThreadListNote(nativeString("Sorting loaded threads only")) }
             }
 
@@ -499,6 +500,7 @@ internal fun SessionsScreen(
                     onCommitHaptic = haptics::commit,
                     currentSessionKey = shown.currentSessionKey,
                     filter = filter,
+                    showPreview = options.preview,
                     nowMs = shown.nowMs,
                     attentionStatus = attentionStatus(session, shown.attention),
                     pinAccess = if (isConnected) pinAccess else PersonalSessionPinAccess.ReadOnly,
@@ -523,8 +525,8 @@ internal fun SessionsScreen(
               }
             }
 
-            searchState.continuation?.let { continuation ->
-              item(key = "session-continuation") { SessionContinuationFooter(continuation) }
+            searchState.continuations.forEach { continuation ->
+              item(key = "session-continuation-${continuation.archived}") { SessionContinuationFooter(continuation, filter == SessionFilter.All) }
             }
           }
         }
@@ -613,6 +615,7 @@ private fun SessionRow(
   showDivider: Boolean,
   currentSessionKey: String,
   filter: SessionFilter,
+  showPreview: Boolean,
   nowMs: Long,
   /** A question or approval waiting in this thread; it explains the row's place under "Needs you". */
   attentionStatus: String?,
@@ -636,7 +639,8 @@ private fun SessionRow(
       nowMs = nowMs,
       attentionStatus = attentionStatus,
       expanded = expanded,
-      showWakeTime = filter == SessionFilter.Snoozed,
+      showWakeTime = filter == SessionFilter.Snoozed || filter == SessionFilter.All,
+      showPreview = showPreview,
     )
   val indent = threadIndent * entry.depth.coerceAtMost(3)
   val canChangeArchived = !session.sessionId.isNullOrBlank()
@@ -817,6 +821,7 @@ internal fun sessionRowState(
   attentionStatus: String? = null,
   expanded: Boolean = true,
   showWakeTime: Boolean = false,
+  showPreview: Boolean = false,
 ): ClawSessionRowState {
   val session = entry.session
   // Children that are not loaded have no rows of their own, so the parent speaks for them too.
@@ -850,7 +855,7 @@ internal fun sessionRowState(
       else -> null
     }
   val containsCurrent = nativeString("Current thread").takeIf { hidden.containsCurrent }
-  val quiet = agentStatus?.note ?: containsCurrent ?: sessionSourceLabel(session.key)
+  val quiet = agentStatus?.note ?: containsCurrent ?: session.lastMessagePreview?.takeIf { showPreview } ?: sessionSourceLabel(session.key)
   return ClawSessionRowState(
     title = sessionPresentationTitle(session) { nativeString("Main thread") },
     time = if (wake != null) null else (session.lastActivityAt ?: session.updatedAtMs)?.let { relativeSessionTime(it, nowMs) } ?: nativeString("now"),
@@ -1054,11 +1059,15 @@ internal enum class SessionFilter {
   Current,
   Snoozed,
   Archived,
+  All,
   Automations,
 }
 
 @Composable
-private fun SessionContinuationFooter(continuation: SessionBrowserContinuation) {
+private fun SessionContinuationFooter(
+  continuation: SessionBrowserContinuation,
+  combined: Boolean,
+) {
   Column(
     modifier = Modifier.fillMaxWidth().padding(horizontal = ClawTheme.spacing.sm, vertical = ClawTheme.spacing.xxs),
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1066,7 +1075,7 @@ private fun SessionContinuationFooter(continuation: SessionBrowserContinuation) 
   ) {
     continuation.errorText()?.let { Text(text = it, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted) }
     ClawSecondaryButton(
-      text = continuation.actionLabel(),
+      text = continuation.actionLabel(combined),
       onClick = continuation.onLoad,
       enabled = continuation.status != SessionContinuationStatus.Loading,
     )
@@ -1083,6 +1092,7 @@ internal enum class SessionContinuationStatus {
 internal data class SessionBrowserContinuation(
   val status: SessionContinuationStatus,
   val partial: Boolean,
+  val archived: Boolean,
   val onLoad: () -> Unit,
 ) {
   fun errorText(): String? =
@@ -1092,11 +1102,15 @@ internal data class SessionBrowserContinuation(
       SessionContinuationStatus.RefreshFailed -> nativeString("Check the Gateway connection and try again.")
     }
 
-  fun actionLabel(): String =
-    when (status) {
-      SessionContinuationStatus.Ready -> nativeString("Load more sessions")
-      SessionContinuationStatus.Loading -> nativeString("Loading")
-      SessionContinuationStatus.LoadFailed, SessionContinuationStatus.RefreshFailed -> nativeString("Retry")
+  fun actionLabel(combined: Boolean): String =
+    when {
+      status == SessionContinuationStatus.Loading -> nativeString("Loading")
+      status == SessionContinuationStatus.Ready && !combined -> nativeString("Load more sessions")
+      status == SessionContinuationStatus.Ready && archived -> nativeString("Load more archived sessions")
+      status == SessionContinuationStatus.Ready -> nativeString("Load more active sessions")
+      !combined -> nativeString("Retry")
+      archived -> nativeString("Retry archived sessions")
+      else -> nativeString("Retry active sessions")
     }
 }
 
@@ -1112,8 +1126,32 @@ internal data class SessionBrowserSearchState(
   val loading: Boolean,
   /** No Gateway read has succeeded for this query, so an empty list is not an answer. */
   val unavailable: Boolean = false,
-  val continuation: SessionBrowserContinuation? = null,
-)
+  val continuations: List<SessionBrowserContinuation> = emptyList(),
+) {
+  val partial get() = continuations.any { it.partial }
+}
+
+@Composable
+internal fun rememberSessionBrowserView(
+  viewModel: MainViewModel,
+  sessions: List<ChatSessionEntry>,
+  query: String,
+  options: SessionViewOptions,
+): SessionBrowserSearchState =
+  key(options.preview) {
+    val first = rememberSessionBrowserSearchState(viewModel, sessions, query, archived = options.status == SessionFilter.Archived)
+    if (options.status != SessionFilter.All) {
+      first
+    } else {
+      val archive = rememberSessionBrowserSearchState(viewModel, sessions, query, archived = true)
+      first.copy(
+        entries = (first.entries + archive.entries.filter { it.archived == true }).distinctBy { it.key },
+        loading = first.loading || archive.loading,
+        unavailable = first.unavailable || archive.unavailable,
+        continuations = first.continuations + archive.continuations,
+      )
+    }
+  }
 
 @Composable
 internal fun rememberSessionBrowserSearchState(
@@ -1123,7 +1161,26 @@ internal fun rememberSessionBrowserSearchState(
   archived: Boolean,
 ): SessionBrowserSearchState {
   val normalizedQuery = query.trim()
-  if (normalizedQuery.isEmpty() && !archived) return SessionBrowserSearchState(normalizedQuery, sessions, false)
+  if (normalizedQuery.isEmpty() && !archived) {
+    val hasMore by viewModel.sessionRosterHasMore.collectAsState()
+    if (!hasMore) return SessionBrowserSearchState(normalizedQuery, sessions, false)
+    val loading by viewModel.sessionRosterLoadingMore.collectAsState()
+    val failed by viewModel.sessionRosterLoadFailed.collectAsState()
+    val scope = rememberCoroutineScope()
+    val continuation =
+      SessionBrowserContinuation(
+        status =
+          when {
+            loading -> SessionContinuationStatus.Loading
+            failed -> SessionContinuationStatus.LoadFailed
+            else -> SessionContinuationStatus.Ready
+          },
+        partial = true,
+        archived = false,
+        onLoad = { if (!loading) scope.launch { viewModel.loadMoreChatSessions() } },
+      )
+    return SessionBrowserSearchState(normalizedQuery, sessions, false, continuations = listOf(continuation))
+  }
   val gatewayId by viewModel.activeGatewayStableId.collectAsState()
   val ownerAgentId by viewModel.chatSessionOwnerAgentId.collectAsState()
   val connected by viewModel.isConnected.collectAsState()
@@ -1176,7 +1233,7 @@ internal fun rememberSessionBrowserSearchState(
 
     val window = accepted
     val continuation =
-      if (archived && window != null && (window.isTruncated || failed || (loading && request.userStarted))) {
+      if (window != null && (window.isTruncated || failed || (loading && request.userStarted))) {
         SessionBrowserContinuation(
           status =
             when {
@@ -1186,12 +1243,13 @@ internal fun rememberSessionBrowserSearchState(
               else -> SessionContinuationStatus.Ready
             },
           partial = window.isTruncated,
+          archived = archived,
           onLoad = { load(if (failed) request.offset else window.nextOffset) },
         )
       } else {
         null
       }
-    SessionBrowserSearchState(normalizedQuery, window?.entries.orEmpty(), loading, unavailable = !loading && window == null, continuation)
+    SessionBrowserSearchState(normalizedQuery, window?.entries.orEmpty(), loading, unavailable = !loading && window == null, continuations = listOfNotNull(continuation))
   }
 }
 
@@ -1213,14 +1271,36 @@ internal fun resolveSessionBrowserEntries(
   nowMs: Long = System.currentTimeMillis(),
   personalPins: Boolean = false,
   searchQuery: String = "",
+  options: SessionViewOptions? = null,
 ): List<ChatSessionEntry> {
   val searching = searchQuery.isNotBlank()
+  val visible =
+    if (options == null || filter == SessionFilter.Automations || filter == SessionFilter.Current) {
+      entries
+    } else {
+      entries.filter {
+        when {
+          filter == SessionFilter.Recent && it.key == currentSessionKey -> true
+          cronSessionDisplayKey.containsMatchIn(it.key.trim().lowercase()) -> options.automations
+          isAutomationSession(it) -> options.system || (searching && isActiveMemorySessionKey(it.key))
+          else -> true
+        }
+      }
+    }
   val filtered =
     when (filter) {
+      SessionFilter.All -> {
+        visible
+      }
+
       SessionFilter.Recent -> {
-        entries.filter { session ->
-          isSessionVisibleInNavigation(session, currentSessionKey, nowMs) ||
-            (searching && session.archived != true && !session.isSnoozed(nowMs) && isActiveMemorySessionKey(session.key))
+        visible.filter { session ->
+          if (options != null) {
+            !session.isSnoozed(nowMs) && (session.archived != true || session.key == currentSessionKey)
+          } else {
+            isSessionVisibleInNavigation(session, currentSessionKey, nowMs) ||
+              (searching && session.archived != true && !session.isSnoozed(nowMs) && isActiveMemorySessionKey(session.key))
+          }
         }
       }
 
@@ -1229,7 +1309,7 @@ internal fun resolveSessionBrowserEntries(
       }
 
       SessionFilter.Snoozed -> {
-        entries.filter { it.archived != true && it.isSnoozed(nowMs) }
+        visible.filter { it.archived != true && it.isSnoozed(nowMs) }
       }
 
       SessionFilter.Automations -> {
@@ -1239,7 +1319,7 @@ internal fun resolveSessionBrowserEntries(
       // Gate on the entry's own archived flag so a pre-toggle active list can
       // never render with archived-only actions while a refetch is in flight.
       SessionFilter.Archived -> {
-        entries.filter { it.archived == true }
+        visible.filter { it.archived == true }
       }
     }
   val byActivity = compareBy<ChatSessionEntry> { it.lastActivityAt ?: it.updatedAtMs ?: 0L }
@@ -1288,6 +1368,10 @@ internal fun canSnoozeSession(session: ChatSessionEntry): Boolean {
 
 private fun isAutomationSession(session: ChatSessionEntry): Boolean {
   val key = session.key.trim().lowercase()
+  if (session.classification == "github-publication" || session.createdSurface == "github-publication") return true
+  if (session.classification == "heartbeat" && !cronSessionDisplayKey.containsMatchIn(key)) {
+    return session.label.isNullOrBlank() && session.displayName.isNullOrBlank() && session.subject.isNullOrBlank()
+  }
   if (
     cronSessionDisplayKey.containsMatchIn(key) ||
     isActiveMemorySessionKey(key) ||
@@ -1527,7 +1611,7 @@ internal fun sessionEmptyMode(
 
 private fun emptySessionTitle(filter: SessionFilter): String =
   when (filter) {
-    SessionFilter.Recent -> nativeString("No threads yet")
+    SessionFilter.All, SessionFilter.Recent -> nativeString("No threads yet")
     SessionFilter.Current -> nativeString("No current thread")
     SessionFilter.Snoozed -> nativeString("No snoozed threads")
     SessionFilter.Archived -> nativeString("No archived threads")
@@ -1536,7 +1620,7 @@ private fun emptySessionTitle(filter: SessionFilter): String =
 
 private fun emptySessionBody(filter: SessionFilter): String =
   when (filter) {
-    SessionFilter.Recent -> nativeString("Start a new conversation and it will show up here.")
+    SessionFilter.All, SessionFilter.Recent -> nativeString("Start a new conversation and it will show up here.")
     SessionFilter.Current -> nativeString("Open Chat to start or resume the current thread.")
     SessionFilter.Snoozed -> nativeString("Snoozed threads will show up here.")
     SessionFilter.Archived -> nativeString("Archived threads will show up here.")

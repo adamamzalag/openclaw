@@ -557,6 +557,12 @@ data class ChatSessionEntry(
     status != null || startedAt != null || endedAt != null || runtimeMs != null || outputTokens != null,
   val goal: ChatSessionGoal? = null,
   val hasGoalMetadata: Boolean = goal != null,
+  val projectId: String? = null,
+  val projectPath: String? = null,
+  val personId: String? = null,
+  val personLabel: String? = null,
+  val lastMessagePreview: String? = null,
+  val createdSurface: String? = null,
 ) {
   val localSnoozeWakeMs: Long? get() = snoozedUntil?.let { it + snoozeClockOffsetMs }
 

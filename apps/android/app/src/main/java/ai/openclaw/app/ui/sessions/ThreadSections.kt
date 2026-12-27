@@ -105,7 +105,14 @@ internal fun buildSessionTreeSections(
   catalogOrder: Boolean = false,
   needsInput: (ChatSessionEntry) -> Boolean = { false },
   triage: ThreadTriage? = null,
+  grouping: SessionGrouping = if (groupByFolders) SessionGrouping.Category else SessionGrouping.None,
+  hideEmpty: Boolean = false,
 ): List<SessionTreeSection> {
+  if (grouping == SessionGrouping.Project || grouping == SessionGrouping.Person) {
+    return metadataSections(entries, grouping).map { section ->
+      SessionTreeSection(section.title, section.entries.map { SessionTreeEntry(it, 0, false) })
+    }
+  }
   if (entries.isEmpty() && (!groupByFolders || knownGroups.isEmpty())) return emptyList()
   val families = ThreadFamilies(entries, nested = groupByFolders)
   val visited = mutableSetOf<String>()
@@ -159,7 +166,7 @@ internal fun buildSessionTreeSections(
       catalogOrder -> catalogOrderedSections(families.roots, knownGroups)
       else -> groupSessionEntries(families.roots, knownGroups = knownGroups)
     }
-  return sections.map { section ->
+  return sections.filterNot { hideEmpty && it.entries.isEmpty() }.map { section ->
     SessionTreeSection(
       title = section.title,
       entries = section.entries.flatMap { root -> flatten(root, depth = 0) },
@@ -258,4 +265,56 @@ internal fun groupSessionEntries(
       add(SessionSection(title = nativeString("Ungrouped").takeIf { pinned.isNotEmpty() || folders.isNotEmpty() }, entries = ungrouped))
     }
   }
+}
+
+private val worktreeCheckout = Regex("""[\\/]\.claude[\\/]worktrees[\\/][^\\/]""")
+
+private fun ChatSessionEntry.projectGroup(): String? {
+  val path = projectPath?.trim()?.trimEnd('/', '\\').orEmpty()
+  val root = worktreeCheckout.find(path)?.let { path.take(it.range.first) } ?: path
+  return root.ifBlank { projectId?.trim()?.takeIf(String::isNotEmpty) }
+}
+
+private fun projectHeading(path: String): String {
+  val display = path.removePrefix("workspace:").removePrefix("project:").trimEnd('/', '\\')
+  return display.substringAfterLast('/').substringAfterLast('\\').ifBlank { path }
+}
+
+/** Metadata headings are not editable folders. A child with another owner belongs under that owner. */
+internal fun metadataSections(
+  entries: List<ChatSessionEntry>,
+  grouping: SessionGrouping,
+): List<SessionSection> {
+  val project = grouping == SessionGrouping.Project
+  val fallback = if (project) nativeString("No project") else nativeString("Unassigned")
+  val grouped = entries.groupBy { if (project) it.projectGroup() else it.personId?.trim()?.takeIf(String::isNotEmpty) }
+  val labels =
+    grouped.mapValues { (id, rows) ->
+      when {
+        id == null -> fallback
+        project -> projectHeading(id)
+        else -> rows.firstNotNullOfOrNull { it.personLabel } ?: id
+      }
+    }
+  val duplicates = labels.values.groupingBy { it }.eachCount()
+  val projectNumbers =
+    if (project) {
+      labels.keys
+        .filterNotNull()
+        .sorted()
+        .groupBy { labels.getValue(it) }
+    } else {
+      emptyMap()
+    }
+  return grouped
+    .map { (id, rows) ->
+      val label = labels.getValue(id)
+      val title =
+        when {
+          id == null || duplicates.getValue(label) == 1 -> label
+          project -> "$label · ${projectNumbers.getValue(label).indexOf(id) + 1}"
+          else -> "$label · $id"
+        }
+      SessionSection(title, rows)
+    }.sortedBy { it.title?.lowercase() }
 }

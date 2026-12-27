@@ -47,7 +47,9 @@ import ai.openclaw.app.ui.design.sessionRowNeedsDivider
 import ai.openclaw.app.ui.design.tabularNumerals
 import ai.openclaw.app.ui.sessions.SessionFilterButton
 import ai.openclaw.app.ui.sessions.SessionFolderMenu
+import ai.openclaw.app.ui.sessions.SessionGrouping
 import ai.openclaw.app.ui.sessions.SessionViewOptions
+import ai.openclaw.app.ui.sessions.metadataSections
 import ai.openclaw.app.ui.sessions.sessionFolderActions
 import ai.openclaw.app.ui.sessions.threadsNeedingYou
 import ai.openclaw.app.ui.sidebar.SIDEBAR_RECENT_FIRST_LIMIT
@@ -462,8 +464,6 @@ internal fun OpenClawSidebar(
   val folders = sessionFolderActions(viewModel, onOpenChat)
   val groupCatalog by viewModel.sessionGroupCatalog.collectAsState()
   val rosterHasMore by viewModel.sessionRosterHasMore.collectAsState()
-  val rosterLoadingMore by viewModel.sessionRosterLoadingMore.collectAsState()
-  val rosterLoadFailed by viewModel.sessionRosterLoadFailed.collectAsState()
   val questions by viewModel.chatQuestions.collectAsState()
   val approvalInbox by viewModel.execApprovalInbox.collectAsState()
   val defaultAgentId by viewModel.gatewayDefaultAgentId.collectAsState()
@@ -530,12 +530,7 @@ internal fun OpenClawSidebar(
   // Canonical debounced gateway search shared with the Sessions browser; the
   // controller falls back to filtering cached rows when the gateway is offline.
   val searchState =
-    rememberSessionBrowserSearchState(
-      viewModel = viewModel,
-      sessions = sessions,
-      query = query,
-      archived = options.status == SessionFilter.Archived,
-    )
+    rememberSessionBrowserView(viewModel, sessions, query, options)
   val searchResults =
     resolveSessionBrowserEntries(
       entries = searchState.entries,
@@ -545,11 +540,14 @@ internal fun OpenClawSidebar(
       nowMs = sessionNowMs,
       personalPins = personalPins && options.folders,
       searchQuery = searchState.query,
+      options = options,
     )
   val populatedFolders = searchResults.mapNotNullTo(mutableSetOf()) { it.category?.trim() }
   val recentPresentation =
     sidebarSessionPresentation(
       sessions = searchState.entries,
+      filtered = searchResults,
+      hideEmpty = options.hideEmpty,
       knownGroups = if (active) folders.names else folders.names.filter(populatedFolders::contains),
       excludedSessionKeys = if (active) catalogSessionKeys else emptySet(),
       status = options.status,
@@ -719,6 +717,7 @@ internal fun OpenClawSidebar(
     val attentionRows = if (nested) recentPresentation.attentionRows(session, expanded) else listOf(session)
     SidebarSessionRow(
       session = session,
+      showPreview = options.preview,
       attention = attentionFor(attentionRows.map { sidebarAttentionSessionKey(it.key, it.ownerAgentId ?: selectedAgentId ?: defaultAgentId) }),
       selected = selected,
       showDivider = sessionRowNeedsDivider(selected, if (expanded) rowSelected(children.first(), nested = true, selectedKey) else nextSelected),
@@ -1027,7 +1026,7 @@ internal fun OpenClawSidebar(
           },
         modifier = Modifier.testTag("sidebar-search-toggle"),
       )
-      SessionFilterButton(options, viewModel::setSessionViewOptions, dotRing = palette.background)
+      SessionFilterButton(options, viewModel::setSessionViewOptions, dotRing = palette.background, sidebar = true)
     }
     if (searchVisible) {
       SidebarSearchField(
@@ -1052,21 +1051,33 @@ internal fun OpenClawSidebar(
             .scrollEdgeFade(palette.background, top = false, bleed = sidebarSidePadding) { (scrollState.maxValue - scrollState.value).toFloat() }
             .verticalScroll(scrollState),
       ) {
+        if (options.modified) {
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(options.summary(), Modifier.weight(1f).padding(horizontal = 12.dp), style = ClawTheme.type.caption, color = palette.muted)
+            ClawSecondaryButton(text = nativeString("Reset filters"), onClick = {
+              query = ""
+              viewModel.setSessionViewOptions(SessionViewOptions())
+            })
+          }
+        }
+        if (options.status == SessionFilter.All && searchState.unavailable) {
+          SidebarCatalogStatus(nativeString("Some sessions could not be loaded."), palette)
+        }
+        if (searchState.partial) SidebarCatalogStatus(nativeString("Sorting loaded threads only"), palette)
         if (searchState.query.isNotEmpty()) {
           SidebarSectionTitle(nativeString("Threads"), palette)
-          if (searchResults.isEmpty()) {
+          if (searchResults.isEmpty() && !searchState.partial) {
             Text(
-              text = if (searchState.loading) nativeString("Searching threads") else nativeString("No matching threads"),
+              text =
+                when {
+                  searchState.loading -> nativeString("Searching threads")
+                  searchState.unavailable -> nativeString("Threads unavailable")
+                  else -> nativeString("No matching threads")
+                },
               style = ClawTheme.type.rowCaption.tabularNumerals(),
               color = palette.muted,
               modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
             )
-            if (options.modified && !searchState.loading) {
-              ClawSecondaryButton(text = nativeString("Reset filters"), onClick = {
-                query = ""
-                viewModel.setSessionViewOptions(SessionViewOptions())
-              })
-            }
           } else {
             // Search lists each match once, without pulling in children that did not match.
             SessionRows(section = "search", searchResults, dragSource = null, nested = false)
@@ -1137,10 +1148,10 @@ internal fun OpenClawSidebar(
             modifier = Modifier.padding(vertical = ClawTheme.spacing.xxxs).bleed(sidebarSidePadding).testTag("sidebar-pages-divider"),
             color = palette.hairline,
           )
-          if (!recentFirst) FoldersHeading()
+          if (!recentFirst && options.folders) FoldersHeading()
           if (searchResults.isEmpty() && !layoutApplies) {
-            // An unfinished archive may still hold matches; its own row below continues the search.
-            if (searchState.continuation?.partial != true) {
+            // An unfinished page may still hold matches.
+            if (!searchState.partial) {
               SidebarCatalogStatus(
                 if (searchState.loading) {
                   nativeString("Loading threads…")
@@ -1152,7 +1163,11 @@ internal fun OpenClawSidebar(
                 palette,
               )
             }
-            ClawSecondaryButton(text = nativeString("Reset filters"), onClick = { viewModel.setSessionViewOptions(SessionViewOptions()) })
+          } else if (options.grouping == SessionGrouping.Project || options.grouping == SessionGrouping.Person) {
+            metadataSections(searchResults, options.grouping).forEach { section ->
+              SidebarSectionTitle(requireNotNull(section.title), palette)
+              SessionRows(section = "metadata:${section.title}", section.entries, dragSource = null, nested = false)
+            }
           } else if (!options.folders) {
             SessionRows(section = "all", searchResults, dragSource = null, nested = false)
           } else {
@@ -1274,23 +1289,11 @@ internal fun OpenClawSidebar(
               catalogErrorText?.let { SidebarCatalogStatus(it, palette) }
             }
           }
-          if (rosterHasMore && options.status != SessionFilter.Archived) {
-            if (rosterLoadFailed) {
-              SidebarCatalogStatus(nativeString("Could not load more sessions. Try again."), palette)
-            }
-            SidebarActionRow(
-              label = nativeString(if (rosterLoadingMore) "Loading" else "Load more sessions"),
-              icon = ClawIcons.ChevronDown,
-              palette = palette,
-              onClick = { if (!rosterLoadingMore) scope.launch { viewModel.loadMoreChatSessions() } },
-            )
-          }
         }
-        // Archived chats page on their own, with or without a search.
-        searchState.continuation?.let { continuation ->
-          if (continuation.partial) SidebarCatalogStatus(nativeString("Sorting loaded threads only"), palette)
+        SidebarActionRow(nativeString("View all sessions"), ClawIcons.ChevronRight, palette, onClick = { onSelectDestination(SidebarDestination.Threads) })
+        searchState.continuations.forEach { continuation ->
           continuation.errorText()?.let { SidebarCatalogStatus(it, palette) }
-          SidebarActionRow(continuation.actionLabel(), ClawIcons.ChevronDown, palette, onClick = continuation.onLoad)
+          SidebarActionRow(continuation.actionLabel(options.status == SessionFilter.All), ClawIcons.ChevronDown, palette, onClick = continuation.onLoad)
         }
       }
     }

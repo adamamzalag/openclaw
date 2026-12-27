@@ -36,6 +36,7 @@ import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -59,6 +60,65 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+
+internal enum class ChatFastModeControl {
+  Toggle,
+  ClearUnsupportedOverride,
+  ClearUnknownOverride,
+  Unsupported,
+  Unknown,
+  ReadOnly,
+  Disconnected,
+  GatewayUnavailable,
+  Loading,
+  Running,
+  Updating,
+  ;
+
+  val clearsOverride: Boolean get() = this == ClearUnsupportedOverride || this == ClearUnknownOverride
+  val enabled: Boolean get() = this == Toggle || clearsOverride
+
+  val reason: String?
+    get() =
+      when (this) {
+        Toggle -> null
+        ClearUnsupportedOverride -> nativeString("Fast mode is unavailable here. You can remove the saved setting.")
+        Unsupported -> nativeString("Not supported by this model or runtime.")
+        ClearUnknownOverride, Unknown -> nativeString("The gateway hasn’t confirmed Fast mode support.")
+        ReadOnly -> nativeString("You have read-only access.")
+        Disconnected -> nativeString("Reconnect to the gateway to change Fast mode.")
+        GatewayUnavailable -> nativeString("Waiting for the gateway to be ready.")
+        Loading -> nativeString("Waiting for the chat to load.")
+        Running -> nativeString("Wait for the current response to finish.")
+        Updating -> nativeString("Updating chat settings…")
+      }
+}
+
+internal fun chatFastModeControl(
+  capability: Boolean?,
+  hasOverride: Boolean,
+  writeAuthorized: Boolean,
+  connected: Boolean,
+  gatewayAvailable: Boolean,
+  loading: Boolean,
+  sending: Boolean,
+  activeRun: Boolean,
+  streaming: Boolean,
+  settingsMutationPending: Boolean,
+): ChatFastModeControl =
+  when {
+    !connected -> ChatFastModeControl.Disconnected
+    !writeAuthorized -> ChatFastModeControl.ReadOnly
+    !gatewayAvailable -> ChatFastModeControl.GatewayUnavailable
+    loading -> ChatFastModeControl.Loading
+    settingsMutationPending -> ChatFastModeControl.Updating
+    sending || activeRun || streaming -> ChatFastModeControl.Running
+    capability == true -> ChatFastModeControl.Toggle
+    hasOverride && capability == false -> ChatFastModeControl.ClearUnsupportedOverride
+    hasOverride -> ChatFastModeControl.ClearUnknownOverride
+    capability == false -> ChatFastModeControl.Unsupported
+    else -> ChatFastModeControl.Unknown
+  }
 
 private val ChatEffortThumbSize = 28.dp
 
@@ -298,7 +358,7 @@ internal fun ChatEffortSheet(
   thinkingSupported: Boolean,
   thinkingLevelEnabled: Boolean,
   fastMode: Boolean,
-  fastModeEnabled: Boolean,
+  fastModeControl: ChatFastModeControl,
   onPreviewChange: (String?) -> Unit,
   onSelect: (String) -> Unit,
   onFastModeChange: (Boolean) -> Unit,
@@ -337,19 +397,34 @@ internal fun ChatEffortSheet(
         ClawIcon(ChatIcons.Zap, contentDescription = null, tint = ClawTheme.colors.text, size = 20.dp)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text(nativeString("Fast mode"), style = ClawTheme.type.body.copy(fontWeight = FontWeight.Medium))
-          Text(
-            nativeString("Faster responses, higher usage of limits."),
-            style = ClawTheme.type.caption,
-            color = ClawTheme.colors.textMuted,
+          fastModeControl.reason?.let { reason ->
+            Text(reason, style = ClawTheme.type.caption, color = ClawTheme.colors.text)
+          }
+          if (fastModeControl.clearsOverride) {
+            TextButton(onClick = { if (admitAction()) onFastModeChange(false) }) {
+              Text(nativeString("Clear override"))
+            }
+          } else {
+            Text(
+              nativeString("Faster responses, higher usage of limits."),
+              style = ClawTheme.type.caption,
+              color = ClawTheme.colors.textMuted,
+            )
+          }
+        }
+        if (!fastModeControl.clearsOverride) {
+          Switch(
+            colors = clawSwitchColors(),
+            checked = fastMode,
+            onCheckedChange = { if (admitAction()) onFastModeChange(it) },
+            enabled = fastModeControl.enabled,
+            modifier =
+              Modifier.semantics {
+                contentDescription = nativeString("Fast mode")
+                fastModeControl.reason?.let { stateDescription = it }
+              },
           )
         }
-        Switch(
-          colors = clawSwitchColors(),
-          checked = fastMode,
-          onCheckedChange = { if (admitAction()) onFastModeChange(it) },
-          enabled = fastModeEnabled,
-          modifier = Modifier.semantics { contentDescription = nativeString("Fast mode") },
-        )
       }
     }
   }

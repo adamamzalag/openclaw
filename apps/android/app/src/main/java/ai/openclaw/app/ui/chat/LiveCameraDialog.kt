@@ -252,6 +252,7 @@ internal fun LiveCameraDialog(
   }
   AppDialog(
     onDismissRequest = finishCall,
+    syncSystemBars = false,
     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
   ) {
     val callView = LocalView.current

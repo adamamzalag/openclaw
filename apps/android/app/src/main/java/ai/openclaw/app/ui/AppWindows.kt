@@ -42,9 +42,16 @@ private fun windowContent(
 internal fun AppDialog(
   onDismissRequest: () -> Unit,
   properties: DialogProperties = DialogProperties(),
+  syncSystemBars: Boolean = true,
   content: @Composable () -> Unit,
 ) {
-  PlatformDialog(onDismissRequest, properties, windowContent(LocalDensity.current, content))
+  val density = LocalDensity.current
+  PlatformDialog(onDismissRequest, properties) {
+    if (syncSystemBars) {
+      OpenClawSystemBarAppearance(lightAppearance = !LocalResolvedAppearanceIsDark.current, modal = true)
+    }
+    CompositionLocalProvider(LocalDensity provides density, content = content)
+  }
 }
 
 @Composable
@@ -73,7 +80,10 @@ internal fun AppAlertDialog(
   val density = LocalDensity.current
   PlatformAlertDialog(
     onDismissRequest = onDismissRequest,
-    confirmButton = windowContent(density, confirmButton),
+    confirmButton = {
+      OpenClawSystemBarAppearance(lightAppearance = !LocalResolvedAppearanceIsDark.current, modal = true)
+      CompositionLocalProvider(LocalDensity provides density, content = confirmButton)
+    },
     dismissButton = dismissButton?.let { windowContent(density, it) },
     title = title?.let { windowContent(density, it) },
     text = text?.let { windowContent(density, it) },
@@ -123,7 +133,7 @@ internal fun AppModalBottomSheet(
   containerColor: Color,
   contentColor: Color,
   modifier: Modifier = Modifier,
-  properties: ModalBottomSheetProperties = ModalBottomSheetProperties(),
+  properties: ModalBottomSheetProperties? = null,
   shape: Shape = BottomSheetDefaults.ExpandedShape,
   scrimColor: Color = BottomSheetDefaults.ScrimColor,
   dragHandle: (@Composable () -> Unit)? = { BottomSheetDefaults.DragHandle() },
@@ -137,11 +147,15 @@ internal fun AppModalBottomSheet(
     containerColor = containerColor,
     contentColor = contentColor,
     modifier = modifier,
-    properties = properties,
+    properties = properties ?: ModalBottomSheetProperties(),
     shape = shape,
     scrimColor = scrimColor,
     dragHandle = dragHandle,
   ) {
+    // Material may initialize the appearance just once. Leave explicit caller policies alone.
+    if (properties == null) {
+      OpenClawSystemBarAppearance(lightAppearance = !LocalResolvedAppearanceIsDark.current, modal = true)
+    }
     CompositionLocalProvider(LocalDensity provides density) { content() }
   }
 }

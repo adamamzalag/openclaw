@@ -8,12 +8,14 @@ import ai.openclaw.app.providerDisplayName
 import ai.openclaw.app.providerQualifiedRef
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
+import ai.openclaw.app.ui.design.ClawPill
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ProviderBrandIcon
 import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.sheetBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
@@ -85,12 +88,26 @@ internal fun ChatModelPickerContent(
   onToggleFavorite: (String) -> Unit,
 ) {
   var query by remember { mutableStateOf("") }
-  var expandedProviders by remember { mutableStateOf(emptySet<String>()) }
-  val defaultModel = models.firstOrNull { it.providerQualifiedRef() == defaultModelRef }
-
-  val search = remember(models) { ChatModelSearch(models) }
-  val matchingModels = remember(search, query) { search.search(query) }
-  val quickPicks = remember(models, favorites, selectedModelRef) { chatModelQuickPicks(models, favorites, selectedModelRef) }
+  val catalog = remember(models) { models.distinctBy { it.providerQualifiedRef() } }
+  val defaultModel = catalog.firstOrNull { it.providerQualifiedRef() == defaultModelRef }
+  val providers =
+    remember(catalog, defaultModelRef) {
+      catalog.map { it.provider }.distinct().sortedWith(
+        compareByDescending<String> { it == defaultModel?.provider }.thenBy { providerDisplayName(it).lowercase() }.thenBy { it },
+      )
+    }
+  var providerFilter by remember(providers) { mutableStateOf<String?>(null) }
+  var starred by remember { mutableStateOf(false) }
+  val filtering = query.isNotBlank() || providerFilter != null || starred
+  var toggledProviders by remember(query, providerFilter, starred) { mutableStateOf(emptySet<String>()) }
+  val search = remember(catalog) { ChatModelSearch(catalog) }
+  val matchingModels =
+    remember(search, query, providerFilter, starred, favorites) {
+      search.search(query).filter {
+        (providerFilter == null || it.provider == providerFilter) && (!starred || it.providerQualifiedRef() in favorites)
+      }
+    }
+  val quickPicks = remember(catalog, favorites, selectedModelRef) { chatModelQuickPicks(catalog, favorites, selectedModelRef) }
   LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 8.dp)) {
     item {
       if (modelSelectionLocked) {
@@ -127,8 +144,40 @@ internal fun ChatModelPickerContent(
     }
     if (modelSelectionLocked) return@LazyColumn
 
-    // Search already lists every match with its check and star, so these would only repeat it.
-    if (query.isBlank()) {
+    item(key = "filters") {
+      Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        ClawPill(nativeString("All"), selected = providerFilter == null && !starred) {
+          if (admit()) {
+            providerFilter = null
+            starred = false
+          }
+        }
+        if (favorites.isNotEmpty() || starred) {
+          ClawPill(nativeString("Starred"), selected = starred) { if (admit()) starred = !starred }
+        }
+        providers.forEach { provider ->
+          ClawPill(providerDisplayName(provider), selected = providerFilter == provider) {
+            if (admit()) providerFilter = provider.takeUnless { providerFilter == it }
+          }
+        }
+      }
+      TextButton(onClick = { if (admit()) onSelect(null) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        Text(nativeString("Default model"))
+        defaultModelRef?.let { ref ->
+          Text(
+            nativeString("Uses \$model", chatModelDisplayName(ref, defaultModel?.name)),
+            modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false),
+            style = ClawTheme.type.caption,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+    if (!filtering) {
       if (selectedModelRef != null) {
         item(key = "current-heading") { ChatModelPickerHeading(nativeString("Current")) }
         item(key = "current") {
@@ -141,6 +190,7 @@ internal fun ChatModelPickerContent(
               style = ClawTheme.type.body.copy(fontWeight = FontWeight.Medium),
               color = ClawTheme.colors.text,
             )
+            Text(nativeString("Not in the current catalog"), Modifier.padding(horizontal = 20.dp), style = ClawTheme.type.caption, color = ClawTheme.colors.warning)
           } else {
             ChatModelPickerRow(
               model = current,
@@ -176,12 +226,15 @@ internal fun ChatModelPickerContent(
     }
 
     // A provider whose every model is already above has nothing left to expand, so it drops out.
-    val providerModels = if (query.isBlank()) matchingModels.filterNot { it.providerQualifiedRef() in quickPicks.refs } else matchingModels
-    providerModels.groupBy { it.provider }.entries.sortedBy { if (query.isBlank() && it.key == defaultModel?.provider) 0 else 1 }.forEach { (provider, entries) ->
-      val expanded = query.isNotBlank() || provider in expandedProviders
+    val providerModels = if (!filtering) matchingModels.filterNot { it.providerQualifiedRef() in quickPicks.refs } else matchingModels
+    val grouped = providerModels.groupBy { it.provider }
+    val order = if (query.isNotBlank()) grouped.keys else providers
+    order.forEach { provider ->
+      val entries = grouped[provider] ?: return@forEach
+      val expanded = filtering != (provider in toggledProviders)
       item(key = "provider-$provider") {
         Surface(
-          onClick = { if (admit()) expandedProviders = if (expanded) expandedProviders - provider else expandedProviders + provider },
+          onClick = { if (admit()) toggledProviders = if (provider in toggledProviders) toggledProviders - provider else toggledProviders + provider },
           modifier =
             Modifier
               .fillMaxWidth()
@@ -193,14 +246,25 @@ internal fun ChatModelPickerContent(
         ) {
           Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ProviderBrandIcon(provider, size = 18.dp)
-            Text(providerDisplayName(provider), style = ClawTheme.type.label)
+            Text(providerDisplayName(provider), style = ClawTheme.type.label, modifier = Modifier.weight(1f, fill = false))
             Text(entries.size.toString(), style = ClawTheme.type.caption)
             ClawIcon(if (expanded) ChatIcons.ChevronUp else ClawIcons.ChevronDown, contentDescription = null, size = 14.dp)
           }
         }
       }
       if (expanded) {
-        itemsIndexed(entries.sortedBy { if (query.isBlank() && it.providerQualifiedRef() == defaultModelRef) 0 else 1 }, key = { _, model -> model.providerQualifiedRef() }) { _, model ->
+        val sorted =
+          if (query.isNotBlank()) {
+            entries
+          } else {
+            entries.sortedWith(
+              compareByDescending<GatewayModelSummary> { it.providerQualifiedRef() == defaultModelRef }
+                .thenBy { chatModelPickerAction(it) != ChatModelPickerAction.Select }
+                .thenBy { chatModelDisplayName(it.providerQualifiedRef(), it.name).lowercase() }
+                .thenBy { it.id },
+            )
+          }
+        itemsIndexed(sorted, key = { _, model -> model.providerQualifiedRef() }) { _, model ->
           val ref = model.providerQualifiedRef()
           val isDefault = ref == defaultModelRef
           ChatModelPickerRow(
@@ -215,13 +279,8 @@ internal fun ChatModelPickerContent(
         }
       }
     }
-    if (query.isNotBlank() && matchingModels.isEmpty()) {
+    if (filtering && matchingModels.isEmpty()) {
       item { Text(nativeString("No matching models"), modifier = Modifier.padding(12.dp), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted) }
-    }
-    item {
-      Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
-        TextButton(onClick = { if (admit()) onSelect(null) }) { Text(nativeString("Default model")) }
-      }
     }
   }
 }
@@ -250,16 +309,12 @@ private fun ChatModelPickerRow(
   val action = chatModelPickerAction(model)
   val unavailable = model.available == false
   val availabilityLabel =
-    if (!unavailable) {
-      null
-    } else {
-      when (model.unavailableReason) {
-        GatewayModelUnavailableReason.MissingAuth,
-        GatewayModelUnavailableReason.AuthFailed,
-        -> nativeString("Authentication needed")
-
-        GatewayModelUnavailableReason.Cooldown, null -> nativeString("Unavailable")
-      }
+    when {
+      model.manualSelectionAllowed == false -> nativeString("Manual selection is disabled for this model.")
+      action == ChatModelPickerAction.OpenProviders -> nativeString("Authentication needed. Tap to set up this provider.")
+      model.unavailableReason == GatewayModelUnavailableReason.Cooldown && unavailable -> nativeString("Temporarily unavailable. Try again later.")
+      unavailable -> nativeString("Unavailable from this provider.")
+      else -> null
     }
   val rowModifier =
     Modifier
@@ -288,12 +343,13 @@ private fun ChatModelPickerRow(
           if (isDefault) Text(nativeString("Default"), style = ClawTheme.type.captionSmall, color = ClawTheme.colors.textSubtle)
         }
         Text(
-          text = listOfNotNull(providerDisplayName(model.provider), model.runtimeName, availabilityLabel).joinToString(" · "),
+          text = listOfNotNull(providerDisplayName(model.provider), model.runtimeName?.takeIf { it.isNotBlank() }?.let { nativeString("Runtime: \$runtime", it) }).joinToString(" · "),
           style = ClawTheme.type.caption.copy(fontWeight = FontWeight.Normal),
-          color = if (unavailable) ClawTheme.colors.warning else ClawTheme.colors.textMuted,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
+          color = ClawTheme.colors.textMuted,
         )
+        if (availabilityLabel != null) {
+          Text(availabilityLabel, style = ClawTheme.type.caption, color = ClawTheme.colors.warning)
+        }
         if (model.supportsTools == false) {
           Text(nativeString("Chat only. This model cannot use tools."), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
         }

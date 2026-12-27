@@ -350,7 +350,7 @@ class SecurePrefs(
   private val _modelRecents = MutableStateFlow(loadStringList(chatModelRecentsKey))
   val modelRecents: StateFlow<List<String>> = _modelRecents
 
-  private val sessionViewOptionsMutable = MutableStateFlow(SessionViewOptions.decode(plainPrefs.getString("sessions.view", null)))
+  private val sessionViewOptionsMutable = MutableStateFlow(SessionViewOptions.restore(plainPrefs.getString("sessions.view", null)))
   internal val sessionViewOptions: StateFlow<SessionViewOptions> = sessionViewOptionsMutable
 
   internal fun setSessionViewOptions(options: SessionViewOptions) = sessionViewOptionsMutable.persist(options) { putString("sessions.view", options.encode()) }

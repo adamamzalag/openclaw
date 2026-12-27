@@ -229,6 +229,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -4612,6 +4613,7 @@ class ChatComposerLayoutTest {
       composeRule.runOnUiThread { fast() }
       composeRule.waitForIdle()
       assertEquals("A saved Switch callback must respect a newly active run", 0, requests.size)
+      composeRule.onNodeWithText(nativeString("Wait for the current response to finish.")).assertIsDisplayed()
       composeRule.runOnIdle {
         controllerFlow<Int>("_pendingRunCount").value = 0
         runtimeScopes().value = listOf("operator.read")
@@ -4623,6 +4625,23 @@ class ChatComposerLayoutTest {
       }
       composeRule.waitForIdle()
       assertEquals("Effort callbacks must recheck write access", 0, requests.size)
+      composeRule.onNodeWithText(nativeString("You have read-only access.")).assertIsDisplayed()
+      composeRule.onNodeWithContentDescription(nativeString("Fast mode")).assertIsNotEnabled()
+    }
+
+  @Test
+  @Config(qualifiers = "w800dp-h800dp-mdpi")
+  fun unsupportedFastModeCanOnlyClearTheSavedOverride() =
+    withEffortRequests { _, requests, _ ->
+      openEffortSheet()
+      composeRule.runOnIdle {
+        val catalog = controllerFlow<List<GatewayModelSummary>>("_modelCatalog")
+        catalog.value = catalog.value.map { it.copy(supportsFastMode = false) }
+      }
+      composeRule.onNodeWithContentDescription(nativeString("Fast mode")).assertDoesNotExist()
+      composeRule.onNodeWithText(nativeString("Clear override")).assertIsEnabled().performClick()
+      composeRule.waitUntil { requests.size == 1 }
+      assertEquals(JsonNull, requests.single().second["fastMode"])
     }
 
   @Test

@@ -17,6 +17,42 @@ class ChatEffortSheetTest {
   private val options = listOf("off", "low", "medium", "high", "xhigh").map { ChatThinkingLevelOption(it, it) }
 
   @Test
+  fun fastModeControlRequiresSupportAndAnIdleConnectedChat() {
+    fun control(
+      capability: Boolean? = true,
+      hasOverride: Boolean = false,
+      writeAuthorized: Boolean = true,
+      connected: Boolean = true,
+      gatewayAvailable: Boolean = true,
+      loading: Boolean = false,
+      sending: Boolean = false,
+      activeRun: Boolean = false,
+      streaming: Boolean = false,
+      settingsMutationPending: Boolean = false,
+    ) = chatFastModeControl(capability, hasOverride, writeAuthorized, connected, gatewayAvailable, loading, sending, activeRun, streaming, settingsMutationPending)
+
+    assertEquals(ChatFastModeControl.Toggle, control())
+    assertEquals(ChatFastModeControl.Unsupported, control(capability = false))
+    assertEquals(ChatFastModeControl.Unknown, control(capability = null))
+    val unsupported = control(capability = false, hasOverride = true)
+    val unknown = control(capability = null, hasOverride = true)
+    assertEquals("Fast mode is unavailable here. You can remove the saved setting.", unsupported.reason)
+    assertEquals("The gateway hasn’t confirmed Fast mode support.", unknown.reason)
+    assertEquals(ChatFastModeControl.ReadOnly, control(writeAuthorized = false))
+    assertEquals(ChatFastModeControl.ReadOnly, control(capability = false, hasOverride = true, writeAuthorized = false))
+    assertEquals(ChatFastModeControl.Disconnected, control(connected = false))
+    assertEquals(ChatFastModeControl.GatewayUnavailable, control(gatewayAvailable = false))
+    assertEquals(ChatFastModeControl.Loading, control(loading = true))
+    assertEquals(ChatFastModeControl.Running, control(sending = true))
+    assertEquals(ChatFastModeControl.Running, control(activeRun = true))
+    assertEquals(ChatFastModeControl.Running, control(streaming = true))
+    assertEquals(ChatFastModeControl.Updating, control(settingsMutationPending = true))
+    assertTrue(unsupported.clearsOverride)
+    assertTrue(unknown.clearsOverride)
+    assertEquals(setOf(ChatFastModeControl.Toggle, unsupported, unknown), ChatFastModeControl.entries.filter { it.enabled }.toSet())
+  }
+
+  @Test
   fun everyStopUpToTheSelectedLevelIsReached() {
     for ((index, option) in options.withIndex()) {
       val position = resolveChatEffortPosition(option.id.uppercase(), options)

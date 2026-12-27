@@ -9,11 +9,14 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -22,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -187,6 +191,49 @@ class ChatModelPickerSheetTest {
     ui.onNodeWithText("Favorites").assertDoesNotExist()
     ui.runOnIdle { selected.value = null }
     ui.onNodeWithText("Current").assertDoesNotExist()
+  }
+
+  @Test
+  fun quickFiltersComposeWithRawAndCanonicalSearchAndKeepOneRowPerRef() {
+    val named = delta.copy(provider = "openai-codex")
+    models.value = catalog + named + named
+    render()
+    for (label in listOf("All", "Starred", "OpenAI Codex")) {
+      ui
+        .onNode(hasText(label) and hasClickAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+        .assertHeightIsAtLeast(48.dp)
+        .assertWidthIsAtLeast(48.dp)
+    }
+    ui.onNode(hasText("OpenAI Codex") and hasClickAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performClick()
+    ui.onNodeWithText("Alpha").assertDoesNotExist()
+    ui.onAllNodesWithText("Delta").assertCountEquals(1)
+    val search = ui.onNode(hasContentDescription("Search models"))
+    for (query in listOf("OpenAI Codex", "openai-codex/delta")) {
+      search.performTextReplacement(query)
+      ui.onAllNodesWithText("Delta").assertCountEquals(1)
+    }
+    ui.onNodeWithText("Starred").performClick().assertIsSelected()
+    ui.onNodeWithText("No matching models").assertIsDisplayed()
+    search.performTextReplacement("")
+    ui.onNodeWithText("All").performClick()
+    ui.onNodeWithText("Starred").performClick()
+    ui.onAllNodesWithText("Alpha").assertCountEquals(1)
+    ui.onNodeWithText("Delta").assertDoesNotExist()
+  }
+
+  @Test
+  fun unavailableAndRestrictedRowsExplainDifferentActions() {
+    models.value =
+      listOf(
+        alpha.copy(manualSelectionAllowed = false),
+        beta.copy(available = false, unavailableReason = GatewayModelUnavailableReason.Cooldown),
+        gamma.copy(available = false, unavailableReason = GatewayModelUnavailableReason.AuthFailed),
+      )
+    render()
+    ui.onNodeWithText("Manual selection is disabled", substring = true).assertIsNotEnabled()
+    ui.onNodeWithText("Temporarily unavailable", substring = true).assertIsNotEnabled()
+    ui.onNodeWithText("Tap to set up", substring = true).assertIsEnabled().performClick()
+    assertEquals(listOf("sign in anthropic/gamma"), events)
   }
 
   private fun render() {

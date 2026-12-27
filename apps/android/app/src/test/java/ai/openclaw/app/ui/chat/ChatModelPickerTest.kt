@@ -3,6 +3,7 @@ package ai.openclaw.app.ui.chat
 import ai.openclaw.app.GatewayModelSummary
 import ai.openclaw.app.GatewayModelUnavailableReason
 import ai.openclaw.app.parseGatewayModels
+import ai.openclaw.app.providerDisplayName
 import ai.openclaw.app.providerQualifiedRef
 import ai.openclaw.app.selectedChatModelSendBlockingReason
 import ai.openclaw.app.selectedChatModelUnavailableReason
@@ -35,6 +36,31 @@ class ChatModelPickerTest {
     assertEquals("Llama 3 70b Instruct", chatModelDisplayName("llama-3-70b-instruct", null))
     assertEquals("Claude Opus 5.6", chatModelDisplayName("claude-opus-5-6", null))
     assertEquals("GPT 6.3", chatModelDisplayName("gpt-6-3", null))
+  }
+
+  @Test
+  fun brandCasingIsDisplayOnly() {
+    mapOf(
+      "acp" to "ACP",
+      "acp-antigravity" to "ACP Antigravity",
+      "Acp Runtime" to "ACP Runtime",
+      "deepseek" to "DeepSeek",
+      "xai" to "xAI",
+      "openclaw" to "OpenClaw",
+      "anthropic" to "Anthropic",
+      "openai" to "OpenAI",
+      "github-copilot" to "GitHub Copilot",
+      "google" to "Google",
+      "zai" to "Z.AI",
+      "minimax" to "MiniMax",
+      "ollama" to "Ollama",
+      "ollama-local" to "Ollama Local",
+      "custom-ai" to "Custom AI",
+    ).forEach { (key, label) -> assertEquals(key, label, providerDisplayName(key)) }
+    val item = model(id = "deepseek-r1", provider = "acp-antigravity")
+    assertEquals("DeepSeek R1", chatModelDisplayName(item.id, null))
+    assertEquals("Vendor R1", chatModelDisplayName(item.id, "Vendor R1"))
+    assertEquals("acp-antigravity/deepseek-r1", ChatModelSearch(listOf(item)).search("acp-antigravity").single().providerQualifiedRef())
   }
 
   @Test
@@ -101,10 +127,12 @@ class ChatModelPickerTest {
           ).jsonArray,
       )
 
-    assertFalse(fastModeRequestSupportedForSelection("openai/standard", "openai", catalog))
-    assertTrue(fastModeRequestSupportedForSelection("openai/priority", "openai", catalog))
-    assertTrue(fastModeRequestSupportedForSelection("fixture/quick", "fixture", catalog))
-    assertFalse(fastModeRequestSupportedForSelection("openai/unknown", "openai", catalog))
+    assertEquals(false, fastModeCapabilityForSelection("openai/standard", "openai", catalog))
+    assertEquals(true, fastModeCapabilityForSelection("openai/priority", "openai", catalog))
+    assertEquals(true, fastModeCapabilityForSelection("fixture/quick", "fixture", catalog))
+    assertEquals(null, fastModeCapabilityForSelection("openai/unknown", "openai", catalog))
+    assertEquals(null, fastModeCapabilityForSelection("fixture/legacy", "fixture", catalog))
+    assertEquals(null, fastModeCapabilityForSelection("fixture/quick", "fixture", catalog + catalog[2].copy(supportsFastMode = false)))
     assertTrue(catalog.first().supportsAudio)
     assertTrue(catalog.first().supportsDocuments)
     assertFalse(catalog.first().supportsVision)
@@ -161,12 +189,6 @@ class ChatModelPickerTest {
     assertFalse(thinkingSupportedForSelection("fixture/unknown", catalog))
     assertTrue(thinkingSupportedForSelection("fixture/reasoning", catalog))
     assertFalse(thinkingSupportedForSelection("fixture/plain", catalog))
-  }
-
-  @Test
-  fun savedFastOverrideCanBeClearedWithoutAdvertisingSupport() {
-    assertTrue(fastModeSupportedForSelection(requestSupported = false, hasConfiguredFastModeOverride = true))
-    assertFalse(fastModeSupportedForSelection(requestSupported = false, hasConfiguredFastModeOverride = false))
   }
 
   @Test

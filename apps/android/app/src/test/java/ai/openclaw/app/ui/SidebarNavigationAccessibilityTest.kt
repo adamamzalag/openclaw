@@ -28,6 +28,7 @@ import ai.openclaw.app.i18n.NativeStringResources
 import ai.openclaw.app.i18n.verbatimText
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.design.clawColorsForTheme
+import ai.openclaw.app.ui.sessions.SessionGrouping
 import ai.openclaw.app.ui.sessions.SessionViewOptions
 import ai.openclaw.app.ui.sidebar.SIDEBAR_RECENT_FIRST_LIMIT
 import android.content.Context
@@ -861,6 +862,21 @@ class SidebarNavigationAccessibilityTest {
     showSidebar(connected = true)
     composeRule.onNodeWithText("Pinned").assertIsDisplayed()
     composeRule.onNodeWithText("Update the Gateway to change personal session pins.").assertIsDisplayed()
+  }
+
+  @Test
+  fun metadataViewShowsPreviewResetsAndOpensThreads() {
+    val session = ChatSessionEntry("chat", 100, displayName = "Test chat", projectId = "Mobile", lastMessagePreview = "An update")
+    model.setSessionViewOptions(SessionViewOptions(grouping = SessionGrouping.Project, preview = true))
+    showSidebar(sessions = listOf(session), fontScale = 1.5f)
+    composeRule.onNodeWithText("Project · Newest first", substring = true).performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Mobile").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("An update").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Reset filters").performScrollTo().performClick()
+    composeRule.runOnIdle { assertEquals(SessionViewOptions(), model.sessionViewOptions.value) }
+    composeRule.onNodeWithText("An update").assertDoesNotExist()
+    composeRule.onNodeWithText("View all sessions").performScrollTo().performClick()
+    composeRule.runOnIdle { assertEquals(SidebarDestination.Threads, selections.last()) }
   }
 
   private fun showSidebar(

@@ -1,6 +1,7 @@
 package ai.openclaw.app.ui.usage
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -36,7 +37,86 @@ internal fun reportFixture() =
       """.trimIndent(),
     ).jsonObject
 
+internal fun detailedReport(): JsonObject =
+  Json
+    .parseToJsonElement(
+      """
+      {
+        "totals":{"input":8,"output":4,"cacheRead":3,"cacheWrite":5,"totalTokens":20,"totalCost":1.25,"missingCostEntries":1},
+        "overview":{"selectedSessionCount":70,"limit":50,"filterOptions":{"agent":["other"]}},
+        "aggregates":{
+          "byAgent":[{"agentId":"coder"},{"agentId":"helper"}],
+          "byProvider":[
+            {"provider":"openai","totals":{"input":6,"output":4,"cacheRead":3,"cacheWrite":5,"totalTokens":18,"totalCost":1.25,"missingCostEntries":0}},
+            {"provider":"xai","totals":{"input":2,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"totalCost":0,"missingCostEntries":1}}
+          ],
+          "byModel":[
+            {"provider":"openai","model":"one","totals":{"input":5,"output":4,"cacheRead":3,"cacheWrite":5,"totalTokens":17,"totalCost":1.20}},
+            {"provider":"openai","model":"two","totals":{"totalTokens":1,"totalCost":0.05}},
+            {"provider":"xai","model":"one","totals":{"totalTokens":2,"totalCost":0,"missingCostEntries":1}}
+          ],
+          "costDaily":[{"date":"2026-11-04","totalTokens":20,"totalCost":1.25,"missingCostEntries":1}],
+          "modelDaily":[
+            {"date":"2026-11-04","provider":"openai","model":"one","tokens":17,"cost":1.20},
+            {"date":"2026-11-04","provider":"openai","model":"two","tokens":1,"cost":0.05},
+            {"date":"2026-11-04","provider":"xai","model":"one","tokens":2,"cost":0}
+          ]
+        }
+      }
+      """.trimIndent(),
+    ).jsonObject
+
 class SessionUsageTest {
+  @Test
+  fun longerPresetsKeepCivilDaysAndAllUsesTheUnboundedGatewayPreset() {
+    val zone = ZoneId.of("America/Los_Angeles")
+    val day = LocalDate.of(2024, 3, 11)
+    for (period in listOf(UsagePeriod.Quarter, UsagePeriod.Year)) {
+      val query = period.params(zone, day)
+      assertEquals(day.minusDays(if (period == UsagePeriod.Year) 364 else 89).toString(), query.getValue("startDate").jsonPrimitive.content)
+    }
+    val history = UsagePeriod.All.params(zone, day, "helper")
+    assertEquals("all", history.getValue("range").jsonPrimitive.content)
+    assertEquals("helper", history.getValue("agentId").jsonPrimitive.content)
+    assertFalse(history.keys.any { it in setOf("startDate", "endDate", "agentScope") })
+  }
+
+  @Test
+  fun flagsPartialDataNotOverviewPagination() {
+    val root = detailedReport()
+    assertNull(parseSessionUsage(root).warning)
+    for (fragment in listOf(
+      """{"overview":{"selectedUsageComplete":false}}""",
+      """{"overview":{"queryWarnings":["Capped"]}}""",
+      """{"cacheStatus":{"status":"fresh","pendingFiles":1}}""",
+      """{"partial":{"reason":"aggregate-boundary","message":"Only recent records"}}""",
+    )) {
+      assertTrue(parseSessionUsage(JsonObject(root + Json.parseToJsonElement(fragment).jsonObject)).warning != null)
+    }
+  }
+
+  @Test
+  fun filtersUseBilledAttributionAndNeverBorrowGlobalTotals() {
+    val report = parseSessionUsage(detailedReport())
+    assertEquals(listOf("coder", "helper", "other"), report.agents)
+    assertEquals(70L, report.sessions)
+    assertEquals(20L, report.daily.single().tokens)
+    val provider = report.filtered("openai", null)
+    assertEquals(18L, provider.totalTokens)
+    assertEquals(18L, provider.daily.single().tokens)
+    assertEquals(1.25, provider.daily.single().cost)
+    assertEquals(UsageMix(6, 4, 3, 5), provider.mix)
+    assertNull(provider.sessions)
+    val model = report.filtered("openai", "openai/one")
+    assertEquals(17L, model.totalTokens)
+    assertEquals(17L, model.daily.single().tokens)
+    assertNull(report.filtered(null, "openai/two").mix)
+    val missing = report.filtered("xai", null)
+    assertTrue(missing.missingPrices)
+    assertNull(missing.daily.single().cost)
+    assertNull(missing.cost)
+  }
+
   @Test
   fun queryUsesInclusiveCalendarDaysAcrossDstAndLeapDay() {
     val zone = ZoneId.of("America/Los_Angeles")

@@ -2448,6 +2448,7 @@ class NodeRuntime internal constructor(
           gatewayAdvertisesMethod = ::gatewayAdvertisesMethod,
           gatewayAdvertisesCapability = ::gatewayAdvertisesCapability,
           currentGatewayCatalogRevision = { gatewayMethodsEpoch.value },
+          sessionPreviewsEnabled = { prefs.sessionViewOptions.value.preview },
           inboundMediaBasePath = { _gatewaySourcePreviewConfig.value?.basePath },
           commandOutbox = chatCommandOutbox,
           recordModelRecent = prefs::recordModelRecent,
@@ -10111,7 +10112,7 @@ class NodeRuntime internal constructor(
         val id = obj.nonBlankString("provider") ?: return@mapObjects null
         GatewayModelProviderSummary(
           id = id,
-          displayName = obj.nonBlankString("displayName") ?: providerDisplayName(id),
+          displayName = obj.nonBlankString("displayName")?.let(::gatewayProviderDisplayName) ?: providerDisplayName(id),
           status = obj.nonBlankString("status") ?: "unknown",
           profileCount = ((obj["profiles"] as? JsonArray)?.size ?: 0),
         )
@@ -10122,7 +10123,7 @@ class NodeRuntime internal constructor(
       .mapObjects { obj ->
         val displayName = obj.nonBlankString("displayName") ?: return@mapObjects null
         GatewayUsageProviderSummary(
-          displayName = displayName,
+          displayName = gatewayProviderDisplayName(displayName),
           plan = obj.nonBlankString("plan"),
           error = obj.nonBlankString("error"),
           windows = parseUsageWindows(obj["windows"] as? JsonArray),
@@ -10386,6 +10387,26 @@ data class GatewayUsageSummary(
   val refreshing: Boolean = false,
 )
 
+private val maskedOrPrefixedPlan =
+  Regex("""(?i)[*@•●…⋯]|\.\.|x{4,}|\b(?:sk|pk|proj|key|tok|acct|account|token|bearer|org)[-_:]|\b(?:sk|pk|proj|key|tok|acct|account|bearer|org)\s+|\btoken\s+(?!plan$)""")
+private val longCodexPlanNames = setOf("self_serve_business_prolite", "self_serve_business_usage_based", "enterprise_cbp_automation", "enterprise_cbp_usage_based")
+private val usagePlanId = Regex("""(?i)[a-z0-9_-]{20,}|\b[a-f0-9]{8,}\b""")
+
+internal fun usagePlanLabel(plan: String?): String? {
+  if (plan == null) return null
+  val label =
+    plan
+      .split('·')
+      .map(String::trim)
+      .filter { segment ->
+        segment.length in 1..64 &&
+          segment.none(Char::isISOControl) &&
+          !maskedOrPrefixedPlan.containsMatchIn(segment) &&
+          (segment in longCodexPlanNames || !usagePlanId.containsMatchIn(segment))
+      }.joinToString(" · ")
+  return label.takeIf { it.length in 1..64 }
+}
+
 data class GatewayUsageProviderSummary(
   val displayName: String,
   val plan: String?,
@@ -10600,31 +10621,6 @@ private fun parseGatewayStringArray(items: JsonArray?): List<String> =
   items
     ?.mapNotNull { it.asStringOrNull()?.trim()?.takeIf { value -> value.isNotEmpty() } }
     .orEmpty()
-
-fun providerDisplayName(provider: String): String =
-  when (provider.trim().lowercase()) {
-    "openai" -> {
-      "OpenAI"
-    }
-
-    "openrouter" -> {
-      "OpenRouter"
-    }
-
-    "codex" -> {
-      "Codex"
-    }
-
-    "ollama", "ollama-local" -> {
-      "Ollama Local"
-    }
-
-    else -> {
-      gatewayIdentifierDisplayName(provider)
-        .replace(" Ai", " AI")
-        .ifBlank { "Provider" }
-    }
-  }
 
 fun channelDisplayLabel(channel: String): String =
   when (channel.trim().lowercase()) {
