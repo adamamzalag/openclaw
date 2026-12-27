@@ -14,6 +14,7 @@ internal fun brandDisplayName(token: String): String? =
     "cli" -> nativeString("CLI")
     "codex" -> nativeString("Codex")
     "deepseek" -> nativeString("DeepSeek")
+    "github" -> nativeString("GitHub")
     "google" -> nativeString("Google")
     "gpt" -> nativeString("GPT")
     "minimax" -> nativeString("MiniMax")
@@ -22,6 +23,7 @@ internal fun brandDisplayName(token: String): String? =
     "openclaw" -> nativeString("OpenClaw")
     "openrouter" -> nativeString("OpenRouter")
     "xai" -> nativeString("xAI")
+    "zai" -> nativeString("Z.AI")
     else -> null
   }
 

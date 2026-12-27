@@ -42,12 +42,12 @@ private fun windowContent(
 internal fun AppDialog(
   onDismissRequest: () -> Unit,
   properties: DialogProperties = DialogProperties(),
+  syncSystemBars: Boolean = true,
   content: @Composable () -> Unit,
 ) {
   val density = LocalDensity.current
   PlatformDialog(onDismissRequest, properties) {
-    // Edge-to-edge fullscreen callers such as the live camera own their bars.
-    if (properties.usePlatformDefaultWidth || properties.decorFitsSystemWindows) {
+    if (syncSystemBars) {
       OpenClawSystemBarAppearance(lightAppearance = !LocalResolvedAppearanceIsDark.current, modal = true)
     }
     CompositionLocalProvider(LocalDensity provides density, content = content)

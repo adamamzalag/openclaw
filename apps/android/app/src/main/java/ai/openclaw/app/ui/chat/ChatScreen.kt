@@ -1867,7 +1867,7 @@ internal fun ChatScreen(
             viewModel.setChatSessionFastMode(
               sessionKey = opening.sessionKey,
               enabled = enabled,
-              clearOverride = fastModeControl == ChatFastModeControl.ClearOverride,
+              clearOverride = fastModeControl.clearsOverride,
             )
           }
         },

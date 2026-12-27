@@ -34,8 +34,10 @@ class ChatEffortSheetTest {
     assertEquals(ChatFastModeControl.Toggle, control())
     assertEquals(ChatFastModeControl.Unsupported, control(capability = false))
     assertEquals(ChatFastModeControl.Unknown, control(capability = null))
-    assertEquals(ChatFastModeControl.ClearOverride, control(capability = false, hasOverride = true))
-    assertEquals(ChatFastModeControl.ClearOverride, control(capability = null, hasOverride = true))
+    val unsupported = control(capability = false, hasOverride = true)
+    val unknown = control(capability = null, hasOverride = true)
+    assertEquals("Fast mode is unavailable here. You can remove the saved setting.", unsupported.reason)
+    assertEquals("The gateway hasn’t confirmed Fast mode support.", unknown.reason)
     assertEquals(ChatFastModeControl.ReadOnly, control(writeAuthorized = false))
     assertEquals(ChatFastModeControl.ReadOnly, control(capability = false, hasOverride = true, writeAuthorized = false))
     assertEquals(ChatFastModeControl.Disconnected, control(connected = false))
@@ -45,7 +47,9 @@ class ChatEffortSheetTest {
     assertEquals(ChatFastModeControl.Running, control(activeRun = true))
     assertEquals(ChatFastModeControl.Running, control(streaming = true))
     assertEquals(ChatFastModeControl.Updating, control(settingsMutationPending = true))
-    assertEquals(setOf(ChatFastModeControl.Toggle, ChatFastModeControl.ClearOverride), ChatFastModeControl.entries.filter { it.enabled }.toSet())
+    assertTrue(unsupported.clearsOverride)
+    assertTrue(unknown.clearsOverride)
+    assertEquals(setOf(ChatFastModeControl.Toggle, unsupported, unknown), ChatFastModeControl.entries.filter { it.enabled }.toSet())
   }
 
   @Test

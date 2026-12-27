@@ -10386,10 +10386,25 @@ data class GatewayUsageSummary(
   val refreshing: Boolean = false,
 )
 
-private val unsafeUsagePlan =
-  Regex("""(?i)[*@•●…⋯]|\.\.|x{4,}|(?:^|\s)(?:sk|key|acct|account|token|bearer|org)[-_: ]|[a-f0-9]{8,}|[a-z0-9_-]{20,}""")
+private val maskedOrPrefixedPlan =
+  Regex("""(?i)[*@•●…⋯]|\.\.|x{4,}|\b(?:sk|pk|proj|key|tok|acct|account|token|bearer|org)[-_:]|\b(?:sk|pk|proj|key|tok|acct|account|bearer|org)\s+|\btoken\s+(?!plan$)""")
+private val longCodexPlanNames = setOf("self_serve_business_prolite", "self_serve_business_usage_based", "enterprise_cbp_automation", "enterprise_cbp_usage_based")
+private val usagePlanId = Regex("""(?i)[a-z0-9_-]{20,}|\b[a-f0-9]{8,}\b""")
 
-internal fun usagePlanLabel(plan: String?): String? = plan?.trim()?.takeIf { it.isNotEmpty() && it.length <= 64 && it.none(Char::isISOControl) && !unsafeUsagePlan.containsMatchIn(it) }
+internal fun usagePlanLabel(plan: String?): String? {
+  if (plan == null) return null
+  val label =
+    plan
+      .split('·')
+      .map(String::trim)
+      .filter { segment ->
+        segment.length in 1..64 &&
+          segment.none(Char::isISOControl) &&
+          !maskedOrPrefixedPlan.containsMatchIn(segment) &&
+          (segment in longCodexPlanNames || !usagePlanId.containsMatchIn(segment))
+      }.joinToString(" · ")
+  return label.takeIf { it.length in 1..64 }
+}
 
 data class GatewayUsageProviderSummary(
   val displayName: String,

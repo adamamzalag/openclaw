@@ -63,7 +63,8 @@ import kotlin.math.roundToInt
 
 internal enum class ChatFastModeControl {
   Toggle,
-  ClearOverride,
+  ClearUnsupportedOverride,
+  ClearUnknownOverride,
   Unsupported,
   Unknown,
   ReadOnly,
@@ -74,15 +75,16 @@ internal enum class ChatFastModeControl {
   Updating,
   ;
 
-  val enabled: Boolean get() = this == Toggle || this == ClearOverride
+  val clearsOverride: Boolean get() = this == ClearUnsupportedOverride || this == ClearUnknownOverride
+  val enabled: Boolean get() = this == Toggle || clearsOverride
 
   val reason: String?
     get() =
       when (this) {
         Toggle -> null
-        ClearOverride -> nativeString("Fast mode is unavailable here. You can remove the saved setting.")
+        ClearUnsupportedOverride -> nativeString("Fast mode is unavailable here. You can remove the saved setting.")
         Unsupported -> nativeString("Not supported by this model or runtime.")
-        Unknown -> nativeString("The gateway hasn’t confirmed Fast mode support.")
+        ClearUnknownOverride, Unknown -> nativeString("The gateway hasn’t confirmed Fast mode support.")
         ReadOnly -> nativeString("You have read-only access.")
         Disconnected -> nativeString("Reconnect to the gateway to change Fast mode.")
         GatewayUnavailable -> nativeString("Waiting for the gateway to be ready.")
@@ -112,7 +114,8 @@ internal fun chatFastModeControl(
     settingsMutationPending -> ChatFastModeControl.Updating
     sending || activeRun || streaming -> ChatFastModeControl.Running
     capability == true -> ChatFastModeControl.Toggle
-    hasOverride -> ChatFastModeControl.ClearOverride
+    hasOverride && capability == false -> ChatFastModeControl.ClearUnsupportedOverride
+    hasOverride -> ChatFastModeControl.ClearUnknownOverride
     capability == false -> ChatFastModeControl.Unsupported
     else -> ChatFastModeControl.Unknown
   }
@@ -397,7 +400,7 @@ internal fun ChatEffortSheet(
           fastModeControl.reason?.let { reason ->
             Text(reason, style = ClawTheme.type.caption, color = ClawTheme.colors.text)
           }
-          if (fastModeControl == ChatFastModeControl.ClearOverride) {
+          if (fastModeControl.clearsOverride) {
             TextButton(onClick = { if (admitAction()) onFastModeChange(false) }) {
               Text(nativeString("Clear override"))
             }
@@ -409,7 +412,7 @@ internal fun ChatEffortSheet(
             )
           }
         }
-        if (fastModeControl != ChatFastModeControl.ClearOverride) {
+        if (!fastModeControl.clearsOverride) {
           Switch(
             colors = clawSwitchColors(),
             checked = fastMode,

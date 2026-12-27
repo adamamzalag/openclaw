@@ -88,11 +88,49 @@ class UsageSettingsScreenTest {
   @Test
   fun planSubtitlesOmitCredentialsButKeepPlanNames() {
     val provider = GatewayUsageProviderSummary("Example", null, null, emptyList())
-    for (plan in listOf("Pro", "Max", "Plus", "Team", "Team Plan", "Max 5x", "Enterprise")) {
+    val plans =
+      listOf(
+        "Pro",
+        "Max",
+        "Plus",
+        "Team",
+        "Team Plan",
+        "Max 5x",
+        "Max (20x)",
+        "Enterprise",
+        "self_serve_business_usage_based",
+        "enterprise_cbp_usage_based",
+        "self_serve_business_prolite",
+        "enterprise_cbp_automation",
+        "Token Plan",
+        "MiniMax Token Plan",
+      )
+    for (plan in plans) {
       assertEquals(plan, usageProviderSubtitle(provider.copy(plan = plan)))
     }
-    for (plan in listOf("sk-abc…1234", "acct_****1234", "abc...xyz", "••••9021", "xxxxxxxx1234", "abc@example.org", "deadbeef9123", "sk-test-123456")) {
-      assertEquals("No limits reported", usageProviderSubtitle(provider.copy(plan = plan)))
+    val credentials =
+      listOf(
+        "sk-abc…1234",
+        "acct_****1234",
+        "abc...xyz",
+        "••••9021",
+        "xxxxxxxx1234",
+        "abc@example.org",
+        "deadbeef9123",
+        "deadbeef",
+        "aBcDeFgHiJkLmNoPqRsT",
+        "sk-test-123456",
+        "pk-example",
+        "proj_abcdefghijklmnopqrstuvwx",
+        "key_example",
+        "tok_example",
+        "token abc123",
+        "key abc123",
+        "abcXYZ987654321qwerty",
+      )
+    for (credential in credentials) {
+      assertEquals(credential, "No limits reported", usageProviderSubtitle(provider.copy(plan = credential)))
+      assertEquals(credential, "Admin API", usageProviderSubtitle(provider.copy(plan = "Admin API · $credential")))
     }
   }
 
