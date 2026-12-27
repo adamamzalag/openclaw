@@ -3,11 +3,14 @@ package ai.openclaw.app.ui.chat.panels
 import ai.openclaw.app.chat.ChatPanelFiles
 import ai.openclaw.app.chat.ChatPanelGateway
 import ai.openclaw.app.chat.ChatPanelOutput
+import ai.openclaw.app.chat.ChatPanelPortal
 import ai.openclaw.app.chat.ChatPanelProcess
+import ai.openclaw.app.chat.ChatPanelResearch
 import ai.openclaw.app.chat.ChatPanelTarget
 import ai.openclaw.app.chat.ChatPullRequests
 import ai.openclaw.app.chat.ChatSessionDetails
 import ai.openclaw.app.chat.ChatSideExchange
+import ai.openclaw.app.chat.ChatWorkspaceAccess
 import ai.openclaw.app.chat.SIDE_CHAT_QUESTION_MAX_CHARS
 import ai.openclaw.app.chat.SessionDiffSnapshot
 import ai.openclaw.app.ui.design.ClawSheetController
@@ -67,7 +70,10 @@ internal data class ChatSideQuestion(
   val stopping: Boolean = false,
 )
 
-/** The Gateway keeps the side chat; this holds only what is being typed or answered. */
+/**
+ * The Gateway keeps the side chat; this holds only what is being typed or answered. Each action takes an `isCurrent` that is
+ * asked on the tap and again right before sending, so a button left over from another chat does nothing.
+ */
 @Stable
 internal class ChatSideChatModel(
   private val scope: CoroutineScope,
@@ -88,16 +94,17 @@ internal class ChatSideChatModel(
   fun ask(
     gateway: ChatPanelGateway,
     target: ChatPanelTarget,
+    isCurrent: () -> Boolean,
   ): Job? {
     val question = draft.trim()
-    if (question.isEmpty() || pending != null) return null
+    if (question.isEmpty() || pending != null || !isCurrent()) return null
     val asked = ChatSideQuestion(UUID.randomUUID().toString(), question)
     pending = asked
     failed = false
     draft = ""
     return scope.launch {
       try {
-        gateway.askSideChat(target, asked.askId, question)
+        gateway.askSideChat(target, asked.askId, question, isCurrent)
         exchanges.read { gateway.sideChat(target) }
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -114,12 +121,14 @@ internal class ChatSideChatModel(
   fun stop(
     gateway: ChatPanelGateway,
     target: ChatPanelTarget,
+    isCurrent: () -> Boolean,
   ) {
     val asked = pending?.takeUnless { it.stopping } ?: return
+    if (!isCurrent()) return
     pending = asked.copy(stopping = true)
     scope.launch {
       try {
-        gateway.resetSideChat(target, asked.askId)
+        gateway.resetSideChat(target, asked.askId, isCurrent)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -131,11 +140,12 @@ internal class ChatSideChatModel(
   fun clear(
     gateway: ChatPanelGateway,
     target: ChatPanelTarget,
+    isCurrent: () -> Boolean,
   ) {
-    if (pending != null) return
+    if (pending != null || !isCurrent()) return
     scope.launch {
       try {
-        gateway.resetSideChat(target)
+        gateway.resetSideChat(target, isCurrent = isCurrent)
         exchanges.read { gateway.sideChat(target) }
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -162,12 +172,18 @@ internal class ChatDetailsPanelsHost(
   var refreshes by mutableIntStateOf(0)
     private set
 
+  /** Decides on files and changes, so unlike [details] it does not outlive a failed read or a lost connection. */
+  var workspaceAccess by mutableStateOf(ChatWorkspaceAccess.Unknown)
+    private set
+
   val details = ChatPanelLoad<ChatSessionDetails>()
   val diff = ChatPanelLoad<SessionDiffSnapshot>()
   val outputs = ChatPanelLoad<List<ChatPanelOutput>>()
   val pullRequests = ChatPanelLoad<ChatPullRequests>()
   val files = ChatPanelLoad<ChatPanelFiles>()
   val processes = ChatPanelLoad<List<ChatPanelProcess>>()
+  val portals = ChatPanelLoad<List<ChatPanelPortal>>()
+  val research = ChatPanelLoad<List<ChatPanelResearch>>()
   val sideChat = ChatSideChatModel(scope)
 
   fun update(change: (ChatDetailsPanelsState) -> ChatDetailsPanelsState) {
@@ -181,6 +197,16 @@ internal class ChatDetailsPanelsHost(
 
   fun refresh() {
     refreshes += 1
+  }
+
+  /** A re-read on the same connection keeps the last confirmed answer until the new one arrives. */
+  suspend fun readDetails(fetch: suspend () -> ChatSessionDetails) {
+    details.read(fetch)
+    workspaceAccess = details.value?.workspaceAccess?.takeUnless { details.failed } ?: ChatWorkspaceAccess.Unknown
+  }
+
+  fun forgetWorkspaceAccess() {
+    workspaceAccess = ChatWorkspaceAccess.Unknown
   }
 }
 

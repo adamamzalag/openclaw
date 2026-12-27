@@ -38,12 +38,12 @@ class ChatPanelsSideChatTest {
     runTest {
       val model = ChatSideChatModel(this)
       model.edit(" Why? ")
-      model.ask(gateway, target)
+      model.ask(gateway, target) { true }
       runCurrent()
       assertEquals("Why?", model.pending?.text)
       assertEquals("", model.draft)
       model.edit("Another")
-      assertNull("One question at a time", model.ask(gateway, target))
+      assertNull("One question at a time", model.ask(gateway, target) { true })
       answer.complete("{}")
       runCurrent()
       assertNull(model.pending)
@@ -62,7 +62,7 @@ class ChatPanelsSideChatTest {
     runTest {
       val model = ChatSideChatModel(this)
       model.edit("Why?")
-      model.ask(gateway, target)
+      model.ask(gateway, target) { true }
       runCurrent()
       answer.completeExceptionally(IllegalStateException("offline"))
       runCurrent()
@@ -76,9 +76,9 @@ class ChatPanelsSideChatTest {
     runTest {
       val model = ChatSideChatModel(this)
       model.edit("Why?")
-      model.ask(gateway, target)
+      model.ask(gateway, target) { true }
       runCurrent()
-      model.stop(gateway, target)
+      model.stop(gateway, target) { true }
       assertEquals(true, model.pending?.stopping)
       runCurrent()
       answer.completeExceptionally(IllegalStateException("cancelled"))
@@ -89,15 +89,63 @@ class ChatPanelsSideChatTest {
     }
 
   @Test
+  fun aButtonLeftFromAnotherChatDoesNothing() =
+    runTest {
+      val model = ChatSideChatModel(this)
+      model.edit("Why?")
+      assertNull(model.ask(gateway, target) { false })
+      model.clear(gateway, target) { false }
+      runCurrent()
+      assertEquals("Why?", model.draft)
+      assertNull(model.pending)
+      assertTrue(methods.isEmpty())
+
+      model.ask(gateway, target) { true }
+      runCurrent()
+      model.stop(gateway, target) { false }
+      runCurrent()
+      assertEquals("A stale Stop leaves the question running", false, model.pending?.stopping)
+      assertEquals(listOf("sessions.companion.ask"), methods)
+      answer.complete("{}")
+    }
+
+  @Test
+  fun aChatLeftBetweenTheTapAndTheRequestIsNotWrittenTo() =
+    runTest {
+      var current = true
+      val model = ChatSideChatModel(this)
+      model.edit("Why?")
+      model.ask(gateway, target) { current }
+      current = false
+      runCurrent()
+      assertNull(model.pending)
+      current = true
+      model.clear(gateway, target) { current }
+      current = false
+      runCurrent()
+      assertTrue(methods.isEmpty())
+
+      current = true
+      model.edit("Again?")
+      model.ask(gateway, target) { current }
+      runCurrent()
+      model.stop(gateway, target) { current }
+      current = false
+      runCurrent()
+      assertEquals(listOf("sessions.companion.ask"), methods)
+      answer.complete("{}")
+    }
+
+  @Test
   fun blankAndLongQuestionsAreHeldToTheGatewaysLimit() =
     runTest {
       val model = ChatSideChatModel(this)
       model.edit("   ")
-      assertNull(model.ask(gateway, target))
+      assertNull(model.ask(gateway, target) { true })
       model.edit("x".repeat(SIDE_CHAT_QUESTION_MAX_CHARS + 50))
       assertEquals(SIDE_CHAT_QUESTION_MAX_CHARS, model.draft.length)
       answer.complete("{}")
-      assertNotNull(model.ask(gateway, target))
+      assertNotNull(model.ask(gateway, target) { true })
     }
 
   @Test

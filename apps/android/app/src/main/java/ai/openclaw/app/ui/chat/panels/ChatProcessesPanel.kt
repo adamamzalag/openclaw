@@ -83,5 +83,5 @@ private fun processStatus(process: ChatPanelProcess): String {
       ChatProcessState.Failed -> process.exitCode?.let { nativeString("Failed with code \$code", it) } ?: nativeString("Failed")
       ChatProcessState.Stopped -> nativeString("Stopped")
     }
-  return "$label · ${relativeSessionTime(process.endedAtMs ?: process.startedAtMs)}"
+  return nativeString("\$title · \$time", label, relativeSessionTime(process.endedAtMs ?: process.startedAtMs))
 }

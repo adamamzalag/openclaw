@@ -8,6 +8,7 @@ import ai.openclaw.app.chat.ChatPullRequest
 import ai.openclaw.app.chat.ChatPullRequests
 import ai.openclaw.app.chat.ChatSessionDetails
 import ai.openclaw.app.chat.ChatWorkers
+import ai.openclaw.app.chat.ChatWorkspaceAccess
 import ai.openclaw.app.chat.SessionDiffSnapshot
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.chat.ChatIcons
@@ -107,7 +108,7 @@ private fun DetailsSummary(
   onOpenVersions: () -> Unit,
 ) {
   val details = host.details.value
-  val diff = host.diff.value
+  val diff = host.diff.value.takeIf { access.workspace == ChatWorkspaceAccess.Allowed }
   val pulls = host.pullRequests.value
   val outputs = host.outputs.value
   val sections = chatDetailsSections(chat, details, diff, pulls, outputs)

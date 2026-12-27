@@ -55,8 +55,9 @@ class ChatPanelsGatewayTest {
       gateway.outputs(target)
       gateway.processes(target)
       gateway.sideChat(target)
-      gateway.askSideChat(target, "ask-1", "Why?")
-      gateway.resetSideChat(target, "ask-1")
+      gateway.research(target)
+      gateway.askSideChat(target, "ask-1", "Why?") { true }
+      gateway.resetSideChat(target, "ask-1") { true }
       calls.forEach { call ->
         assertEquals("gateway-a", call.gateway)
         assertEquals(call.method, "agent:coder:main", call.text("sessionKey") ?: call.text("key"))
@@ -65,7 +66,7 @@ class ChatPanelsGatewayTest {
       assertEquals("src", calls.single { it.method == "sessions.files.list" }.text("path"))
       assertEquals("Why?", calls.single { it.method == "sessions.companion.ask" }.text("question"))
       assertEquals("ask-1", calls.single { it.method == "sessions.companion.reset" }.text("cancelAskId"))
-      gateway.resetSideChat(target)
+      gateway.resetSideChat(target) { true }
       assertFalse("Without an id the whole side chat is cleared", calls.last().params.containsKey("cancelAskId"))
     }
 
@@ -111,9 +112,85 @@ class ChatPanelsGatewayTest {
       assertEquals("openclaw", details.repository)
       assertEquals("/code/wt", details.folder)
       assertTrue(details.worktree)
-      assertTrue(details.workspaceReadBlocked)
+      assertEquals(ChatWorkspaceAccess.Denied, details.workspaceAccess)
       replies["sessions.describe"] = """{"session":null}"""
       assertEquals(ChatSessionDetails(), gateway.details(target))
+    }
+
+  @Test
+  fun onlyAnExplicitNullOpensTheWorkspace() {
+    fun access(session: String) = parseChatSessionDetails(obj(session)).workspaceAccess
+    assertEquals(ChatWorkspaceAccess.Allowed, access("""{"workspaceReadDisabledReason":null}"""))
+    assertEquals(ChatWorkspaceAccess.Denied, access("""{"workspaceReadDisabledReason":"sandboxed"}"""))
+    for (unclear in listOf("{}", """{"workspaceReadDisabledReason":""}""", """{"workspaceReadDisabledReason":{}}""")) {
+      assertEquals(unclear, ChatWorkspaceAccess.Unknown, access(unclear))
+    }
+    assertEquals(ChatWorkspaceAccess.Unknown, ChatSessionDetails().workspaceAccess)
+  }
+
+  @Test
+  fun onlyTheRepositoryHostMayLeaveTheApp() {
+    for (trusted in listOf("https://github.com/openclaw/openclaw/pull/7", "https://GitHub.com:443/o/r/pull/1", "https://github.com/o/r/pull/new/feat/x%20y")) {
+      assertEquals(trusted, trustedRepositoryUrl(trusted))
+    }
+    val refused =
+      listOf(
+        "https://evil.example/openclaw/openclaw/pull/7",
+        "https://github.com.evil.example/o/r/pull/7",
+        "https://evil.example/https://github.com/o/r/pull/7",
+        "https://notgithub.com/o/r/pull/7",
+        "https://github.com@evil.example/o/r/pull/7",
+        "https://user:secret@github.com/o/r/pull/7",
+        "https://github.com:8443/o/r/pull/7",
+        "https://github.com\\@evil.example/o/r/pull/7",
+        "http://github.com/o/r/pull/7",
+        "javascript:alert(1)//github.com",
+        "https:github.com/o/r",
+        "https://github.com/o/r/pull/7 https://evil.example",
+        "",
+        null,
+      )
+    for (url in refused) assertNull("$url", trustedRepositoryUrl(url))
+  }
+
+  @Test
+  fun anUntrustedPullRequestIsListedWithoutALink() {
+    val pulls =
+      parseChatPullRequests(
+        obj(
+          """{"sessions":{"main":{"branch":{"branch":"feat/x","createUrl":"https://evil.example/new"},
+            "pullRequests":[{"number":7,"title":"Panels","owner":"o","repo":"r","url":"https://evil.example/o/r/pull/7","state":"open"}]}}}""",
+        ),
+        "main",
+      )
+    assertEquals(7, pulls?.pullRequests?.single()?.number)
+    assertNull(pulls?.pullRequests?.single()?.url)
+    assertNull(pulls?.createUrl)
+  }
+
+  @Test
+  fun portalsNameNoChatAndShowNoToken() =
+    runTest {
+      replies["portal.list"] =
+        """{"portals":[{"id":"p1","title":"Preview","publicUrl":"https://gw.example:9000/?t=secret","url":"https://gw.example:9000/?t=secret","tokenQuery":"t=secret"},{"id":"p2"}]}"""
+      val portal = gateway.portals(target).single()
+      assertEquals(ChatPanelPortal("p1", "Preview", "https://gw.example:9000/", null), portal)
+      assertTrue(calls.single().params.isEmpty())
+    }
+
+  @Test
+  fun researchListsThisChatsJobs() =
+    runTest {
+      replies["deep-research.view.v1.list"] = """{"version":1,"jobs":[{"jobId":"j1","title":"Batteries","state":"running","summary":"Gathering"},{"jobId":"j2"}]}"""
+      assertEquals(listOf(ChatPanelResearch("j1", "Batteries", "running", "Gathering")), gateway.research(target))
+    }
+
+  @Test
+  fun aStaleSideChatWriteIsRefusedBeforeItIsSent() =
+    runTest {
+      assertTrue(runCatching { gateway.askSideChat(target, "ask-1", "Why?") { false } }.exceptionOrNull() is CancellationException)
+      assertTrue(runCatching { gateway.resetSideChat(target) { false } }.exceptionOrNull() is CancellationException)
+      assertTrue(calls.isEmpty())
     }
 
   @Test

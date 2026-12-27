@@ -14,7 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 
-/** Lists only panels that open: [choices] has already left out everything this Gateway or person cannot use. */
+/** Lists the panels that open, then the few that do not, each with its reason and nothing to tap. */
 @Composable
 internal fun ChatPanelsLauncher(
   choices: ChatPanelChoices,
@@ -35,8 +35,22 @@ internal fun ChatPanelsLauncher(
     }
     PanelGroup(nativeString("Quick access"), choices.quick, onOpen)
     PanelGroup(nativeString("Explore panels"), choices.explore, onOpen)
+    if (choices.unavailable.isNotEmpty()) {
+      ClawGroupedCard(header = nativeString("Not available here")) {
+        choices.unavailable.forEach { (panel, reason) ->
+          ClawGroupedRow(title = chatPanelLabel(panel), subtitle = unavailableReason(reason), icon = chatPanelIcon(panel))
+        }
+      }
+    }
   }
 }
+
+@Composable
+private fun unavailableReason(reason: ChatPanelUnavailable): String =
+  when (reason) {
+    ChatPanelUnavailable.NotOnMobile -> nativeString("Open this chat in the web app to use it.")
+    ChatPanelUnavailable.NotOffered -> nativeString("Your Gateway doesn’t offer this to you.")
+  }
 
 @Composable
 private fun PanelGroup(

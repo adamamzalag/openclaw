@@ -27,18 +27,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,34 +60,27 @@ internal fun ChatFilesPanel(
   host: ChatDetailsPanelsHost,
   target: ChatPanelTarget,
   gateway: ChatPanelGateway,
-  access: ChatPanelAccess,
 ) {
   val trail = host.state.trail(ChatPanelId.Files)
   val preview = trail.lastOrNull()?.takeIf { it.startsWith(FILE_STEP) }?.removePrefix(FILE_STEP)
   val folder = trail.lastOrNull { it.startsWith(FOLDER_STEP) }?.removePrefix(FOLDER_STEP).orEmpty()
-  val perChat = access.sessionFiles
-  LaunchedEffect(target, perChat, host.refreshes) {
-    host.files.read { if (perChat) gateway.files(target) else gateway.workspaceFiles(target, null) }
+  LaunchedEffect(target, host.refreshes) {
+    host.files.read { gateway.files(target) }
   }
   if (preview != null) {
-    FilePreview(preview) { if (perChat) gateway.file(target, preview) else gateway.workspaceFile(target, preview) }
+    FilePreview(preview) { gateway.file(target, preview) }
     return
   }
 
   val query = host.filesQuery.trim()
-  // Filters describe one chat's activity, which a plain workspace listing cannot know.
-  val filter = if (perChat) host.filesFilter else ChatFilesFilter.All
+  val filter = host.filesFilter
   val page = remember(target, folder, query) { ChatPanelLoad<ChatPanelFiles>() }
-  val needsPage = folder.isNotEmpty() || (query.isNotEmpty() && perChat)
+  val needsPage = folder.isNotEmpty() || query.isNotEmpty()
   LaunchedEffect(page, needsPage, host.refreshes) {
     if (!needsPage) return@LaunchedEffect
     if (query.isNotEmpty()) delay(SEARCH_DELAY_MS)
     page.read {
-      when {
-        !perChat -> gateway.workspaceFiles(target, folder)
-        query.isNotEmpty() -> gateway.files(target, search = query)
-        else -> gateway.files(target, folder = folder)
-      }
+      if (query.isNotEmpty()) gateway.files(target, search = query) else gateway.files(target, folder = folder)
     }
   }
   val overview = host.files.value
@@ -118,7 +116,7 @@ internal fun ChatFilesPanel(
         ClawPlainIconButton(ClawIcons.Close, nativeString("Clear search"), { host.filesQuery = "" })
       }
     }
-    if (perChat) FilterChips(filter) { host.filesFilter = it }
+    FilterChips(filter) { host.filesFilter = it }
     LazyColumn(
       modifier = Modifier.weight(1f).fillMaxWidth().testTag("chat-files-list"),
       contentPadding = PaddingValues(horizontal = ClawTheme.spacing.sm, vertical = ClawTheme.spacing.xs),
@@ -164,21 +162,30 @@ private fun FilterChips(
         .fillMaxWidth()
         .testTag("chat-files-filters")
         .horizontalScroll(rememberScrollState())
-        .padding(horizontal = ClawTheme.spacing.sm, vertical = 4.dp),
+        .padding(horizontal = ClawTheme.spacing.sm),
     horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
   ) {
     ChatFilesFilter.entries.forEach { filter ->
-      ClawPill(
-        text =
-          when (filter) {
-            ChatFilesFilter.All -> nativeString("All")
-            ChatFilesFilter.Changed -> nativeString("Changed")
-            ChatFilesFilter.Read -> nativeString("Read")
-            ChatFilesFilter.Written -> nativeString("Written")
-          },
-        selected = filter == selected,
-        onClick = { onSelect(filter) },
-      )
+      // The pill stays compact; the area around it takes the tap.
+      Box(
+        modifier =
+          Modifier
+            .sizeIn(minWidth = ClawTheme.spacing.touchTarget, minHeight = ClawTheme.spacing.touchTarget)
+            .clip(RoundedCornerShape(ClawTheme.radii.pill))
+            .selectable(selected = filter == selected, role = Role.Button) { onSelect(filter) },
+        contentAlignment = Alignment.Center,
+      ) {
+        ClawPill(
+          text =
+            when (filter) {
+              ChatFilesFilter.All -> nativeString("All")
+              ChatFilesFilter.Changed -> nativeString("Changed")
+              ChatFilesFilter.Read -> nativeString("Read")
+              ChatFilesFilter.Written -> nativeString("Written")
+            },
+          selected = filter == selected,
+        )
+      }
     }
   }
 }

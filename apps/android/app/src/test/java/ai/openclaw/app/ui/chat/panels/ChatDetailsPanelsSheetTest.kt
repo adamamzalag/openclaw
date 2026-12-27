@@ -1,5 +1,6 @@
 package ai.openclaw.app.ui.chat.panels
 
+import ai.openclaw.app.AppearanceThemeFamily
 import ai.openclaw.app.chat.ChatPanelGateway
 import ai.openclaw.app.chat.ChatPanelTarget
 import ai.openclaw.app.chat.ChatPlanStep
@@ -10,9 +11,13 @@ import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatWorker
 import ai.openclaw.app.chat.ChatWorkerState
 import ai.openclaw.app.chat.ChatWorkers
+import ai.openclaw.app.chat.ChatWorkspaceAccess
 import ai.openclaw.app.chat.SessionDiffFile
 import ai.openclaw.app.chat.SessionDiffSnapshot
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.design.clawColorsForTheme
+import ai.openclaw.app.ui.design.contrastRatio
+import ai.openclaw.app.ui.design.sheetSelection
 import android.annotation.SuppressLint
 import android.app.Activity
 import androidx.activity.ComponentDialog
@@ -21,9 +26,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -35,9 +44,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowInfoTrackerDecorator
 import androidx.window.layout.WindowLayoutInfo
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -69,12 +82,19 @@ class ChatDetailsPanelsSheetTest {
   private lateinit var host: ChatDetailsPanelsHost
   private val asked = mutableListOf<Pair<String, String>>()
   private var versionsOpened = 0
+  private var current = true
+  private var diffReads = 0
+  private val allowed = """{"session":{"visibility":"shared","workspaceReadDisabledReason":null,"worktree":{"branch":"feat/panels","repoRoot":"/code/openclaw"}}}"""
+  private var describe: suspend () -> String = { allowed }
   private val gateway =
     ChatPanelGateway(
       requester = { _, method, params, _ ->
         asked += method to params
         when (method) {
-          "sessions.describe" -> """{"session":{"visibility":"shared","worktree":{"branch":"feat/panels","repoRoot":"/code/openclaw"}}}"""
+          "sessions.describe" -> describe()
+          "portal.list" -> """{"portals":[{"id":"p1","title":"Preview site","publicUrl":"https://gw.example:9000/"}]}"""
+          "deep-research.view.v1.list" -> """{"jobs":[{"jobId":"j1","title":"Battery life","state":"running","summary":"Gathering"}]}"""
+          "sessions.companion.state" -> """{"exchanges":[{"question":"Why?","answer":"Because.","ts":5}]}"""
           "sessions.files.list" -> """{"root":"/work","files":[{"path":"src/App.kt","name":"App.kt","kind":"modified","missing":false},{"path":"notes.md","name":"notes.md","kind":"read","missing":false}]}"""
           else -> "{}"
         }
@@ -113,9 +133,13 @@ class ChatDetailsPanelsSheetTest {
             host = host,
             target = target,
             gateway = gateway,
-            access = access,
+            offered = access,
             chat = chat,
-            loadDiff = { SessionDiffSnapshot(target.sessionKey, listOf(SessionDiffFile("src/App.kt", "modified", 4, 1)), 4, 1, root = "/work") },
+            isCurrent = { current },
+            loadDiff = {
+              diffReads += 1
+              SessionDiffSnapshot(target.sessionKey, listOf(SessionDiffFile("src/App.kt", "modified", 4, 1)), 4, 1, root = "/work")
+            },
             onRefreshProgress = null,
             onOpenVersions = { versionsOpened += 1 },
             onReference = {},
@@ -179,7 +203,11 @@ class ChatDetailsPanelsSheetTest {
     open()
     tap("Panels")
     for (shown in listOf("Files", "Review", "Subagents", "Processes")) composeRule.onNodeWithText(shown).assertExists()
-    for (absent in listOf("Side chat", "Browser", "Desktop", "Dashboard", "Terminal", "Portal", "Link reader", "Deep research")) composeRule.onNodeWithText(absent).assertDoesNotExist()
+    for (absent in listOf("Side chat", "Browser", "Desktop", "Dashboard", "Link reader")) composeRule.onNodeWithText(absent).assertDoesNotExist()
+    for (explained in listOf("Portal", "Terminal", "Deep research")) {
+      composeRule.onNodeWithText(explained).assertExists()
+      composeRule.onNode(hasText(explained) and hasClickAction()).assertDoesNotExist()
+    }
     composeRule.runOnIdle { access = access.copy(connected = false) }
     composeRule.onNodeWithText("Files").assertDoesNotExist()
     composeRule.onNodeWithText("Offline. Reconnect to your Gateway to open panels.").assertIsDisplayed()
@@ -253,6 +281,161 @@ class ChatDetailsPanelsSheetTest {
     composeRule.runOnIdle { access = access.copy(methods = methods - "sessions.list") }
     composeRule.onNodeWithTag("chat-panels-launcher").assertIsDisplayed()
     composeRule.onNodeWithText("Subagents").assertDoesNotExist()
+  }
+
+  @Test
+  fun portalAndDeepResearchOpenNatively() {
+    access = access.copy(canWrite = true, methods = methods + setOf("portal.list", "deep-research.view.v1.list"))
+    open()
+    tap("Panels")
+    openPanel("Portal")
+    composeRule.onNodeWithText("Preview site").assertIsDisplayed()
+    back()
+    openPanel("Deep research")
+    composeRule.onNodeWithText("Battery life").assertIsDisplayed()
+    composeRule.onNodeWithText("Running · Gathering").assertIsDisplayed()
+  }
+
+  private fun assertWorkspaceClosed() {
+    composeRule.onNodeWithText("Subagents").assertExists()
+    composeRule.onNodeWithText("Files").assertDoesNotExist()
+    composeRule.onNodeWithText("Review").assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(0, diffReads)
+      assertTrue(asked.none { (method, _) -> method.startsWith("sessions.files") || method.startsWith("agents.workspace") })
+    }
+  }
+
+  @Test
+  fun filesAndReviewWaitForThePendingAnswer() {
+    val answer = CompletableDeferred<String>()
+    describe = { answer.await() }
+    open()
+    tap("Panels")
+    assertWorkspaceClosed()
+    composeRule.runOnIdle { answer.complete(allowed) }
+    composeRule.onNodeWithText("Files").assertExists()
+    composeRule.onNodeWithText("Review").assertExists()
+    composeRule.runOnIdle { assertEquals(1, diffReads) }
+  }
+
+  @Test
+  fun filesAndReviewStayClosedWithoutADescription() {
+    access = access.copy(methods = methods - "sessions.describe")
+    open()
+    tap("Panels")
+    assertWorkspaceClosed()
+  }
+
+  @Test
+  fun filesAndReviewStayClosedForAnAbsentChat() {
+    describe = { """{"session":null}""" }
+    open()
+    tap("Panels")
+    assertWorkspaceClosed()
+  }
+
+  @Test
+  fun filesAndReviewStayClosedAfterAFailedDescription() {
+    describe = { error("offline") }
+    open()
+    tap("Panels")
+    assertWorkspaceClosed()
+  }
+
+  @Test
+  fun filesAndReviewStayClosedWhenDenied() {
+    describe = { """{"session":{"workspaceReadDisabledReason":"sandboxed"}}""" }
+    open()
+    tap("Panels")
+    assertWorkspaceClosed()
+  }
+
+  @Test
+  fun openFilesCloseToAFailedCheckAndLeaveOnADenial() {
+    open()
+    tap("Panels")
+    openPanel("Files")
+    composeRule.onNodeWithText("App.kt").assertIsDisplayed()
+    describe = { error("offline") }
+    composeRule.runOnIdle { host.refresh() }
+    composeRule.onNodeWithText("Couldn’t confirm access to this chat’s workspace.").assertIsDisplayed()
+    composeRule.onNodeWithText("App.kt").assertDoesNotExist()
+    describe = { allowed }
+    tap("Try again")
+    composeRule.onNodeWithText("App.kt").assertIsDisplayed()
+    describe = { """{"session":{"workspaceReadDisabledReason":"sandboxed"}}""" }
+    composeRule.runOnIdle { host.refresh() }
+    composeRule.onNodeWithTag("chat-panels-launcher").assertIsDisplayed()
+    composeRule.onNodeWithText("Files").assertDoesNotExist()
+  }
+
+  @Test
+  fun aNewConnectionAsksAboutTheWorkspaceAgain() {
+    open()
+    composeRule.runOnIdle { assertEquals(ChatWorkspaceAccess.Allowed, host.workspaceAccess) }
+    describe = { awaitCancellation() }
+    composeRule.runOnIdle { access = access.copy(connected = false) }
+    composeRule.waitForIdle()
+    composeRule.runOnIdle { access = access.copy(connected = true) }
+    composeRule.waitForIdle()
+    composeRule.runOnIdle { assertEquals(ChatWorkspaceAccess.Unknown, host.workspaceAccess) }
+    composeRule.onNodeWithText("+4 −1").assertDoesNotExist()
+  }
+
+  @Test
+  fun aSideChatButtonOfAChatNoLongerSelectedSendsNothing() {
+    access = access.copy(canWrite = true, methods = methods + setOf("sessions.companion.state", "sessions.companion.ask", "sessions.companion.reset"))
+    open()
+    tap("Panels")
+    openPanel("Side chat")
+    composeRule.runOnIdle {
+      host.sideChat.edit("Why?")
+      current = false
+    }
+    composeRule.onNodeWithContentDescription("Ask").performClick()
+    tap("Clear side chat")
+    composeRule.runOnIdle {
+      assertEquals("Why?", host.sideChat.draft)
+      assertTrue(asked.none { (method, _) -> method == "sessions.companion.ask" || method == "sessions.companion.reset" })
+      current = true
+    }
+    composeRule.onNodeWithContentDescription("Ask").performClick()
+    composeRule.runOnIdle { assertTrue(asked.any { (method, _) -> method == "sessions.companion.ask" }) }
+  }
+
+  @Test
+  fun tabsAndFileFiltersHaveFullTouchTargets() {
+    open()
+    for (label in listOf("Details", "Panels")) {
+      composeRule
+        .onNode(hasText(label) and hasClickAction())
+        .assertHeightIsAtLeast(48.dp)
+        .assertWidthIsAtLeast(48.dp)
+    }
+    // The outermost pixels of the tab count too, not only the painted pill.
+    composeRule.onNode(hasText("Panels") and hasClickAction()).performTouchInput { click(Offset(centerX, 1f)) }
+    composeRule.onNode(hasText("Panels") and hasClickAction()).assertIsSelected()
+    openPanel("Files")
+    for (label in listOf("All", "Changed", "Read", "Written")) {
+      composeRule
+        .onNode(hasText(label) and hasClickAction() and hasAnyAncestor(hasTestTag("chat-files-filters")))
+        .assertHeightIsAtLeast(48.dp)
+        .assertWidthIsAtLeast(48.dp)
+    }
+  }
+
+  @Test
+  fun tabTextIsReadableOnWhatIsPaintedBehindIt() {
+    for (family in AppearanceThemeFamily.entries) {
+      for (dark in listOf(true, false)) {
+        val colors = clawColorsForTheme(dark = dark, family = family, accentArgb = null)
+        val unselected = contrastRatio(colors.sheetTabInk(selected = false), colors.sheetTabTrack)
+        val selected = contrastRatio(colors.sheetTabInk(selected = true), colors.sheetSelection)
+        assertTrue("$family dark=$dark unselected tab is $unselected:1", unselected >= 4.5f)
+        assertTrue("$family dark=$dark selected tab is $selected:1", selected >= 4.5f)
+      }
+    }
   }
 
   @Test

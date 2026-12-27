@@ -5,7 +5,7 @@ internal enum class ChatDetailsPanelsTab { Details, Panels }
 /** A summary on the Details tab opened in full. */
 internal enum class ChatDetailsPage { People, Progress, PullRequests, Outputs }
 
-internal enum class ChatPanelId { SideChat, Files, Browser, Review, Subagents, Processes, Desktop, Dashboard, Terminal }
+internal enum class ChatPanelId { SideChat, Files, Browser, Review, Subagents, Processes, Desktop, Dashboard, Portal, Terminal, DeepResearch }
 
 /**
  * Where the sheet is. Kept apart from the UI so that every way in has a tested way back:

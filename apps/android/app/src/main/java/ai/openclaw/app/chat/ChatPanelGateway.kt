@@ -2,8 +2,7 @@ package ai.openclaw.app.chat
 
 import ai.openclaw.app.GatewayWorkspaceFile
 import ai.openclaw.app.asObjectOrNull
-import ai.openclaw.app.parseWorkspaceFile
-import ai.openclaw.app.parseWorkspaceListing
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -21,6 +20,8 @@ import kotlinx.serialization.json.putJsonArray
 
 internal const val SESSION_PULL_REQUESTS_SUBSCRIBE_METHOD = "controlUi.sessionPullRequests.subscribe"
 internal const val SESSION_PULL_REQUESTS_CHANGED_EVENT = "controlUi.sessionPullRequests.changed"
+internal const val PORTAL_LIST_METHOD = "portal.list"
+internal const val RESEARCH_LIST_METHOD = "deep-research.view.v1.list"
 internal const val SIDE_CHAT_QUESTION_MAX_CHARS = 400
 private const val SIDE_CHAT_TIMEOUT_MS = 180_000L
 private const val PANEL_READ_TIMEOUT_MS = 30_000L
@@ -85,48 +86,25 @@ internal class ChatPanelGateway(
     path: String,
   ): GatewayWorkspaceFile? = parseChatPanelFileContent(call(target, "sessions.files.get") { put("path", path) })
 
-  /** The agent's workspace, for a Gateway that does not list files per chat. It knows nothing about reads or writes. */
-  suspend fun workspaceFiles(
-    target: ChatPanelTarget,
-    folder: String?,
-  ): ChatPanelFiles {
-    val listing =
-      parseWorkspaceListing(workspaceCall(target, "agents.workspace.list", folder)) ?: error("agents.workspace.list returned no listing")
-    return ChatPanelFiles(
-      entries = listing.entries.map { ChatPanelFile(path = it.path, name = it.name, directory = it.isDirectory, size = it.size) },
-      truncated = listing.entries.size < listing.totalEntries,
-    )
-  }
-
-  suspend fun workspaceFile(
-    target: ChatPanelTarget,
-    path: String,
-  ): GatewayWorkspaceFile? = parseWorkspaceFile(workspaceCall(target, "agents.workspace.get", path))
-
-  private suspend fun workspaceCall(
-    target: ChatPanelTarget,
-    method: String,
-    path: String?,
-  ): JsonObject {
-    val params =
-      buildJsonObject {
-        put("agentId", target.agentId?.takeIf { it.isNotBlank() } ?: "main")
-        path?.takeIf(String::isNotEmpty)?.let { put("path", it) }
-      }
-    return parse(requester.request(target.gatewayStableId, method, params.toString(), PANEL_READ_TIMEOUT_MS), method)
-  }
-
   suspend fun outputs(target: ChatPanelTarget): List<ChatPanelOutput> = parseChatPanelOutputs(call(target, "artifacts.list"))
 
   suspend fun processes(target: ChatPanelTarget): List<ChatPanelProcess> = parseChatPanelProcesses(call(target, "sessions.processes.list", keyName = "key"))
 
+  /** Portals belong to the Gateway rather than to one chat, so this call names no chat. */
+  suspend fun portals(target: ChatPanelTarget): List<ChatPanelPortal> = parseChatPanelPortals(parse(requester.request(target.gatewayStableId, PORTAL_LIST_METHOD, "{}", PANEL_READ_TIMEOUT_MS), PORTAL_LIST_METHOD))
+
+  suspend fun research(target: ChatPanelTarget): List<ChatPanelResearch> = parseChatPanelResearch(call(target, RESEARCH_LIST_METHOD))
+
   suspend fun sideChat(target: ChatPanelTarget): List<ChatSideExchange> = parseChatSideExchanges(call(target, "sessions.companion.state"))
 
+  /** [isCurrent] is asked right before sending: a chat that is no longer the selected one must not be written to. */
   suspend fun askSideChat(
     target: ChatPanelTarget,
     askId: String,
     question: String,
+    isCurrent: () -> Boolean,
   ) {
+    requireCurrent(isCurrent)
     call(target, "sessions.companion.ask", timeoutMs = SIDE_CHAT_TIMEOUT_MS) {
       put("askId", askId)
       put("question", question)
@@ -137,8 +115,14 @@ internal class ChatPanelGateway(
   suspend fun resetSideChat(
     target: ChatPanelTarget,
     cancelAskId: String? = null,
+    isCurrent: () -> Boolean,
   ) {
+    requireCurrent(isCurrent)
     call(target, "sessions.companion.reset") { cancelAskId?.let { put("cancelAskId", it) } }
+  }
+
+  private fun requireCurrent(isCurrent: () -> Boolean) {
+    if (!isCurrent()) throw CancellationException("The selected conversation changed.")
   }
 
   /** Follows this chat's pull requests until cancelled. The subscription belongs to the connection, so it is always handed back. */

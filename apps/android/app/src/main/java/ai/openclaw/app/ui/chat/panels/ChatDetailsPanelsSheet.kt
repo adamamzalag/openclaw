@@ -5,9 +5,11 @@ import ai.openclaw.app.chat.ChatPanelTarget
 import ai.openclaw.app.chat.SessionDiffSnapshot
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.chat.ChatIcons
+import ai.openclaw.app.ui.design.ClawColors
 import ai.openclaw.app.ui.design.ClawIcon
 import ai.openclaw.app.ui.design.ClawIcons
 import ai.openclaw.app.ui.design.ClawPlainIconButton
+import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawSheetContainer
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.captionColorOn
@@ -39,12 +41,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -64,7 +68,9 @@ internal fun chatPanelLabel(panel: ChatPanelId): String =
     ChatPanelId.Processes -> nativeString("Processes")
     ChatPanelId.Desktop -> nativeString("Desktop")
     ChatPanelId.Dashboard -> nativeString("Dashboard")
+    ChatPanelId.Portal -> nativeString("Portal")
     ChatPanelId.Terminal -> nativeString("Terminal")
+    ChatPanelId.DeepResearch -> nativeString("Deep research")
   }
 
 internal fun chatPanelIcon(panel: ChatPanelId): ImageVector =
@@ -77,7 +83,9 @@ internal fun chatPanelIcon(panel: ChatPanelId): ImageVector =
     ChatPanelId.Processes -> ChatIcons.ListTree
     ChatPanelId.Desktop -> ClawIcons.Desktop
     ChatPanelId.Dashboard -> ChatIcons.LayoutDashboard
+    ChatPanelId.Portal -> ChatIcons.Globe
     ChatPanelId.Terminal -> ClawIcons.Terminal
+    ChatPanelId.DeepResearch -> ClawIcons.Search
   }
 
 @Composable
@@ -131,15 +139,17 @@ private fun CapsuleIcon(
 
 /**
  * Details and Panels for the open chat, over the chat rather than instead of it: the transcript, its scroll position and
- * the draft stay where they are.
+ * the draft stay where they are. [offered] is what the connection allows; whether this chat's workspace may be read is
+ * settled here, from the chat's own description. [isCurrent] says whether this chat is still the selected one.
  */
 @Composable
 internal fun ChatDetailsPanelsSheet(
   host: ChatDetailsPanelsHost,
   target: ChatPanelTarget,
   gateway: ChatPanelGateway,
-  access: ChatPanelAccess,
+  offered: ChatPanelAccess,
   chat: ChatDetailsChat,
+  isCurrent: () -> Boolean,
   loadDiff: suspend () -> SessionDiffSnapshot,
   onRefreshProgress: (() -> Unit)?,
   onOpenVersions: () -> Unit,
@@ -148,10 +158,11 @@ internal fun ChatDetailsPanelsSheet(
   webPanel: @Composable (ChatPanelId) -> Unit,
 ) {
   if (!host.controller.isOpen) return
+  val access = offered.copy(workspace = host.workspaceAccess)
   val choices = resolveChatPanels(access)
   // A dropped connection takes every panel away for a moment; only a live one can say a panel is really gone.
-  LaunchedEffect(choices, access.connected) {
-    if (access.connected) host.update { it.retain(choices.all) }
+  LaunchedEffect(choices, access) {
+    if (access.connected) host.update { it.retain(choices.all + ChatPanelId.entries.filter(access::awaitsWorkspace)) }
   }
   ChatDetailsReads(host, target, gateway, access, chat.running, loadDiff)
   ClawSheetContainer(controller = host.controller, scrollable = false) {
@@ -171,6 +182,10 @@ internal fun ChatDetailsPanelsSheet(
             ChatPanelsLauncher(choices, access.connected) { next -> host.update { it.openPanel(next) } }
           }
 
+          access.awaitsWorkspace(panel) -> {
+            WorkspaceAccessNote(checking = access.details && !host.details.failed && (host.details.loading || host.details.value == null), onRetry = host::refresh)
+          }
+
           !access.allows(panel) -> {
             ChatPanelNote(if (access.connected) nativeString("This panel is no longer available.") else nativeString("Offline. Reconnect to your Gateway to continue here."))
           }
@@ -178,12 +193,15 @@ internal fun ChatDetailsPanelsSheet(
           else -> {
             key(panel) {
               when (panel) {
-                ChatPanelId.Files -> ChatFilesPanel(host, target, gateway, access)
-                ChatPanelId.SideChat -> ChatSideChatPanel(host.sideChat, target, gateway, canReset = access.resetSideChat)
+                ChatPanelId.Files -> ChatFilesPanel(host, target, gateway)
+                ChatPanelId.SideChat -> ChatSideChatPanel(host.sideChat, target, gateway, canReset = access.resetSideChat, isCurrent = isCurrent)
                 ChatPanelId.Processes -> ChatProcessesPanel(host.processes, target, gateway)
                 ChatPanelId.Review -> ChatReviewPanel(host, onReference)
                 ChatPanelId.Subagents -> workersPanel(state.trail(panel).lastOrNull()) { worker -> host.update { it.push(panel, worker) } }
-                ChatPanelId.Browser, ChatPanelId.Desktop, ChatPanelId.Dashboard, ChatPanelId.Terminal -> webPanel(panel)
+                ChatPanelId.Portal -> ChatPortalsPanel(host.portals, target, gateway)
+                ChatPanelId.DeepResearch -> ChatResearchPanel(host.research, target, gateway)
+                ChatPanelId.Browser, ChatPanelId.Desktop, ChatPanelId.Dashboard -> webPanel(panel)
+                ChatPanelId.Terminal -> Unit
               }
             }
           }
@@ -204,8 +222,10 @@ private fun ChatDetailsReads(
   loadDiff: suspend () -> SessionDiffSnapshot,
 ) {
   LaunchedEffect(target, access.details, running, host.refreshes) {
-    if (access.details) host.details.read { gateway.details(target) }
+    if (access.details) host.readDetails { gateway.details(target) } else host.forgetWorkspaceAccess()
   }
+  // Nothing watches the connection while the sheet is closed, so the next opening asks again.
+  DisposableEffect(host) { onDispose(host::forgetWorkspaceAccess) }
   LaunchedEffect(target, access.changes, running, host.refreshes) {
     if (access.changes) host.diff.read(loadDiff)
   }
@@ -237,7 +257,7 @@ private fun SheetHeading(host: ChatDetailsPanelsHost) {
       )
     } else {
       Row(
-        modifier = Modifier.weight(1f).background(ClawTheme.colors.fill, RoundedCornerShape(ClawTheme.radii.pill)).selectableGroup(),
+        modifier = Modifier.weight(1f).background(ClawTheme.colors.sheetTabTrack, RoundedCornerShape(ClawTheme.radii.pill)).selectableGroup(),
       ) {
         SheetTab(nativeString("Details"), state.tab == ChatDetailsPanelsTab.Details, Modifier.weight(1f)) { host.update { it.select(ChatDetailsPanelsTab.Details) } }
         SheetTab(nativeString("Panels"), state.tab == ChatDetailsPanelsTab.Panels, Modifier.weight(1f)) { host.update { it.select(ChatDetailsPanelsTab.Panels) } }
@@ -246,6 +266,12 @@ private fun SheetHeading(host: ChatDetailsPanelsHost) {
     }
   }
 }
+
+/** What the two tabs are painted on. */
+internal val ClawColors.sheetTabTrack: Color
+  get() = fill.compositeOver(sheetBackground)
+
+internal fun ClawColors.sheetTabInk(selected: Boolean): Color = if (selected) text else captionColorOn(sheetTabTrack)
 
 @Composable
 private fun SheetTab(
@@ -259,14 +285,16 @@ private fun SheetTab(
     modifier =
       modifier
         .heightIn(min = ClawTheme.spacing.touchTarget)
+        .clip(shape)
+        // Outside the padding: the whole height takes the tap, not only the painted pill.
+        .selectable(selected = selected, role = Role.Tab, onClick = onSelect)
         .padding(4.dp)
         .clip(shape)
         .background(if (selected) ClawTheme.colors.sheetSelection else Color.Transparent)
-        .selectable(selected = selected, role = Role.Tab, onClick = onSelect)
         .heightIn(min = 40.dp),
     contentAlignment = Alignment.Center,
   ) {
-    Text(label, style = ClawTheme.type.label, color = if (selected) ClawTheme.colors.text else ClawTheme.colors.captionColorOn(ClawTheme.colors.sheetBackground))
+    Text(label, style = ClawTheme.type.label, color = ClawTheme.colors.sheetTabInk(selected))
   }
 }
 
@@ -318,6 +346,17 @@ private fun OpenPanelChips(host: ChatDetailsPanelsHost) {
         }
       }
     }
+  }
+}
+
+@Composable
+private fun WorkspaceAccessNote(
+  checking: Boolean,
+  onRetry: () -> Unit,
+) {
+  Column {
+    ChatPanelNote(if (checking) nativeString("Checking access to this chat’s workspace…") else nativeString("Couldn’t confirm access to this chat’s workspace."))
+    if (!checking) ClawSecondaryButton(nativeString("Try again"), onRetry, Modifier.fillMaxWidth().padding(horizontal = ClawTheme.spacing.sm))
   }
 }
 

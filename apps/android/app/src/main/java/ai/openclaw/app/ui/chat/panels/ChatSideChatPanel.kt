@@ -42,6 +42,7 @@ internal fun ChatSideChatPanel(
   target: ChatPanelTarget,
   gateway: ChatPanelGateway,
   canReset: Boolean,
+  isCurrent: () -> Boolean,
 ) {
   LaunchedEffect(target) { model.exchanges.read { gateway.sideChat(target) } }
   val exchanges = model.exchanges.value.orEmpty()
@@ -91,7 +92,7 @@ internal fun ChatSideChatPanel(
         item("failed") { Text(nativeString("The side chat couldn’t finish that. Try again."), style = ClawTheme.type.rowCaption, color = ClawTheme.colors.danger) }
       }
       if (canReset && pending == null && exchanges.isNotEmpty()) {
-        item("clear") { ClawSecondaryButton(nativeString("Clear side chat"), { model.clear(gateway, target) }, Modifier.fillMaxWidth()) }
+        item("clear") { ClawSecondaryButton(nativeString("Clear side chat"), { model.clear(gateway, target, isCurrent) }, Modifier.fillMaxWidth()) }
       }
     }
     Row(
@@ -106,9 +107,9 @@ internal fun ChatSideChatPanel(
         maxLines = 4,
       )
       if (pending != null && canReset) {
-        ClawPlainIconButton(ClawIcons.Stop, nativeString("Stop answering"), { model.stop(gateway, target) }, enabled = !pending.stopping)
+        ClawPlainIconButton(ClawIcons.Stop, nativeString("Stop answering"), { model.stop(gateway, target, isCurrent) }, enabled = !pending.stopping)
       } else {
-        ClawPlainIconButton(ChatIcons.Send, nativeString("Ask"), { model.ask(gateway, target) }, enabled = pending == null && model.draft.isNotBlank())
+        ClawPlainIconButton(ChatIcons.Send, nativeString("Ask"), { model.ask(gateway, target, isCurrent) }, enabled = pending == null && model.draft.isNotBlank())
       }
     }
   }

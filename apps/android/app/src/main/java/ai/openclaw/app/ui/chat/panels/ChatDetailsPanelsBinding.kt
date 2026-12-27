@@ -16,7 +16,6 @@ import ai.openclaw.app.ui.DesktopViewer
 import ai.openclaw.app.ui.chat.ChatWorkersInspector
 import ai.openclaw.app.ui.chat.chatBrowserUrl
 import ai.openclaw.app.ui.sessionDashboardUrl
-import ai.openclaw.app.ui.terminalUrl
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -48,7 +47,7 @@ internal fun ChatDetailsPanelsBinding(
   val stops by viewModel.chatWorkerStops.collectAsState()
   val connected = connection.isConnected
   val target = ChatPanelTarget(gatewayId, sessionKey, selection.owner.agentId)
-  val access =
+  val offered =
     ChatPanelAccess(
       connected = connected,
       methods = methods,
@@ -60,7 +59,6 @@ internal fun ChatDetailsPanelsBinding(
       browserPage = page?.browserFocusAvailable == true,
       browserTab = browserTab != null,
       dashboardPage = page?.let { sessionDashboardUrl(it.baseUrl, sessionKey, target.agentId) } != null,
-      workspaceReadBlocked = host.details.value?.workspaceReadBlocked == true,
     )
 
   fun current() = viewModel.isCurrentChatSelection(selection.owner, selection.generation)
@@ -68,8 +66,9 @@ internal fun ChatDetailsPanelsBinding(
     host = host,
     target = target,
     gateway = viewModel.chatPanels,
-    access = access,
+    offered = offered,
     chat = chat,
+    isCurrent = ::current,
     loadDiff = { viewModel.loadSessionDiff(sessionKey, target.agentId, gatewayId) },
     onRefreshProgress = onRefreshProgress?.let { refresh -> { if (current()) refresh() } },
     onOpenVersions = {
@@ -129,7 +128,6 @@ private fun ChatWebPanel(
     when (panel) {
       ChatPanelId.Browser -> browserTab?.let { chatBrowserUrl(page.baseUrl, target.sessionKey, it) }
       ChatPanelId.Dashboard -> sessionDashboardUrl(page.baseUrl, target.sessionKey, target.agentId)
-      ChatPanelId.Terminal -> terminalUrl(page.baseUrl)
       else -> null
     }
   if (url == null) {
