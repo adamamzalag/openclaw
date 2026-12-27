@@ -10,6 +10,8 @@ import ai.openclaw.app.chat.ChatReactionSummary
 import ai.openclaw.app.chat.ChatReplyTarget
 import ai.openclaw.app.chat.StoredChatDraft
 import ai.openclaw.app.chat.StoredChatInput
+import ai.openclaw.app.chat.chatReplyDisplayText
+import ai.openclaw.app.chat.chatReplyPreview
 import ai.openclaw.app.gateway.MessageReactionSummaryIdentitiesItem
 import android.content.Context
 import androidx.compose.ui.text.SpanStyle
@@ -59,6 +61,57 @@ class ChatReplySurfaceTest {
       recovered.removeOwners { it == other }
       assertNull(recovered[other])
     }
+
+  @Test
+  fun replyPreviewReadsWithoutMarkdownWhileTheStoredTextKeepsIt() {
+    val cases =
+      mapOf(
+        "**Wave 8** is _done_, ~~not~~ `pending`" to "Wave 8 is done, not pending",
+        "## Plan - see [the report](https://example.com/a_(b)) now" to "Plan - see the report now",
+        "> quoted\n- [x] first\n* second" to "quoted first second",
+        "```kotlin val a = b * c * d ```" to "val a = b * c * d",
+        "Keep `**literal**` and \\*stars\\*" to "Keep **literal** and *stars*",
+        "snake_case_name and 2 * 3 * 4 and C# stay" to "snake_case_name and 2 * 3 * 4 and C# stay",
+        "Cut **off in the mid" to "Cut off in the mid",
+        "Cut *off in the mid" to "Cut off in the mid",
+        "Cut (_off in the mid" to "Cut (off in the mid",
+        "Cut **between its closing marks*" to "Cut between its closing marks",
+        "Cut right after *" to "Cut right after",
+        "A [link cut](https://example.com/very…" to "A link cut",
+        "![diagram](a.png) and <https://example.com>" to "diagram and https://example.com",
+        "***" to "***",
+      )
+    for ((source, shown) in cases) assertEquals(source, shown, chatReplyDisplayText(source))
+
+    val reply = ChatReplyTarget.forMessage(null, "Alex", "**Wave 8** is done")
+    chatReplyDisplayText(checkNotNull(reply.preview))
+    assertEquals("**Wave 8** is done", reply.preview)
+    assertEquals("> **Wave 8** is done\n\n", reply.fallbackQuote())
+    assertEquals(StoredChatInput("Draft", reply), StoredChatInput.decode(StoredChatInput("Draft", reply).encode()))
+  }
+
+  @Test
+  fun aLongLinkBeforeTheWordsDoesNotUseUpTheReplyPreview() {
+    val source = "[Report](https://example.com/${"a".repeat(400)}) says the **launch** moved, see _notes_ " + "and more ".repeat(60)
+    val whole = ChatReplyTarget.forMessage("source", "Alex", source)
+    val shown = checkNotNull(whole.displayPreview)
+    assertTrue(shown, shown.startsWith("Report says the launch moved, see notes and more"))
+    assertTrue("The line is still cut: ${shown.length}", shown.length in 270..280)
+
+    // What is stored, sent and quoted is exactly what it was before the line was cleaned.
+    assertEquals(chatReplyPreview(source), whole.preview)
+    val stored = ChatReplyTarget("source", "Alex", source.take(280))
+    assertEquals(stored, whole)
+    assertEquals(stored.contentPart(), whole.contentPart())
+    assertEquals(StoredChatInput("Draft", stored).encode(), StoredChatInput("Draft", whole).encode())
+    val selected = ChatReplyTarget.forMessage("source", "Alex", source, selected = true)
+    assertEquals(source.take(500), selected.preview)
+    assertEquals("> ${source.take(500)}\n\n", selected.fallbackQuote())
+
+    val message = ChatMessage("local", "user", listOf(ChatMessageContent(text = source)), null, entryId = "source", senderLabel = "Alex")
+    assertEquals(shown, resolveChatReply(stored, listOf(ChatTimelineItem.Message(message)), null).target.displayPreview)
+    assertEquals("Nothing was cut here, so a literal mark stays", "Call _private first", ChatReplyTarget.forMessage("source", "Alex", "Call _private first").displayPreview)
+  }
 
   @Test
   fun admissionRecoversTheTargetOnlyOnRefusalAndPreservesNextReply() {

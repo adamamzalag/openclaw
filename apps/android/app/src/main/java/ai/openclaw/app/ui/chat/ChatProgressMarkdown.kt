@@ -112,7 +112,7 @@ private fun formatChatProgressNumber(value: Double): String =
 internal fun ChatProgressBar(progress: ChatProgressElement) {
   val label =
     progress.label
-      ?: "${nativeString("Task progress")} · ${formatChatProgressNumber(progress.value)}/${formatChatProgressNumber(progress.max)}"
+      ?: nativeString("\$done of \$total complete", formatChatProgressNumber(progress.value), formatChatProgressNumber(progress.max))
   Column(
     modifier = Modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(5.dp),

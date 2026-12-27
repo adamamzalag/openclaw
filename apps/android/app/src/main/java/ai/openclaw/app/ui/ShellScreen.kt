@@ -275,7 +275,7 @@ fun ShellScreen(
       }
       val returnToChatOrigin: () -> Boolean = {
         val origin = nav.popChatOrigin(viewModel.currentChatDestination())
-        if (origin != null) viewModel.switchChatSession(origin.chat.sessionKey, origin.chat.agentId)
+        if (origin != null) viewModel.returnToChat(origin)
         origin != null
       }
       val routeBack =

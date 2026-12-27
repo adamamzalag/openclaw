@@ -2,6 +2,7 @@ package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatReplyTarget
+import ai.openclaw.app.chat.chatReplyDisplayText
 import ai.openclaw.app.chat.chatReplyPreview
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawIcon
@@ -19,9 +20,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -49,23 +53,31 @@ internal fun resolveChatReply(
 
 private fun ChatMessage.asReplyTarget(agentName: String?): ChatReplyTarget {
   val author = if (role == "user") senderLabel ?: nativeString("You") else agentName ?: nativeString("OpenClaw")
-  return ChatReplyTarget(entryId, chatReplyPreview(author), chatReplyPreview(chatMessagePlainText(content)))
+  val text = chatMessagePlainText(content)
+  return ChatReplyTarget(entryId, chatReplyPreview(author), chatReplyPreview(text)).showing(text)
 }
+
+@Composable
+private fun replyPreview(target: ChatReplyTarget): String = remember(target.preview, target.displayPreview) { target.displayPreview ?: target.preview?.takeIf(String::isNotBlank)?.let { chatReplyDisplayText(it) } } ?: nativeString("Attachment")
 
 @Composable
 private fun replyLabel(target: ChatReplyTarget): String =
   if (target.unavailable || target.author.isNullOrBlank()) {
     nativeString("Original message unavailable")
   } else {
-    nativeString("Replying to \$author · \$preview", target.author, target.preview?.takeIf(String::isNotBlank) ?: nativeString("Attachment"))
+    nativeString("Replying to \$author · \$preview", target.author, replyPreview(target))
   }
 
+/** [dense] shares its row with the pills, so it shows the quoted words and leaves the author to the description. */
 @Composable
 internal fun ChatReplyBanner(
   target: ChatReplyTarget,
   onDismiss: () -> Unit,
+  dense: Boolean = false,
 ) {
   val colors = ClawTheme.colors
+  val label = replyLabel(target)
+  val shown = if (dense && !target.unavailable && !target.author.isNullOrBlank()) replyPreview(target) else label
   Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceRaised) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(start = 12.dp),
@@ -73,7 +85,14 @@ internal fun ChatReplyBanner(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       ClawIcon(ClawIcons.Reply, contentDescription = null, size = 16.dp, tint = colors.captionColorOn(colors.surfaceRaised))
-      Text(replyLabel(target), Modifier.weight(1f), style = ClawTheme.type.caption, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(
+        text = shown,
+        modifier = Modifier.weight(1f).semantics { if (shown != label) contentDescription = label },
+        style = ClawTheme.type.caption,
+        color = colors.text,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
       ClawIconButton(ClawIcons.Close, nativeString("Cancel reply"), onDismiss)
     }
   }

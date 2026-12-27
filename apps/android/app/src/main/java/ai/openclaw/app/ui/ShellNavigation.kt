@@ -30,11 +30,20 @@ internal data class ChatDestination(
   fun isReachableFrom(current: ChatDestination): Boolean = gatewayId == current.gatewayId && owner != null
 }
 
-/** The chat a linked thread was opened from. */
+/** Where a chat was being read. Row keys change with every history load, so [entryId] is what finds the row again. */
+@Serializable
+internal data class ChatReadingPosition(
+  val itemKey: String,
+  val offset: Int,
+  val entryId: String? = null,
+)
+
+/** The chat a linked thread was opened from, and the place in it unless it was at the latest reply. */
 @Serializable
 internal data class ChatOrigin(
   val chat: ChatDestination,
   val title: String,
+  val reading: ChatReadingPosition? = null,
 )
 
 @Serializable

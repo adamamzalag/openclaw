@@ -145,6 +145,14 @@ internal fun workersSummary(workers: ChatWorkers): String? =
     else -> null
   }
 
+/** The number in [workersSummary], when it has one. */
+internal fun workersCount(workers: ChatWorkers): Int? =
+  when {
+    workers.working > 0 -> workers.working
+    workers.unlistedActivity -> null
+    else -> workers.paused.takeIf { it > 0 } ?: workers.recentlyFinished.takeIf { it > 0 }
+  }
+
 @Composable
 private fun workerTitle(worker: ChatWorker): String {
   val unnamed = nativeString("Worker")

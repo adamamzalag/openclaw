@@ -3,6 +3,7 @@ package ai.openclaw.app.ui.chat
 import ai.openclaw.app.GatewayModelSummary
 import ai.openclaw.app.GatewayModelUnavailableReason
 import ai.openclaw.app.brandDisplayName
+import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.i18n.NativeText
 import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.providerDisplayName
@@ -27,6 +28,33 @@ internal fun chatModelDisplayName(
     .joinToString(" ") { part ->
       brandDisplayName(part) ?: part.replaceFirstChar { it.titlecase(Locale.ROOT) }
     }.ifEmpty { id }
+}
+
+/**
+ * What the model chip says. It keeps the last known name while a chat's model is still loading, and stays blank rather
+ * than calling an unknown model "Model" and correcting itself a moment later.
+ */
+internal class ChatModelLabels {
+  // Each agent has its own catalog, so one agent's alias says nothing about the same reference elsewhere.
+  private val names = mutableMapOf<Triple<String?, String, String>, String>()
+  private val shown = mutableMapOf<ChatComposerOwner, String>()
+
+  fun resolve(
+    owner: ChatComposerOwner,
+    modelRef: String?,
+    catalogName: String?,
+    settled: Boolean,
+    unknown: String,
+  ): String {
+    if (modelRef == null) {
+      if (!settled) return shown[owner].orEmpty()
+      shown.remove(owner)
+      return unknown
+    }
+    val key = Triple(owner.gatewayStableId, owner.agentId, modelRef)
+    if (!catalogName.isNullOrBlank()) names[key] = catalogName
+    return chatModelDisplayName(modelRef, catalogName ?: names[key]).also { shown[owner] = it }
+  }
 }
 
 internal class ChatModelSearch(

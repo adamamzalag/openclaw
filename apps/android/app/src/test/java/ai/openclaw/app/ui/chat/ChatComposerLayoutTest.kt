@@ -39,6 +39,7 @@ import ai.openclaw.app.chat.ChatOutboxItem
 import ai.openclaw.app.chat.ChatOutboxStatus
 import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatQuestionStatus
+import ai.openclaw.app.chat.ChatReplyTarget
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatSessionGoal
 import ai.openclaw.app.chat.ChatThinkingLevelOption
@@ -1336,7 +1337,7 @@ class ChatComposerLayoutTest {
       fun assertClear() {
         val dock = composer.getUnclippedBoundsInRoot()
         val tail = latest.assertIsDisplayed().getUnclippedBoundsInRoot()
-        assertTrue("Resting reply $tail must clear dock $dock and fade", tail.bottom <= dock.top - 24.dp)
+        assertTrue("Resting reply $tail must clear dock $dock and fade", tail.bottom <= dock.top - ChatDockClearance)
         val transcript = readerTranscript()
         assertTrue(transcript.getUnclippedBoundsInRoot().bottom >= dock.bottom)
         assertEquals(transcriptId, transcript.fetchSemanticsNode().id)
@@ -1351,6 +1352,217 @@ class ChatComposerLayoutTest {
       assertTrue(composer.getUnclippedBoundsInRoot().bottom < before.bottom)
       assertClear()
     }
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h720dp-mdpi")
+  fun jumpControlFloatsOverTextWithoutTakingReadingHeight() {
+    withReaderHistory(assistantCount = 3, assistantText = { "Reader answer ${it + 1} " + List(400) { "word" }.joinToString(" ") }, useChatShell = true) {
+      val composer = composeRule.onNodeWithTag("chat-composer-surface").getUnclippedBoundsInRoot()
+      val before = readerTranscript().getUnclippedBoundsInRoot()
+      jumpToLatestControl().assertDoesNotExist()
+      readerTranscript().performTouchInput { swipeDown() }
+      val jump = jumpToLatestControl().assertIsDisplayed().getUnclippedBoundsInRoot()
+      assertJumpFloatsAboveComposer()
+      assertEquals("Jump takes no height from the conversation", before, readerTranscript().getUnclippedBoundsInRoot())
+      assertEquals(composer, composeRule.onNodeWithTag("chat-composer-surface").getUnclippedBoundsInRoot())
+
+      // Text runs on beside the control; a band cleared for it would be a blank shelf over the composer.
+      val viewport = composeRule.onNodeWithTag("chat-viewport")
+      val origin = viewport.getUnclippedBoundsInRoot()
+      val pixels = viewport.captureToImage().toPixelMap()
+      with(composeRule.density) {
+        val canvas = pixels[2, (composer.top - origin.top - 40.dp).roundToPx()].luminance()
+        val rows = (composer.top - origin.top - 48.dp).roundToPx() until (composer.top - origin.top - ChatDockClearance).roundToPx()
+        val columns = 20.dp.roundToPx() until (jump.left - origin.left).roundToPx()
+        val inked = rows.count { y -> columns.any { x -> kotlin.math.abs(pixels[x, y].luminance() - canvas) > 0.2f } }
+        assertTrue("Lines beside the jump control stay visible: $inked of ${rows.count()} rows", inked >= rows.count() / 4)
+      }
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h720dp-mdpi")
+  fun replyKeyboardAndJumpTogetherKeepAReadableConversation() {
+    withReaderHistory(assistantCount = 24, useChatShell = true) { model ->
+      showProgressCard(model, listOf("Inspect the Android layout", "Implement the panel", "Verify the result"))
+      composeRule.runOnIdle { model.setChatReplyDraft(ChatReplyTarget("source", "Alex", "**Wave 8** is done"), model.captureChatShareOwner()) }
+      composerEditor().performClick()
+      composeRule.onNodeWithTag("chat-composer-shared-row").assertDoesNotExist()
+      composeRule.onNodeWithText("Wave 8 is done", substring = true).assertIsDisplayed()
+      applyChatImeInsets()
+      readerTranscript().performTouchInput { swipeDown() }
+      val row = composeRule.onNodeWithTag("chat-composer-shared-row").assertIsDisplayed().getUnclippedBoundsInRoot()
+      val transcript = readerTranscript().getUnclippedBoundsInRoot()
+      assertTrue("The message being answered stays readable: $transcript over $row", row.top - transcript.top >= ChatReadingFloor)
+      val jump = jumpToLatestControl().assertIsDisplayed().getUnclippedBoundsInRoot()
+      assertTrue("Jump stays off the reply: $jump over $row", jump.bottom <= row.top)
+      composeRule.onNodeWithText("Wave 8 is done").assertIsDisplayed()
+      composeRule.onNodeWithText("Step 1 of 3").assertIsDisplayed()
+      assertTrue(composeRule.onNodeWithTag("chat-progress-pill").getUnclippedBoundsInRoot().let { it.bottom - it.top } >= 48.dp)
+      composeRule.onNodeWithContentDescription("Cancel reply").assertIsDisplayed().performClick()
+      composeRule.onNodeWithTag("chat-composer-shared-row").assertDoesNotExist()
+      composeRule.runOnIdle { assertEquals(null, model.chatReplies[model.captureChatShareOwner()]) }
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h720dp-mdpi")
+  fun slashSuggestionsUnderAReplyAndKeyboardLeaveTheReadingFloor() {
+    val height = mutableStateOf(640.dp)
+    withReaderHistory(assistantCount = 24, viewportHeight = { height.value }, useChatShell = true) { model ->
+      showProgressCard(model, listOf("Inspect the Android layout", "Implement the panel"))
+      composeRule.runOnIdle {
+        controllerFlow<List<ChatCommandEntry>>("_commands").value =
+          List(14) { ChatCommandEntry(name = "plugin${it + 1}", description = "Plugin ${it + 1}", textAliases = listOf("/plugin${it + 1}")) }
+        model.setChatReplyDraft(ChatReplyTarget("source", "Alex", "Wave 8 is done"), model.captureChatShareOwner())
+      }
+      composerEditor().performClick()
+      composerEditor().performTextReplacement("/plugin")
+      applyChatImeInsets()
+      val commands = composeRule.onNodeWithTag("chat-slash-commands")
+      val modes = mutableSetOf<Boolean>()
+      for (paneHeight in (720 downTo 560 step 8).map { it.dp }) {
+        composeRule.runOnIdle { height.value = paneHeight }
+        composeRule.waitForIdle()
+        val compact = composeRule.onAllNodesWithContentDescription(nativeString("Details")).fetchSemanticsNodes().isNotEmpty()
+        modes += compact
+        // Below this the commands wait in Details instead of covering the conversation.
+        if (compact) continue
+        val dock = commands.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val reader = composeRule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot()
+        assertTrue("At $paneHeight the commands keep a usable row: $dock", dock.bottom - dock.top >= 47.dp)
+        assertTrue("At $paneHeight the reader keeps its floor: $reader over $dock", dock.top - reader.top >= ChatReadingFloor)
+        composeRule.onNodeWithText("Wave 8 is done", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(nativeString("Send")).assertIsDisplayed()
+      }
+      assertEquals("The sweep crosses into compact mode", setOf(true, false), modes)
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h800dp-mdpi")
+  fun slashSuggestionsWithoutAReplyLeaveTheReadingFloor() =
+    assertReadingFloorWithoutReply(
+      prepare = { composerEditor().performTextReplacement("/") },
+      auxiliary = { composeRule.onNodeWithTag("chat-slash-commands") },
+    )
+
+  @Test
+  @Config(qualifiers = "w360dp-h800dp-mdpi")
+  fun noticeWithoutAReplyLeavesTheReadingFloor() =
+    assertReadingFloorWithoutReply(
+      prepare = { model ->
+        composeRule.runOnIdle {
+          model.chatComposerState.reportAttachmentNotice(model.captureChatShareOwner(), ChatComposerAttachmentNotice(unidentified = true))
+        }
+      },
+      auxiliary = { composeRule.onNodeWithContentDescription(nativeString("Dismiss attachment warning")) },
+    )
+
+  @Test
+  @Config(qualifiers = "w360dp-h800dp-mdpi")
+  fun longDraftWithoutAReplyLeavesTheReadingFloor() = assertReadingFloorWithoutReply(prepare = { composerEditor().performTextReplacement((1..20).joinToString("\n") { "Draft line $it" }) })
+
+  /** Sweeps portrait phones with pills and an open keyboard: the dock gives up its own rows before the reading floor. */
+  private fun assertReadingFloorWithoutReply(
+    prepare: (MainViewModel) -> Unit,
+    auxiliary: (() -> SemanticsNodeInteraction)? = null,
+  ) {
+    val height = mutableStateOf(640.dp)
+    withReaderHistory(assistantCount = 24, viewportHeight = { height.value }, useChatShell = true) { model ->
+      showProgressCard(model, listOf("Inspect the Android layout", "Implement the panel"))
+      composerEditor().performClick()
+      prepare(model)
+      applyChatImeInsets(keyboardHeight = 276.dp, statusBarHeight = 24.dp)
+      val pill = { composeRule.onNodeWithTag("chat-progress-pill") }
+      val content = listOfNotNull(pill, auxiliary)
+      val modes = mutableSetOf<Boolean>()
+      for (paneHeight in (760 downTo 560 step 8).map { it.dp }) {
+        composeRule.runOnIdle { height.value = paneHeight }
+        composeRule.waitForIdle()
+        val compact = composeRule.onAllNodesWithContentDescription(nativeString("Details")).fetchSemanticsNodes().isNotEmpty()
+        modes += compact
+        val reader = composeRule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot()
+        val composer = composeRule.onNodeWithTag("chat-composer-surface").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val dockTop = if (compact) composer.top else content.minOf { it().assertIsDisplayed().getUnclippedBoundsInRoot().top }
+        assertTrue("At $paneHeight the reader starts below the status bar: $reader", reader.top >= 24.dp)
+        assertTrue("At $paneHeight the composer clears the keyboard: $composer", composer.bottom <= paneHeight - 276.dp)
+        val reading = minOf(reader.bottom, dockTop) - reader.top
+        assertTrue("At $paneHeight (compact=$compact) only $reading is left to read: $reader over $dockTop", reading >= ChatReadingFloor)
+        composerEditor().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(nativeString("Permissions")).assertIsDisplayed()
+        if (compact) {
+          composeRule.onNodeWithContentDescription(nativeString("Details")).performClick()
+          content.forEach { it().performScrollTo().assertIsDisplayed() }
+          composeRule.onNodeWithContentDescription(nativeString("Close")).performClick()
+        }
+      }
+      assertEquals("The sweep crosses into compact mode", setOf(true, false), modes)
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h720dp-mdpi")
+  fun sharedRowKeepsWorkerAndProgressCountsWholeAtPhoneWidth() {
+    val scale = mutableStateOf(1f)
+    withReaderHistory(assistantCount = 24, fontScale = { scale.value }, useChatShell = true) { model ->
+      val key = model.chatSessionKey.value
+      showProgressCard(model, List(20) { "Planned item ${it + 1}" }, current = 11)
+      val workers = List(12) { runningWorker(key).copy(key = "agent:main:subagent:worker-$it", activeRunIds = listOf("run-$it")) }
+      publishSessionRows(model, ChatSessionEntry(key, 2, label = "Current thread"), *workers.toTypedArray())
+      composeRule.runOnIdle { model.setChatReplyDraft(ChatReplyTarget("source", "Alex", "Wave 8 is done"), model.captureChatShareOwner()) }
+      composerEditor().performClick()
+      applyChatImeInsets()
+
+      fun assertWhole(
+        text: SemanticsNodeInteraction,
+        count: String,
+      ) {
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        text.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+        val shown = layouts.single()
+        assertTrue("The count is on screen: ${shown.layoutInput.text}", count in shown.layoutInput.text)
+        assertFalse("No ellipsis in ${shown.layoutInput.text}", shown.isLineEllipsized(0))
+        assertTrue("All of ${shown.layoutInput.text} is drawn", shown.multiParagraph.maxIntrinsicWidth <= shown.size.width)
+      }
+      val worker = nativeString("\$count working", 12)
+      for (fontScale in listOf(1f, 1.3f)) {
+        composeRule.runOnIdle { scale.value = fontScale }
+        composeRule.waitForIdle()
+        val row = composeRule.onNodeWithTag("chat-composer-shared-row").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertWhole(composeRule.onNode(hasContentDescription("Step 12 of 20", substring = true) and hasAnyAncestor(hasTestTag("chat-progress-pill")), useUnmergedTree = true), "12")
+        assertWhole(composeRule.onNode(hasContentDescription(worker) and hasAnyAncestor(hasTestTag("chat-activity-strip")), useUnmergedTree = true), "12")
+        val strip = composeRule.onNodeWithTag("chat-activity-strip")
+        assertEquals("The worker pill needs no scrolling", 0f, strip.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange].maxValue(), 0f)
+        val progress =
+          composeRule
+            .onNodeWithTag("chat-progress-pill")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .getUnclippedBoundsInRoot()
+        assertTrue("Progress stays inside the row: $progress in $row", progress.right <= row.right)
+        val cancel = composeRule.onNodeWithContentDescription("Cancel reply").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Cancel keeps a full target: $cancel", cancel.right - cancel.left >= 48.dp && cancel.right <= strip.getUnclippedBoundsInRoot().left)
+      }
+      composeRule.onNode(hasContentDescription(worker) and hasClickAction()).performTouchInput { click() }
+      composeRule.onNodeWithTag("chat-workers-list").assertIsDisplayed()
+      backFromSheet()
+      composeRule.onNodeWithContentDescription("Cancel reply").performTouchInput { click() }
+      composeRule.runOnIdle { assertEquals(null, model.chatReplies[model.captureChatShareOwner()]) }
+    }
+  }
+
+  @Test
+  fun longPlanScrollsUnderItsTitleAndClose() {
+    val viewModel = showChat(viewportHeight = { 640.dp })
+    showProgressCard(viewModel, List(40) { "Planned item ${it + 1}" })
+    composeRule.onNodeWithContentDescription(nativeString("Expand progress card")).performClick()
+    val close = composeRule.onNodeWithText(nativeString("Close"))
+    val before = close.assertIsDisplayed().getUnclippedBoundsInRoot()
+    composeRule.onNodeWithText("Planned item 40").performScrollTo().assertIsDisplayed()
+    assertEquals("Close stays put while the plan scrolls", before, close.assertIsDisplayed().getUnclippedBoundsInRoot())
+    composeRule.onNodeWithText("Step 1 of 40 · 0 complete", substring = true).assertIsDisplayed()
   }
 
   @Test
@@ -1867,7 +2079,7 @@ class ChatComposerLayoutTest {
     val details = nativeString("Details")
     for (scale in listOf(1f, 2f)) {
       val modes = mutableSetOf<Boolean>()
-      for (paneHeight in listOf(232.dp) + (240..400 step 8).map { it.dp }) {
+      for (paneHeight in listOf(232.dp) + (240..560 step 8).map { it.dp }) {
         composeRule.runOnIdle {
           fontScale.value = scale
           height.value = paneHeight
@@ -1890,7 +2102,10 @@ class ChatComposerLayoutTest {
         } else {
           val visible = auxiliary().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
           assertTrue("$pane leaves only $visible for auxiliary content", visible.height >= 32f)
-          composeRule.onNodeWithContentDescription(nativeString("Remove attachment")).assertIsDisplayed()
+          val attachment = composeRule.onNodeWithContentDescription(nativeString("Remove attachment")).assertIsDisplayed().getUnclippedBoundsInRoot()
+          val transcript = composeRule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot()
+          val reading = minOf(visible.top, attachment.top.value) - transcript.top.value
+          assertTrue("$pane leaves only $reading to read", reading >= ChatReadingFloor.value)
         }
       }
       assertEquals("The sweep at ${scale}x must cross the compact boundary", setOf(true, false), modes)
@@ -2996,14 +3211,19 @@ class ChatComposerLayoutTest {
     }
   }
 
-  private fun applyChatImeInsets() {
-    val keyboard = with(composeRule.density) { 220.dp.roundToPx() }
+  private fun applyChatImeInsets(
+    keyboardHeight: Dp = 220.dp,
+    statusBarHeight: Dp = 0.dp,
+  ) {
+    val keyboard = with(composeRule.density) { keyboardHeight.roundToPx() }
+    val status = with(composeRule.density) { statusBarHeight.roundToPx() }
     val navigation = with(composeRule.density) { 24.dp.roundToPx() }
     composeRule.runOnIdle {
       ViewCompat.dispatchApplyWindowInsets(
         insetView,
         WindowInsetsCompat
           .Builder()
+          .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, status, 0, 0))
           .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navigation))
           .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard))
           .setVisible(WindowInsetsCompat.Type.ime(), true)
@@ -6605,7 +6825,7 @@ class ChatComposerLayoutTest {
 
   @Test
   fun longProgressPlanKeepsEditorAndStopVisibleAndLastStepReachable() {
-    val viewModel = showChat()
+    val viewModel = showChat(viewportHeight = { 440.dp })
     openComposer()
     val steps = List(20) { index -> "Step ${index + 1}: verify the Android chat behavior and document the result." }
     showProgressCard(viewModel, steps)
@@ -6873,6 +7093,7 @@ class ChatComposerLayoutTest {
     val editorBefore = editor.getUnclippedBoundsInRoot()
     assertTrue("The strip sits above the composer without touching it: $pillBefore $composerBefore", pillBefore.bottom <= composerBefore.top)
     assertTrue("The pill keeps a full touch target", pillBefore.bottom - pillBefore.top >= 48.dp)
+    pill.assert(hasText("Step 1 of 3")).assert(hasContentDescription("Step 1 of 3 · 0 complete"))
     composeRule.onNodeWithContentDescription(nativeString("Expand progress card")).performClick()
 
     composeRule.onNodeWithTag("chat-progress-card").assertIsDisplayed().assert(hasAnyAncestor(isDialog()))
@@ -6933,7 +7154,7 @@ class ChatComposerLayoutTest {
 
   @Test
   fun progressCardRendersProgressMarkupAsANativeBar() {
-    val viewModel = showChat()
+    val viewModel = showChat(viewportHeight = { 440.dp })
     showProgressCard(
       viewModel = viewModel,
       steps = emptyList(),
@@ -6974,7 +7195,7 @@ class ChatComposerLayoutTest {
 
   @Test
   fun progressCardKeepsWarningAfterDisclosure() {
-    val viewModel = showChat()
+    val viewModel = showChat(viewportHeight = { 440.dp })
     showProgressCard(
       viewModel = viewModel,
       steps = emptyList(),
@@ -6996,7 +7217,7 @@ class ChatComposerLayoutTest {
 
   @Test
   fun progressCardRendersAdjacentBarsWithoutLeakingMarkup() {
-    val viewModel = showChat()
+    val viewModel = showChat(viewportHeight = { 440.dp })
     showProgressCard(
       viewModel = viewModel,
       steps = emptyList(),
@@ -7238,6 +7459,7 @@ class ChatComposerLayoutTest {
     viewModel: MainViewModel,
     steps: List<String>,
     markdown: String? = null,
+    current: Int = 0,
   ) {
     val response =
       buildJsonObject {
@@ -7255,7 +7477,18 @@ class ChatComposerLayoutTest {
                   add(
                     buildJsonObject {
                       put("step", JsonPrimitive(step))
-                      put("status", JsonPrimitive(if (index == 0) "in_progress" else "pending"))
+                      put(
+                        "status",
+                        JsonPrimitive(
+                          if (index == current) {
+                            "in_progress"
+                          } else if (index < current) {
+                            "completed"
+                          } else {
+                            "pending"
+                          },
+                        ),
+                      )
                     },
                   )
                 }
@@ -7491,7 +7724,7 @@ class ChatComposerLayoutTest {
     text: String = "",
     attachment: PendingAttachment? = null,
   ) {
-    val viewModel = showChat()
+    val viewModel = showChat(viewportHeight = { 440.dp })
     val owner = viewModel.captureChatShareOwner()
     composeRule.runOnIdle {
       assertTrue("The prior run must remain active", controller.pendingRunCount.value > 0)

@@ -11,18 +11,26 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -93,7 +101,16 @@ internal fun hasChatMessageInfo(
   metadata: List<Pair<String, String>>,
 ): Boolean = timestampMs != null || metadata.isNotEmpty()
 
-internal val LocalChatInfoExpanded = staticCompositionLocalOf<MutableState<Boolean>?> { null }
+/** Whether one message's info is open, shared by its timestamp and its Message info action. */
+@Stable
+internal class ChatMessageInfoState {
+  var open by mutableStateOf(false)
+
+  /** Timestamps on screen that can carry the popover; without one the message itself does. */
+  var anchors by mutableIntStateOf(0)
+}
+
+internal val LocalChatMessageInfo = staticCompositionLocalOf<ChatMessageInfoState?> { null }
 
 @Composable
 private fun absoluteTimestamp(timestampMs: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.LONG, LocalConfiguration.current.locales[0]).format(Date(timestampMs))
@@ -106,8 +123,9 @@ internal fun ChatMessageTimestamp(
   relative: Boolean = false,
   alwaysInteractive: Boolean = false,
 ) {
-  val shared = LocalChatInfoExpanded.current
-  val expanded: MutableState<Boolean> = shared ?: remember(timestampMs, metadata) { mutableStateOf(false) }
+  val shared = LocalChatMessageInfo.current
+  val own = remember(timestampMs, metadata) { ChatMessageInfoState() }
+  val info = shared ?: own
   val locale = LocalConfiguration.current.locales[0]
   val label =
     when {
@@ -117,19 +135,25 @@ internal fun ChatMessageTimestamp(
     }
   val absolute = timestampMs?.let { absoluteTimestamp(it) }
   val interactive = alwaysInteractive || shared != null || metadata.isNotEmpty()
+  if (interactive) {
+    DisposableEffect(info) {
+      info.anchors++
+      onDispose { info.anchors-- }
+    }
+  }
   val trigger =
     if (interactive) {
       Modifier
         .sizeIn(minWidth = ClawTheme.spacing.touchTarget, minHeight = ClawTheme.spacing.touchTarget)
-        .clickable(role = Role.Button, onClickLabel = nativeString("Message information")) { expanded.value = !expanded.value }
+        .clickable(role = Role.Button, onClickLabel = nativeString("Message information")) { info.open = !info.open }
         .semantics {
           contentDescription = if (absolute != null) nativeString("Message information for \$timestamp", absolute) else label
-          stateDescription = if (expanded.value) nativeString("Expanded") else nativeString("Collapsed")
+          stateDescription = if (info.open) nativeString("Expanded") else nativeString("Collapsed")
         }
     } else {
       Modifier.semantics { contentDescription = absolute ?: label }
     }
-  Column(modifier) {
+  Box(modifier) {
     Box(trigger, contentAlignment = Alignment.CenterStart) {
       Text(
         text = label,
@@ -142,25 +166,32 @@ internal fun ChatMessageTimestamp(
         overflow = TextOverflow.Ellipsis,
       )
     }
-    if (shared == null && expanded.value && interactive) ChatMessageInfoRow(timestampMs, metadata)
+    if (info.open && interactive) ChatMessageInfoOverlay(timestampMs, metadata) { info.open = false }
   }
 }
 
+/** The recorded facts of one message, floating by its time so that reading them never moves the message. */
 @Composable
-internal fun ChatMessageInfoRow(
+internal fun ChatMessageInfoOverlay(
   timestampMs: Long?,
   metadata: List<Pair<String, String>>,
+  onDismiss: () -> Unit,
 ) {
-  val tint = ClawTheme.colors.captionColorOn(ClawTheme.colors.canvas)
-  val style = ClawTheme.type.caption.tabularNumerals()
-  FlowRow(
-    modifier = Modifier.padding(vertical = 4.dp),
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-    verticalArrangement = Arrangement.spacedBy(2.dp),
-  ) {
-    timestampMs?.let { Text(absoluteTimestamp(it), style = style, color = tint) }
-    metadata.forEach { (name, value) ->
-      Text(nativeString("\$label: \$value", name, value), style = style, color = tint)
+  ChatAnchoredOverlay(title = nativeString("Message info"), shape = RoundedCornerShape(16.dp), onDismiss = onDismiss) {
+    val style = ClawTheme.type.caption.tabularNumerals()
+    Column(
+      modifier =
+        Modifier
+          .testTag("chat-message-info")
+          .widthIn(max = 320.dp)
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 16.dp, vertical = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      timestampMs?.let { Text(absoluteTimestamp(it), style = style.copy(fontWeight = FontWeight.SemiBold), color = ClawTheme.colors.text) }
+      metadata.forEach { (name, value) ->
+        Text(nativeString("\$label: \$value", name, value), style = style, color = ClawTheme.colors.captionColorOn(ClawTheme.colors.surfaceRaised))
+      }
     }
   }
 }

@@ -98,7 +98,7 @@ internal fun ClawChatPill(
       shadowElevation = if (colors.isDark) 0.dp else 2.dp,
     ) {
       Row(
-        modifier = Modifier.heightIn(min = ClawTheme.spacing.control).padding(horizontal = 14.dp, vertical = 6.dp),
+        modifier = Modifier.heightIn(min = ClawTheme.spacing.control).padding(horizontal = CLAW_CHAT_PILL_PADDING, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         content = content,
@@ -107,12 +107,16 @@ internal fun ClawChatPill(
   }
 }
 
+internal val CLAW_CHAT_PILL_PADDING = 14.dp
+
 @Immutable
 internal data class ClawActivityPill(
   val key: String,
   val label: String,
   val icon: ImageVector? = null,
   val working: Boolean = false,
+  /** Stands in for [label] where the row is tight; the label is still spoken. */
+  val count: Int? = null,
   val onClick: () -> Unit,
 )
 
@@ -145,7 +149,11 @@ internal fun ClawActivityPillStrip(
 }
 
 @Composable
-internal fun ActivityPill(pill: ClawActivityPill) {
+internal fun ActivityPill(
+  pill: ClawActivityPill,
+  dense: Boolean = false,
+) {
+  val count = pill.count?.takeIf { dense }?.toString()
   val colors = ClawTheme.colors
   val interactionSource = remember { MutableInteractionSource() }
   ClawChatPill(
@@ -168,7 +176,13 @@ internal fun ActivityPill(pill: ClawActivityPill) {
     } else if (pill.icon != null) {
       ClawIcon(pill.icon, contentDescription = null, size = 16.dp)
     }
-    Text(text = pill.label, style = ClawTheme.type.sectionQuiet.tabularNumerals(), maxLines = 1, modifier = Modifier.widthIn(max = 200.dp), overflow = TextOverflow.Ellipsis)
+    Text(
+      text = count ?: pill.label,
+      style = ClawTheme.type.sectionQuiet.tabularNumerals(),
+      maxLines = 1,
+      modifier = Modifier.widthIn(max = 200.dp).semantics { if (count != null) contentDescription = pill.label },
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 

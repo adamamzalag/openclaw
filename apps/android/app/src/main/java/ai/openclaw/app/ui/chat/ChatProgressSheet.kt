@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -67,14 +69,22 @@ internal fun ChatProgressSheet(
       if (steps.isEmpty()) {
         activityLabel
       } else {
-        nativeString("\$activityLabel \u00b7 \$currentPosition/\${steps.size}", activityLabel, progress.position, steps.size)
+        nativeString("\$activityLabel \u00b7 \$progressLabel", activityLabel, progressFullLabel(card, progress))
       },
     reset = onRefresh?.let { ClawSheetReset(refreshLabel, enabled = phase != ChatProgressRefreshPhase.Pending, onReset = it) },
     doneLabel = nativeString("Close"),
+    // A long plan scrolls under its title, so Refresh and Close stay within reach.
+    scrollable = false,
   ) {
     val surface = ClawTheme.colors.sheetBackground
     Column(
-      modifier = Modifier.fillMaxWidth().testTag("chat-progress-card").padding(horizontal = 20.dp, vertical = ClawTheme.spacing.xs),
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .weight(1f, fill = false)
+          .testTag("chat-progress-card")
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 20.dp, vertical = ClawTheme.spacing.xs),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       if (onRefresh != null && phase != null) ProgressRefreshStatus(phase)

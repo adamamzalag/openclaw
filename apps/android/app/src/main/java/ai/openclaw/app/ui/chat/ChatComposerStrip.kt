@@ -5,6 +5,7 @@ import ai.openclaw.app.chat.ChatProgressCard
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ActivityPill
+import ai.openclaw.app.ui.design.CLAW_CHAT_PILL_PADDING
 import ai.openclaw.app.ui.design.ClawActivityPill
 import ai.openclaw.app.ui.design.ClawChatPill
 import ai.openclaw.app.ui.design.ClawIcon
@@ -49,11 +50,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -61,6 +65,12 @@ import androidx.compose.ui.unit.dp
 private val ATTACHMENT_PILL_MAX_WIDTH = 240.dp
 private val PILL_TEXT_MAX_WIDTH = 200.dp
 private const val PROGRESS_PILL_SHARED_FRACTION = 0.5f
+
+/** Beside other pills the count comes first; below this width the step's name would be cut to a letter or two. */
+private val PROGRESS_PILL_STEP_MIN_WIDTH = 200.dp
+
+/** What a dense row keeps for the other pills: one icon with a two-digit count. */
+private val DENSE_PILLS_MIN_WIDTH = 64.dp
 
 internal fun chatComposerStripVisible(
   attachments: List<PendingAttachment>,
@@ -70,7 +80,10 @@ internal fun chatComposerStripVisible(
   progressCard: ChatProgressCard?,
 ): Boolean = attachments.isNotEmpty() || dictationState.isActive || preparingAttachments || queuingMessage || progressCard != null
 
-/** The one row above the composer: what will be sent, what is being captured, and what the run is doing. */
+/**
+ * The one row above the composer: what will be sent, what is being captured, and what the run is doing. [dense] shares
+ * that row with a reply, so pills keep their counts whole, drop the rest and take no more width than that needs.
+ */
 @Composable
 internal fun ChatComposerPillStrip(
   attachments: List<PendingAttachment>,
@@ -82,13 +95,20 @@ internal fun ChatComposerPillStrip(
   progressCardPaused: Boolean,
   progressOpen: Boolean,
   onOpenProgress: () -> Unit,
+  dense: Boolean = false,
 ) {
-  BoxWithConstraints(Modifier.fillMaxWidth()) {
+  BoxWithConstraints(if (dense) Modifier else Modifier.fillMaxWidth()) {
     // Capture the composer width before horizontal scrolling makes the row unbounded.
     val pillMaxWidth = minOf(ATTACHMENT_PILL_MAX_WIDTH, maxWidth)
     val scrollingPills = attachments.isNotEmpty() || activity?.visible == true || pills.isNotEmpty()
     // Progress sits outside the scrolling part, so no number of other pills can push it off screen.
-    val progressMaxWidth = if (scrollingPills) maxWidth * PROGRESS_PILL_SHARED_FRACTION else maxWidth
+    val progressMaxWidth =
+      when {
+        !scrollingPills -> maxWidth
+        dense -> maxWidth - DENSE_PILLS_MIN_WIDTH - ClawTheme.spacing.xxs
+        else -> maxWidth * PROGRESS_PILL_SHARED_FRACTION
+      }
+    val showStep = !dense && (!scrollingPills || progressMaxWidth >= PROGRESS_PILL_STEP_MIN_WIDTH * LocalDensity.current.fontScale)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
       if (scrollingPills) {
         Row(
@@ -100,11 +120,11 @@ internal fun ChatComposerPillStrip(
             key(attachment.id) { AttachmentPill(attachment, pillMaxWidth, onRemove = { onRemoveAttachment(attachment.id) }) }
           }
           activity?.let { ActivityPills(it) }
-          pills.forEach { pill -> key(pill.key) { ActivityPill(pill) } }
+          pills.forEach { pill -> key(pill.key) { ActivityPill(pill, dense) } }
         }
       }
       progressCard?.let { card ->
-        ProgressPill(card, hasActiveRun, progressCardPaused, progressOpen, Modifier.widthIn(max = progressMaxWidth), onOpenProgress)
+        ProgressPill(card, hasActiveRun, progressCardPaused, progressOpen, progressMaxWidth, onOpenProgress, dense, showStep)
       }
     }
   }
@@ -301,47 +321,90 @@ internal fun progressPosition(
   return ProgressPosition(complete, current, if (complete) steps.size else (steps.indexOf(current) + 1).coerceAtLeast(1))
 }
 
+/** The short form counts the step being worked on; a finished plan has none, so it reads as a plain total. */
+internal fun progressStepLabel(
+  card: ChatProgressCard,
+  progress: ProgressPosition,
+): String =
+  if (progress.complete) {
+    nativeString("\$done of \$total", card.steps.size, card.steps.size)
+  } else {
+    nativeString("Step \$currentPosition of \$total", progress.position, card.steps.size)
+  }
+
+/** The step in progress and the steps finished are different numbers, so the full form names both. */
+internal fun progressFullLabel(
+  card: ChatProgressCard,
+  progress: ProgressPosition,
+): String =
+  if (progress.complete) {
+    nativeString("\$done of \$total complete", card.steps.size, card.steps.size)
+  } else {
+    nativeString(
+      "Step \$currentPosition of \$total \u00b7 \$done complete",
+      progress.position,
+      card.steps.size,
+      card.steps.count { it.status == ChatPlanStepStatus.Completed },
+    )
+  }
+
 @Composable
 private fun ProgressPill(
   card: ChatProgressCard,
   hasActiveRun: Boolean,
   paused: Boolean,
   open: Boolean,
-  modifier: Modifier = Modifier,
+  maxWidth: Dp,
   onOpen: () -> Unit,
+  dense: Boolean,
+  showStep: Boolean,
 ) {
   val progress = progressPosition(card, hasActiveRun)
+  // Without steps the note is all there is to show.
+  val countOnly = dense && card.steps.isNotEmpty()
+  val stepShown = showStep || card.steps.isEmpty()
+  val openLabel = nativeString("Expand progress card")
   val interactionSource = remember { MutableInteractionSource() }
   ClawChatPill(
     modifier =
-      modifier
+      Modifier
+        .widthIn(max = maxWidth)
         .testTag("chat-progress-pill")
-        .clickable(interactionSource = interactionSource, indication = null, role = Role.Button, onClick = onOpen),
+        .clickable(interactionSource = interactionSource, indication = null, onClickLabel = openLabel.takeIf { countOnly }, role = Role.Button, onClick = onOpen),
     contentColor = ClawTheme.colors.captionColorOn(ClawTheme.colors.surface),
   ) {
-    when {
-      progress.complete -> ClawIcon(ClawIcons.Check, contentDescription = nativeString("Completed"), tint = ClawTheme.colors.success, size = 14.dp)
-      progress.step != null -> PlanStepMarker(progress.step.status, paused = paused, announcePause = !open)
+    if (!countOnly) {
+      when {
+        progress.complete -> ClawIcon(ClawIcons.Check, contentDescription = nativeString("Completed"), tint = ClawTheme.colors.success, size = 14.dp)
+        progress.step != null -> PlanStepMarker(progress.step.status, paused = paused, announcePause = !open)
+      }
     }
-    Text(
-      text = progress.step?.step ?: nativeString("Progress note"),
-      modifier = Modifier.weight(1f, fill = false).widthIn(max = PILL_TEXT_MAX_WIDTH),
-      style = ClawTheme.type.sectionQuiet,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
-    if (card.steps.isNotEmpty()) {
+    if (stepShown) {
       Text(
-        text = nativeString("\$currentPosition/\${steps.size}", progress.position, card.steps.size),
-        style = ClawTheme.type.rowCaption.tabularNumerals(),
+        text = progress.step?.step ?: nativeString("Progress note"),
+        modifier = Modifier.weight(1f, fill = false).widthIn(max = PILL_TEXT_MAX_WIDTH),
+        style = ClawTheme.type.sectionQuiet,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     }
-    ClawIcon(
-      ChatIcons.ChevronUp,
-      contentDescription = nativeString("Expand progress card"),
-      size = ClawTheme.spacing.iconChevron,
-    )
+    if (card.steps.isNotEmpty()) {
+      val full = progressFullLabel(card, progress)
+      val unseen = listOfNotNull(nativeString("Paused").takeIf { paused && countOnly }, progress.step?.step?.takeUnless { stepShown })
+      val spoken = (unseen + full).joinToString(" \u00b7 ")
+      val style = ClawTheme.type.rowCaption.tabularNumerals()
+      val label = progressStepLabel(card, progress)
+      // An ellipsis would eat the numbers, so where the words do not fit only the numbers stay.
+      val fits = !countOnly || rememberTextMeasurer().measure(label, style, maxLines = 1).size.width <= with(LocalDensity.current) { (maxWidth - CLAW_CHAT_PILL_PADDING * 2).roundToPx() }
+      Text(
+        text = if (fits) label else "${progress.position}/${card.steps.size}",
+        modifier = Modifier.semantics { contentDescription = spoken },
+        style = style,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    if (!countOnly) ClawIcon(ChatIcons.ChevronUp, contentDescription = openLabel, size = ClawTheme.spacing.iconChevron)
   }
 }
 
