@@ -41,7 +41,7 @@ internal val ChatDockClearance = 12.dp
 /** Lifts a row that was jumped to over the floating jump control, measured from the resting line. */
 internal val ChatJumpClearance = 44.dp
 
-/** The least conversation a keyboard, reply and pills may leave before the dock gives up rows of its own. */
+/** The least conversation a keyboard and the dock may leave before the dock gives up rows of its own. */
 internal val ChatReadingFloor = 120.dp
 
 /** Below this the reply and the pills share one row instead of stacking. */
@@ -103,14 +103,14 @@ internal fun ChatPaneLayout(
       val upperBounds = (if (tabletop) checkNotNull(upper) else fallback).translate(-origin)
       val lowerBounds = (if (tabletop) checkNotNull(lower) else fallback).translate(-origin)
       val lowerHeight = lowerBounds.height - if (tabletop) padding * 2 else 0
-      // Notices, slash commands and the plan share what the header, pill strip and input leave.
-      // Without a usable row for them, compact mode moves them and the strip into Details.
+      // Notices, slash commands and the plan share what the header, pill strip, input and reading floor leave.
+      // Without a usable row for them, compact mode moves them, the header and the strip into Details.
       val headerExcess = if (tabletop) 0 else (headerFloor - statusFloor).coerceAtLeast(0)
-      // A reply can share the pills' row, but the message it answers keeps the whole reading floor above it, besides the
-      // row for notices and commands.
+      // A reply can share the pills' row.
       val contextFloor = if (tabletop) stripFloor else maxOf(stripFloor, replyFloor)
-      val replyReading = if (tabletop || replyFloor == 0) 0 else ChatReadingFloor.roundToPx()
-      val compact = lowerHeight < inputFloor + statusFloor * 2 + headerExcess + contextFloor + replyReading + topPadding + padding + gap * 2
+      // Tabletop reads in the other pane, so only a shared pane has to keep the reading floor above the dock.
+      val readingFloor = if (tabletop) 0 else ChatReadingFloor.roundToPx()
+      val compact = lowerHeight < inputFloor + statusFloor * 2 + headerExcess + contextFloor + readingFloor + topPadding + padding + gap * 2
       val inset = if (tabletop || !compact) padding else 0
       val topInset = if (tabletop || !compact) topPadding else 0
       val spacing = if (tabletop || !compact) gap else 0
@@ -135,10 +135,10 @@ internal fun ChatPaneLayout(
       // The dock grows only into what the reading floor leaves. Its own minimum (input, one pill or reply row and, outside
       // compact mode, one row of notices or commands) comes first only where the pane cannot hold both.
       val dockFloor = inputFloor + if (compact) replyFloor else contextFloor + statusFloor
-      val readingLimit = composerLimit - ChatReadingFloor.roundToPx()
+      val readingLimit = composerLimit - readingFloor
       val dockLimit =
         when {
-          tabletop || readingLimit >= dockFloor -> if (tabletop) composerLimit else readingLimit
+          tabletop || readingLimit >= dockFloor -> readingLimit
 
           // A pane this short has no floor to keep, so the draft may use what there is.
           compact && replyFloor == 0 -> composerLimit
