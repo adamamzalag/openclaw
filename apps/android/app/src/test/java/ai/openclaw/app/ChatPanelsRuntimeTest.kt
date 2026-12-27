@@ -1,6 +1,7 @@
 package ai.openclaw.app
 
 import ai.openclaw.app.chat.ChatPanelTarget
+import ai.openclaw.app.gateway.GatewaySession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonPrimitive
@@ -14,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
@@ -61,6 +63,26 @@ class ChatPanelsRuntimeTest {
       }
       gateway.awaitWire()
       assertFalse(gateway.requests.any { it.method == "sessions.processes.list" })
+    }
+  }
+
+  /** The panels tie workspace access to this number, so a new socket to the same Gateway must never reuse it. */
+  @Test
+  fun aNewSocketToTheSameGatewayMovesTheRevisionOn() {
+    runBlocking {
+      val gateway = createGateway()
+      val runtime = gateway.runtime
+      val session = ReflectionHelpers.getField<GatewaySession>(runtime, "operatorSession")
+      val first = checkNotNull(session.captureRequestLease())
+      val revision = runtime.gatewayCatalogRevision.value
+      val methods = runtime.chatPanelMethods.value
+      session.reconnect()
+      gateway.await {
+        session.captureRequestLease() != null && !first.isCurrent() &&
+          ReflectionHelpers.getField<Boolean>(runtime, "operatorConnected") && runtime.chatPanelMethods.value == methods
+      }
+      assertEquals(gateway.endpoint.stableId, session.currentEndpointStableId())
+      assertTrue(runtime.gatewayCatalogRevision.value > revision)
     }
   }
 

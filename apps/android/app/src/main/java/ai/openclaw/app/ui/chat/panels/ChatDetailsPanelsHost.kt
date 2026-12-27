@@ -62,7 +62,21 @@ internal class ChatPanelLoad<T> {
     value = next
     failed = false
   }
+
+  /** Drops what was read, and the answer of a read still under way. */
+  fun clear() {
+    latest += 1
+    value = null
+    loading = false
+    failed = false
+  }
 }
+
+/** What one connection said about reading this chat's workspace. */
+private data class ChatWorkspaceAnswer(
+  val connection: Long,
+  val access: ChatWorkspaceAccess,
+)
 
 internal data class ChatSideQuestion(
   val askId: String,
@@ -172,9 +186,8 @@ internal class ChatDetailsPanelsHost(
   var refreshes by mutableIntStateOf(0)
     private set
 
-  /** Decides on files and changes, so unlike [details] it does not outlive a failed read or a lost connection. */
-  var workspaceAccess by mutableStateOf(ChatWorkspaceAccess.Unknown)
-    private set
+  /** Decides on files and changes, so unlike [details] it does not outlive a failed read or its connection. */
+  private var workspaceAnswer by mutableStateOf<ChatWorkspaceAnswer?>(null)
 
   val details = ChatPanelLoad<ChatSessionDetails>()
   val diff = ChatPanelLoad<SessionDiffSnapshot>()
@@ -199,14 +212,25 @@ internal class ChatDetailsPanelsHost(
     refreshes += 1
   }
 
+  /** Only the answer given on this very [connection] counts, so a new one starts closed without anyone resetting it. */
+  fun workspaceAccess(connection: Long): ChatWorkspaceAccess = workspaceAnswer?.takeIf { it.connection == connection }?.access ?: ChatWorkspaceAccess.Unknown
+
   /** A re-read on the same connection keeps the last confirmed answer until the new one arrives. */
-  suspend fun readDetails(fetch: suspend () -> ChatSessionDetails) {
-    details.read(fetch)
-    workspaceAccess = details.value?.workspaceAccess?.takeUnless { details.failed } ?: ChatWorkspaceAccess.Unknown
+  suspend fun readDetails(
+    connection: Long,
+    fetch: suspend () -> ChatSessionDetails,
+  ) {
+    if (workspaceAnswer?.connection != connection) forgetWorkspace()
+    var access = ChatWorkspaceAccess.Unknown
+    details.read { fetch().also { access = it.workspaceAccess } }
+    workspaceAnswer = ChatWorkspaceAnswer(connection, access)
   }
 
-  fun forgetWorkspaceAccess() {
-    workspaceAccess = ChatWorkspaceAccess.Unknown
+  /** Forgets the permission together with everything that was read under it. */
+  fun forgetWorkspace() {
+    workspaceAnswer = null
+    files.clear()
+    diff.clear()
   }
 }
 

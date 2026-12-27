@@ -8,6 +8,8 @@ import ai.openclaw.app.chat.SESSION_PULL_REQUESTS_SUBSCRIBE_METHOD
 /** Everything that decides which panels work right now. All of it comes from the live connection and the open chat. */
 internal data class ChatPanelAccess(
   val connected: Boolean = false,
+  /** Changes with every new connection, also when the drop in between was too short to be seen here. */
+  val connection: Long = 0L,
   /** Methods this Gateway advertised for this connection. */
   val methods: Set<String> = emptySet(),
   val canRead: Boolean = false,

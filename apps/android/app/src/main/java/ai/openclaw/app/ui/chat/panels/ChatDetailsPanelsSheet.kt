@@ -158,7 +158,7 @@ internal fun ChatDetailsPanelsSheet(
   webPanel: @Composable (ChatPanelId) -> Unit,
 ) {
   if (!host.controller.isOpen) return
-  val access = offered.copy(workspace = host.workspaceAccess)
+  val access = offered.copy(workspace = host.workspaceAccess(offered.connection))
   val choices = resolveChatPanels(access)
   // A dropped connection takes every panel away for a moment; only a live one can say a panel is really gone.
   LaunchedEffect(choices, access) {
@@ -221,12 +221,12 @@ private fun ChatDetailsReads(
   running: Boolean,
   loadDiff: suspend () -> SessionDiffSnapshot,
 ) {
-  LaunchedEffect(target, access.details, running, host.refreshes) {
-    if (access.details) host.readDetails { gateway.details(target) } else host.forgetWorkspaceAccess()
+  LaunchedEffect(target, access.connection, access.details, running, host.refreshes) {
+    if (access.details) host.readDetails(access.connection) { gateway.details(target) } else host.forgetWorkspace()
   }
   // Nothing watches the connection while the sheet is closed, so the next opening asks again.
-  DisposableEffect(host) { onDispose(host::forgetWorkspaceAccess) }
-  LaunchedEffect(target, access.changes, running, host.refreshes) {
+  DisposableEffect(host) { onDispose(host::forgetWorkspace) }
+  LaunchedEffect(target, access.connection, access.changes, running, host.refreshes) {
     if (access.changes) host.diff.read(loadDiff)
   }
   LaunchedEffect(target, access.outputs, running, host.refreshes) {

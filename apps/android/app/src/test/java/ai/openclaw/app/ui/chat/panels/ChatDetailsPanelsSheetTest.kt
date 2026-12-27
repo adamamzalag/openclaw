@@ -373,14 +373,89 @@ class ChatDetailsPanelsSheetTest {
   @Test
   fun aNewConnectionAsksAboutTheWorkspaceAgain() {
     open()
-    composeRule.runOnIdle { assertEquals(ChatWorkspaceAccess.Allowed, host.workspaceAccess) }
+    composeRule.runOnIdle { assertEquals(ChatWorkspaceAccess.Allowed, host.workspaceAccess(access.connection)) }
     describe = { awaitCancellation() }
     composeRule.runOnIdle { access = access.copy(connected = false) }
     composeRule.waitForIdle()
     composeRule.runOnIdle { access = access.copy(connected = true) }
     composeRule.waitForIdle()
-    composeRule.runOnIdle { assertEquals(ChatWorkspaceAccess.Unknown, host.workspaceAccess) }
+    composeRule.runOnIdle { assertEquals(ChatWorkspaceAccess.Unknown, host.workspaceAccess(access.connection)) }
     composeRule.onNodeWithText("+4 −1").assertDoesNotExist()
+  }
+
+  /** Shows the counts and the files of connection 1, then moves straight to connection 2 without ever being offline. */
+  private fun reconnectUnseen(nextDescribe: suspend () -> String) {
+    access = access.copy(connection = 1L)
+    open()
+    composeRule.onNodeWithText("+4 −1").performScrollTo().assertIsDisplayed()
+    tap("Panels")
+    openPanel("Files")
+    composeRule.onNodeWithText("App.kt").assertIsDisplayed()
+    describe = nextDescribe
+    composeRule.runOnIdle {
+      assertEquals(ChatWorkspaceAccess.Allowed, host.workspaceAccess(1L))
+      assertEquals(1, diffReads)
+      asked.clear()
+      access = access.copy(connection = 2L)
+      assertEquals("Closed before anything is drawn or asked again", ChatWorkspaceAccess.Unknown, host.workspaceAccess(2L))
+    }
+    composeRule.waitForIdle()
+  }
+
+  private fun assertNothingOfTheWorkspaceIsLeft() {
+    composeRule.onNodeWithText("App.kt").assertDoesNotExist()
+    composeRule.runOnIdle {
+      assertEquals(ChatWorkspaceAccess.Unknown, host.workspaceAccess(2L))
+      assertEquals(null, host.files.value)
+      assertEquals(null, host.diff.value)
+      assertEquals(1, diffReads)
+      assertEquals(listOf("sessions.describe"), asked.map { (method, _) -> method })
+      host.update { it.select(ChatDetailsPanelsTab.Details) }
+    }
+    composeRule.onNodeWithText("feat/panels").assertExists()
+    composeRule.onNodeWithText("+4 −1").assertDoesNotExist()
+  }
+
+  @Test
+  fun aReconnectNobodySawClosesTheWorkspaceUntilItIsConfirmedAgain() {
+    val answer = CompletableDeferred<String>()
+    reconnectUnseen { answer.await() }
+    composeRule.onNodeWithText("Checking access to this chat’s workspace…").assertIsDisplayed()
+    assertNothingOfTheWorkspaceIsLeft()
+    composeRule.runOnIdle { answer.complete(allowed) }
+    composeRule.onNodeWithText("+4 −1").performScrollTo().assertIsDisplayed()
+    composeRule.runOnIdle {
+      assertEquals(ChatWorkspaceAccess.Allowed, host.workspaceAccess(2L))
+      assertEquals(2, diffReads)
+    }
+    tap("Panels")
+    openPanel("Files")
+    composeRule.onNodeWithText("App.kt").assertIsDisplayed()
+  }
+
+  @Test
+  fun aReconnectNobodySawStaysClosedWhenTheNewCheckFails() {
+    reconnectUnseen { error("offline") }
+    composeRule.onNodeWithText("Couldn’t confirm access to this chat’s workspace.").assertIsDisplayed()
+    assertNothingOfTheWorkspaceIsLeft()
+  }
+
+  @Test
+  fun anAnswerFromTheOldConnectionDoesNotOpenTheNewOne() {
+    val old = CompletableDeferred<String>()
+    describe = { old.await() }
+    access = access.copy(connection = 1L)
+    open()
+    tap("Panels")
+    describe = { awaitCancellation() }
+    composeRule.runOnIdle {
+      // The old answer is in, but the new connection is known before it could be handled.
+      old.complete(allowed)
+      access = access.copy(connection = 2L)
+    }
+    composeRule.waitForIdle()
+    assertWorkspaceClosed()
+    composeRule.runOnIdle { assertEquals(ChatWorkspaceAccess.Unknown, host.workspaceAccess(2L)) }
   }
 
   @Test

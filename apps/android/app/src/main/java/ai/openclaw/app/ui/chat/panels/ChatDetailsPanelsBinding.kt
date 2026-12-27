@@ -40,6 +40,8 @@ internal fun ChatDetailsPanelsBinding(
 ) {
   val gatewayId = selection.owner.gatewayStableId ?: return
   val connection by viewModel.gatewayConnectionDisplay.collectAsState()
+  // Every hello moves this on, so it tells two connections to the same Gateway apart.
+  val connectionRevision by viewModel.gatewayCatalogRevision.collectAsState()
   val methods by viewModel.chatPanelMethods.collectAsState()
   val scopes by viewModel.operatorScopes.collectAsState()
   val page by viewModel.gatewayControlPage.collectAsState()
@@ -50,6 +52,7 @@ internal fun ChatDetailsPanelsBinding(
   val offered =
     ChatPanelAccess(
       connected = connected,
+      connection = connectionRevision,
       methods = methods,
       canRead = operatorScopesAllowRead(scopes),
       canWrite = operatorScopesAllowWrite(scopes),
