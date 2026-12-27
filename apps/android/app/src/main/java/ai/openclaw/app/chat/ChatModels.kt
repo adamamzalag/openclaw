@@ -66,6 +66,8 @@ data class ChatMessage(
   val isError: Boolean = false,
   /** Derived from current history; not retained by the offline transcript cache. */
   val sourceTools: List<ChatSourceTool> = emptyList(),
+  /** Display text only; never participate in answer copying, speech or offline storage. */
+  @kotlinx.serialization.Transient val displayReasoning: String? = null,
   @kotlinx.serialization.Transient val activity: List<ChatAgentActivity>? = null,
   @kotlinx.serialization.Transient val displayPosition: ChatHistoryPosition? = null,
   /** Canonical content for cache writes and connection retirement. */
@@ -452,6 +454,7 @@ internal data class ChatActiveRunPresentation(
   val runId: String? = null,
   /** The only live run. Null when several runs, or one without an id, leave no single run that Stop could name. */
   val exactRunId: String? = null,
+  val activeRunIds: Set<String> = emptySet(),
   val clockKey: String? = null,
   val outputTokens: Long? = null,
 )
@@ -485,6 +488,8 @@ data class ChatSessionEntry(
   val category: String? = null,
   val color: String? = null,
   val hasColorMetadata: Boolean = color != null,
+  val icon: String? = null,
+  val hasIconMetadata: Boolean = icon != null,
   val pinned: Boolean? = null,
   val archived: Boolean? = null,
   val sharingRole: String? = null,
@@ -517,6 +522,9 @@ data class ChatSessionEntry(
   val thinkingLevel: String? = null,
   val thinkingLevels: List<ChatThinkingLevelOption>? = null,
   val thinkingDefault: String? = null,
+  val reasoningLevel: String? = null,
+  val reasoningDefault: String? = null,
+  val hasReasoningMetadata: Boolean = reasoningLevel != null || reasoningDefault != null,
   val permissionMode: ChatPermissionMode? = null,
   val hasPermissionModeMetadata: Boolean = permissionMode != null,
   val permissionModePending: Boolean? = null,
@@ -593,6 +601,8 @@ internal data class ChatSessionPatch(
   val clearSnooze: Boolean = false,
   val color: String? = null,
   val clearColor: Boolean = false,
+  val icon: String? = null,
+  val clearIcon: Boolean = false,
   val pinned: Boolean? = null,
   val archived: Boolean? = null,
   val unread: Boolean? = null,

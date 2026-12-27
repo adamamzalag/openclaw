@@ -1721,6 +1721,7 @@ class ChatController internal constructor(
               } else {
                 snoozedUntil?.let { JsonPrimitive(it - (gatewayClockSample?.takeIf { sample -> sample.first == requestCacheScope }?.second ?: 0L)) }
               },
+            "icon" to if (clearIcon) JsonNull else icon?.let(::JsonPrimitive),
             "color" to if (clearColor) JsonNull else color?.let(::JsonPrimitive),
           ).forEach { (key, value) ->
             if (value != null) put(key, value)
@@ -1966,6 +1967,8 @@ class ChatController internal constructor(
     parentKey: String,
     ownerAgentId: String? = null,
     fromLastCompleted: Boolean = false,
+    ownerCurrent: () -> Boolean = { true },
+    canFork: () -> Boolean = ownerCurrent,
   ): String? {
     val sessionKey = parentKey.trim().takeIf { it.isNotEmpty() } ?: return null
     val requestCacheScope = currentCacheScope()
@@ -1983,7 +1986,8 @@ class ChatController internal constructor(
           capturedOwnerAgentId?.let { put("agentId", JsonPrimitive(it)) }
         }
       val lease = captureRequestLease(requestCacheScope) ?: throw GatewayRequestNotEnqueued("not connected")
-      val createdKey = parseCreatedSessionKey(json, requestSessionCreate(requestCacheScope, params, lease))
+      val createdKey = parseCreatedSessionKey(json, requestSessionCreate(requestCacheScope, params, lease, canFork))
+      if (!ownerCurrent()) return null
       fetchSessionsForCurrentWindow(archived = false)
       createdKey
     } catch (err: Throwable) {
@@ -4224,10 +4228,12 @@ class ChatController internal constructor(
             null
           }
         }
+      val activeRunIds = liveLocalRunIds.union(liveAdvertisedRunIds)
       ChatActiveRunPresentation(
         count = activeCount,
         runId = selectedRunId,
-        exactRunId = liveLocalRunIds.union(liveAdvertisedRunIds).singleOrNull(),
+        exactRunId = activeRunIds.singleOrNull(),
+        activeRunIds = activeRunIds,
         clockKey = clockKey,
         outputTokens = selectedRunId?.let { telemetry[it]?.outputTokens },
       )
@@ -9521,6 +9527,7 @@ class ChatController internal constructor(
         },
       turnBoundary = metadata?.get("turnBoundary") == JsonPrimitive(true),
       phase = if (role == "assistant") parseChatAssistantPhase(obj) else null,
+      displayReasoning = if (role == "assistant") chatDisplayReasoning(obj) else null,
       isError = isChatToolError(obj) || obj["stopReason"].asStringOrNull() in setOf("error", "aborted"),
       isSyntheticDisplay = obj["openclawMessageToolMirror"].asObjectOrNull() != null || obj["openclawStreamFallback"].asObjectOrNull() != null,
       truncated =
@@ -9684,6 +9691,8 @@ class ChatController internal constructor(
           ?.lowercase()
           ?.takeIf { it.isNotEmpty() },
       hasColorMetadata = "color" in obj,
+      icon = obj.nonBlankString("icon"),
+      hasIconMetadata = "icon" in obj,
       pinned = obj["pinned"].asBooleanOrNull(),
       archived = obj["archived"].asBooleanOrNull(),
       sharingRole = obj.nonBlankString("sharingRole"),
@@ -9718,6 +9727,9 @@ class ChatController internal constructor(
       thinkingLevel = obj["thinkingLevel"].asStringOrNull()?.trim(),
       thinkingLevels = parseThinkingLevels(obj["thinkingLevels"]),
       thinkingDefault = obj["thinkingDefault"].asStringOrNull()?.trim(),
+      reasoningLevel = obj["reasoningLevel"].asJsonStringOrNull(),
+      reasoningDefault = obj["reasoningDefault"].asJsonStringOrNull(),
+      hasReasoningMetadata = "reasoningLevel" in obj || "reasoningDefault" in obj,
       permissionMode = ChatPermissionMode.fromWireValue(obj["permissionMode"].asStringOrNull()),
       hasPermissionModeMetadata = "permissionMode" in obj,
       permissionModePending = obj["permissionModePending"].asBooleanOrNull(),
@@ -9967,7 +9979,7 @@ class ChatController internal constructor(
     // Full sessionInfo is authoritative even when usage is absent after compaction, and it omits a cleared Goal.
     // Thinking-only refreshes and partial events must retain their existing usage.
     val info =
-      history.sessionInfo.takeIf { includeSessionInfo }?.copy(hasSessionUsageMetadata = true, hasGoalMetadata = true)
+      history.sessionInfo.takeIf { includeSessionInfo }?.copy(hasSessionUsageMetadata = true, hasGoalMetadata = true, hasReasoningMetadata = true)
         ?: thinkingLevel?.let { ChatSessionEntry(key = history.sessionKey, updatedAtMs = null, thinkingLevel = it) }
         ?: return null
     return upsertSessionEntry(
@@ -11083,6 +11095,9 @@ private fun mergeChatSessionSettings(
     thinkingLevel = settings.thinkingLevel ?: existing.thinkingLevel,
     thinkingLevels = settings.thinkingLevels ?: existing.thinkingLevels,
     thinkingDefault = settings.thinkingDefault ?: existing.thinkingDefault,
+    reasoningLevel = if (authoritativeSessionSettings || settings.hasReasoningMetadata) settings.reasoningLevel else existing.reasoningLevel,
+    reasoningDefault = if (authoritativeSessionSettings || settings.hasReasoningMetadata) settings.reasoningDefault else existing.reasoningDefault,
+    hasReasoningMetadata = if (authoritativeSessionSettings) settings.hasReasoningMetadata else existing.hasReasoningMetadata || settings.hasReasoningMetadata,
     permissionMode =
       if (authoritativeSessionSettings || settings.hasPermissionModeMetadata) {
         settings.permissionMode
@@ -11170,6 +11185,8 @@ internal fun mergeChatSessionEntry(
     // Omitted metadata preserves the tint; explicit null from another client clears it.
     color = if (next.hasColorMetadata) next.color else existing.color,
     hasColorMetadata = existing.hasColorMetadata || next.hasColorMetadata,
+    icon = if (next.hasIconMetadata) next.icon else existing.icon,
+    hasIconMetadata = existing.hasIconMetadata || next.hasIconMetadata,
     pinned = next.pinned ?: existing.pinned,
     archived = next.archived ?: existing.archived,
     sharingRole = if (next.hasSharingRoleMetadata) next.sharingRole else existing.sharingRole,
@@ -11387,6 +11404,7 @@ private fun ChatSessionEntry.carriesSessionSettings(): Boolean =
     thinkingLevel != null ||
     thinkingLevels != null ||
     thinkingDefault != null ||
+    hasReasoningMetadata ||
     hasPermissionModeMetadata ||
     permissionModePending != null ||
     hasFastModeMetadata ||
@@ -11403,6 +11421,8 @@ private fun sameSessionSettings(
     previous.thinkingLevel == next.thinkingLevel &&
     previous.thinkingLevels == next.thinkingLevels &&
     previous.thinkingDefault == next.thinkingDefault &&
+    previous.reasoningLevel == next.reasoningLevel &&
+    previous.reasoningDefault == next.reasoningDefault &&
     previous.permissionMode == next.permissionMode &&
     (previous.permissionModePending == true) == (next.permissionModePending == true) &&
     previous.fastMode == next.fastMode &&

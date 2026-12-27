@@ -1004,7 +1004,7 @@ private fun NewChatDock(
   }
 }
 
-private fun sessionColorLabel(name: String?): String =
+internal fun sessionColorLabel(name: String?): String =
   when (name) {
     "red" -> nativeString("Red")
     "blue" -> nativeString("Blue")

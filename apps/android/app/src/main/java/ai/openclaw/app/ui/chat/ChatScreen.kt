@@ -7,7 +7,6 @@ import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NodeApp
 import ai.openclaw.app.PendingAssistantAutoSend
 import ai.openclaw.app.ProviderAuthController
-import ai.openclaw.app.R
 import ai.openclaw.app.SHARED_AUDIO_DOCUMENT_MIME_TYPES
 import ai.openclaw.app.SessionCatalog
 import ai.openclaw.app.chat.ChatBrowserTab
@@ -15,6 +14,7 @@ import ai.openclaw.app.chat.ChatCommandEntry
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatController
 import ai.openclaw.app.chat.ChatDiffStat
+import ai.openclaw.app.chat.ChatDisplayPreferences
 import ai.openclaw.app.chat.ChatFastMode
 import ai.openclaw.app.chat.ChatGoalAction
 import ai.openclaw.app.chat.ChatHistoryPaging
@@ -122,6 +122,7 @@ import ai.openclaw.app.ui.design.hairline
 import ai.openclaw.app.ui.design.isDark
 import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawSheetController
+import ai.openclaw.app.ui.design.rememberClawSheetRequests
 import ai.openclaw.app.ui.design.selectionMarker
 import ai.openclaw.app.ui.design.selectionRaised
 import ai.openclaw.app.ui.design.sessionColor
@@ -248,7 +249,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -1369,6 +1369,7 @@ internal fun ChatScreen(
       projectLabel = activeProjectLabel,
       sessionTitle = activeSessionTitle,
       sessionColor = activeSession?.color,
+      sessionIcon = activeSession?.icon?.takeIf { it in sessionEmojiChoices },
       showSidebarButton = showSidebarButton,
       onOpenSidebar = {
         dismissDetails()
@@ -1380,7 +1381,9 @@ internal fun ChatScreen(
       sessionCreating = sessionCreating,
     )
   }
-  if (actions.isOpen) {
+  val display = viewModel.chatDisplayPreferences.read(composerOwner)
+  val nestedMenu = key(chatSelection) { rememberClawSheetRequests<ChatSessionMenuPage>() }
+  if (actions.isOpen || nestedMenu.shown != null) {
     fun child(show: () -> Unit) {
       actions.close()
       if (viewModel.isCurrentChatSelection(chatSelection.owner, chatSelection.generation)) {
@@ -1388,7 +1391,20 @@ internal fun ChatScreen(
         show()
       }
     }
-    ChatActionsSheet(
+    ChatSessionMenuSheet(
+      viewModel = viewModel,
+      selection = chatSelection,
+      session = managedSession,
+      management = sessionManagement,
+      nested = nestedMenu,
+      messages = messages,
+      activeRunIds = selectedActiveRun.activeRunIds,
+      display = display,
+      onDetails = if (composerOwnerReady) ({ child { chatInfo.open() } }) else null,
+      onManageAction = {
+        detailsExpanded = false
+        sessionParent = ChatSheetParent.ChatActions
+      },
       actions = actions,
       contextUsage = contextUsage,
       contextEnabled = contextEnabled,
@@ -1509,7 +1525,7 @@ internal fun ChatScreen(
   val replyTarget = viewModel.chatReplies[composerOwner]
   var focusReply by remember(composerOwner) { mutableStateOf(false) }
   ChatMessageList(
-    speechBubblesEnabled = viewModel.speechBubbles.speechBubblesEnabled(composerOwner),
+    display = display,
     agentName = viewModel.chatComposerAgentName(composerOwner),
     sessionKey = sessionKey,
     mainSessionKey = mainSessionKey,
@@ -1544,6 +1560,7 @@ internal fun ChatScreen(
     activeRunCount = selectedActiveRun.count,
     waitingForApproval = pendingApprovals.isNotEmpty(),
     activeRunId = selectedActiveRun.runId,
+    activeRunIds = selectedActiveRun.activeRunIds,
     activeRunClockKey = selectedActiveRun.clockKey,
     activeRunOutputTokens = selectedActiveRun.outputTokens,
     pendingToolCalls = pendingToolCalls,
@@ -2089,6 +2106,7 @@ private fun ChatHeader(
   projectLabel: String?,
   sessionTitle: String,
   sessionColor: String?,
+  sessionIcon: String?,
   showSidebarButton: Boolean,
   onOpenSidebar: () -> Unit,
   healthOk: Boolean,
@@ -2147,7 +2165,7 @@ private fun ChatHeader(
     ) {
       val resolvedSessionColor = ClawTheme.colors.sessionColor(sessionColor)
       val avatarFallback =
-        activeAgent
+        sessionIcon ?: activeAgent
           ?.emoji
           ?.trim()
           ?.takeIf(String::isNotEmpty)
@@ -2166,7 +2184,7 @@ private fun ChatHeader(
         contentAlignment = Alignment.Center,
       ) {
         ClawAgentAvatar(
-          source = activeAgent?.let(::agentAvatarSource),
+          source = activeAgent?.takeIf { sessionIcon == null }?.let(::agentAvatarSource),
           size = 26.dp,
         ) {
           Box(
@@ -2234,90 +2252,6 @@ private fun ChatHeader(
 }
 
 @Composable
-private fun ChatActionsSheet(
-  actions: ClawSheetController,
-  contextUsage: ChatContextUsage,
-  contextEnabled: Boolean,
-  onOpenContext: () -> Unit,
-  newChatEnabled: Boolean,
-  workspaceGit: Boolean,
-  sessionDiffAvailable: Boolean,
-  compactContextVisible: Boolean,
-  compactingContext: Boolean,
-  compactContextEnabled: Boolean,
-  onCompactContext: () -> Unit,
-  branches: List<SessionBranch>,
-  branchSwitchEnabled: Boolean,
-  onNewChatInWorktree: () -> Unit,
-  modelDiscoveryRetrying: Boolean,
-  onRefresh: () -> Unit,
-  onOpenDashboard: () -> Unit,
-  onOpenBrowser: (() -> Unit)?,
-  onOpenReviewDiff: () -> Unit,
-  onOpenBranchSwitcher: () -> Unit,
-  onManageChat: (() -> Unit)?,
-) {
-  val offerManageChat = remember(actions.opening) { onManageChat != null }
-  val newChatInWorktreeLabel = stringResource(R.string.new_chat_in_worktree)
-  ClawActionSheet(
-    controller = actions,
-    title = nativeString("Chat actions"),
-    groups =
-      listOf(
-        buildList {
-          add(
-            ClawSheetAction(
-              label = if (modelDiscoveryRetrying) nativeString("Refreshing") else nativeString("Refresh chat"),
-              icon = ClawIcons.Refresh,
-              enabled = !modelDiscoveryRetrying,
-              onAction = onRefresh,
-            ),
-          )
-          val summary = chatContextSummary(contextUsage)
-          add(
-            ClawSheetAction(
-              label = nativeString("Context"),
-              enabled = contextEnabled,
-              leading = {
-                CircularProgressIndicator(
-                  progress = { summary?.fraction ?: 0f },
-                  modifier = Modifier.size(ClawTheme.spacing.iconV3).clearAndSetSemantics { summary?.let { stateDescription = it.detail } },
-                  color = chatContextColor(summary),
-                  trackColor = ClawTheme.colors.borderStrong,
-                  strokeWidth = 2.dp,
-                )
-              },
-              onAction = onOpenContext,
-            ),
-          )
-          if (compactContextVisible) {
-            add(
-              ClawSheetAction(
-                label = if (compactingContext) nativeString("Compacting context…") else nativeString("Compact context"),
-                icon = ClawIcons.Compact,
-                enabled = compactContextEnabled && !compactingContext,
-                onAction = onCompactContext,
-              ),
-            )
-          }
-          if (branches.size > 1) {
-            add(
-              ClawSheetAction(nativeString("Switch branch"), ClawIcons.Fork, enabled = branchSwitchEnabled, onAction = onOpenBranchSwitcher),
-            )
-          }
-          if (sessionDiffAvailable) add(ClawSheetAction(nativeString("Review changes"), ChatIcons.FileDiff, onAction = onOpenReviewDiff))
-        },
-        buildList {
-          add(ClawSheetAction(nativeString("Dashboard"), ChatIcons.LayoutDashboard, onAction = onOpenDashboard))
-          onOpenBrowser?.let { add(ClawSheetAction(nativeString("Agent browser"), ChatIcons.Globe, onAction = it)) }
-          if (workspaceGit) add(ClawSheetAction(newChatInWorktreeLabel, ClawIcons.FolderPlus, enabled = newChatEnabled, onAction = onNewChatInWorktree))
-          onManageChat?.takeIf { offerManageChat }?.let { add(ClawSheetAction(nativeString("Manage chat…"), ChatIcons.SlidersHorizontal, onAction = it)) }
-        },
-      ),
-  )
-}
-
-@Composable
 private fun HeaderIcon(
   icon: androidx.compose.ui.graphics.vector.ImageVector,
   contentDescription: String,
@@ -2354,7 +2288,7 @@ private class ChatReaderPlace {
 
 @Composable
 private fun ChatMessageList(
-  speechBubblesEnabled: Boolean,
+  display: ChatDisplayPreferences,
   agentName: String?,
   sessionKey: String,
   mainSessionKey: String,
@@ -2376,6 +2310,7 @@ private fun ChatMessageList(
   activeRunCount: Int,
   waitingForApproval: Boolean,
   activeRunId: String?,
+  activeRunIds: Set<String>,
   activeRunClockKey: String?,
   activeRunOutputTokens: Long?,
   pendingToolCalls: List<ChatPendingToolCall>,
@@ -2420,7 +2355,8 @@ private fun ChatMessageList(
   composer: @Composable (Boolean, Boolean, Dp, Modifier) -> Unit,
 ) {
   val streamingAssistantText = streamingAssistant?.text
-  val history = remember(messages, sessionKey, mainSessionKey) { prepareChatHistory(messages, sessionKey, mainSessionKey) }
+  val showReasoning = display.showsHistoryReasoning(session)
+  val history = remember(messages, sessionKey, mainSessionKey, showReasoning) { prepareChatHistory(messages, sessionKey, mainSessionKey, showReasoning) }
   val indicatorVisible = activeRunCount > 0
   val workingRunTracker = remember(sessionKey) { ChatWorkingRunTracker(sessionKey) }
   val workingRun =
@@ -2452,7 +2388,7 @@ private fun ChatMessageList(
     rowsBeforeReveal = null
   }
   val timeline =
-    remember(history, turnRecap, expandedWorkKeys, activeRunCount, activeRunId, presentedTools, questions, streamingAssistantText, outboxItems, recoveryOutboxItems) {
+    remember(history, display, turnRecap, expandedWorkKeys, activeRunCount, activeRunIds, presentedTools, questions, streamingAssistantText, outboxItems, recoveryOutboxItems) {
       history
         .buildTimeline(
           pendingRunCount = activeRunCount,
@@ -2462,7 +2398,8 @@ private fun ChatMessageList(
           recoveryOutboxItems = recoveryOutboxItems,
           questions = questions,
           expandedWorkKeys = expandedWorkKeys,
-          activeRunId = activeRunId,
+          display = display,
+          activeRunIds = activeRunIds,
         ).withTurnRecap(turnRecap)
     }
   val readerScroll =
@@ -2594,8 +2531,10 @@ private fun ChatMessageList(
                             item.message.replyTarget?.let { resolveChatReply(it, timeline.items, agentName) }
                           }
                         val messageBubble: @Composable () -> Unit = {
+                          val reasoning = item.message.displayReasoning.takeIf { showReasoning }
+                          if (reasoning != null) ChatReasoningBlock(reasoning)
                           ChatBubble(
-                            assistantAnswer = speechBubblesEnabled && item.message.isAssistantAnswer(workRow, item.hasUnresolvedTools),
+                            assistantAnswer = display.speechBubbles && item.message.isAssistantAnswer(workRow, item.hasUnresolvedTools),
                             replyTarget = reply?.target,
                             hideReplyPreview = item.message.privateCommandRedactedContent != null,
                             onOpenReply = {
@@ -2656,7 +2595,7 @@ private fun ChatMessageList(
                         key(fullMessageOwner, selectionGeneration) {
                           val answer = sideAnswers[item.message.id]
                           if (answer == null) {
-                            messageBubble()
+                            Column { messageBubble() }
                           } else {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                               messageBubble()

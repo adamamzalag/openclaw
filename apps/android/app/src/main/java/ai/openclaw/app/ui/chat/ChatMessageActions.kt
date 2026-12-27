@@ -426,7 +426,7 @@ internal fun copyChatText(
   Toast.makeText(context, nativeString("Text copied"), Toast.LENGTH_SHORT).show()
 }
 
-private fun shareChatMessage(
+internal fun shareChatMessage(
   context: Context,
   text: String,
 ) {

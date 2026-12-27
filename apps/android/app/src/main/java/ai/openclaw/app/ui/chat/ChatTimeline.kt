@@ -1,5 +1,6 @@
 package ai.openclaw.app.ui.chat
 
+import ai.openclaw.app.chat.ChatDisplayPreferences
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.chat.ChatOutboxItem
@@ -8,6 +9,7 @@ import ai.openclaw.app.chat.ChatPendingToolCall
 import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatToolActivity
 import ai.openclaw.app.chat.OUTBOX_OWNER_CHANGED_ERROR
+import ai.openclaw.app.chat.showsMessage
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.resolveAgentIdFromMainSessionKey
 
@@ -111,6 +113,7 @@ internal data class ChatTimeline(
 
 internal data class PreparedChatHistory(
   val rows: List<ChatTimelineItem>,
+  val showReasoning: Boolean,
   val latestUserMessageId: String?,
   val latestUserMessageVersion: String?,
   val rawHistoryVersionPrefix: String,
@@ -124,9 +127,10 @@ internal fun prepareChatHistory(
   messages: List<ChatMessage>,
   sessionKey: String,
   mainSessionKey: String,
+  showReasoning: Boolean = false,
 ): PreparedChatHistory {
   val toolScopes = toolScopes(messages)
-  val rows = buildTranscriptTimeline(messages, toolScopes)
+  val rows = buildTranscriptTimeline(messages, toolScopes, showReasoning)
   val workSpans = prepareCompletedWorkSpans(rows, messages, sessionKey, mainSessionKey)
   val toolScopesByRun = messages.mapIndexedNotNull { index, message -> message.runId?.let { it to toolScopes[index] } }.distinctBy { it.first }.toMap()
   val liveDisclosureKeys = mutableMapOf<String, String>()
@@ -151,6 +155,7 @@ internal fun prepareChatHistory(
   val latest = messages.lastOrNull()
   return PreparedChatHistory(
     rows = rows,
+    showReasoning = showReasoning,
     latestUserMessageId = latestUser?.id,
     latestUserMessageVersion = latestUser?.let(::stableMessageVersion),
     rawHistoryVersionPrefix =
@@ -172,6 +177,19 @@ internal fun prepareChatHistory(
   )
 }
 
+private val handoffTools = setOf("sessions_yield", "github_publish", "image_generate", "video_generate", "music_generate")
+
+private fun ChatTimelineItem.ToolActivity.handoffsOnly(): ChatTimelineItem.ToolActivity? {
+  val handoffs =
+    tools.filter { tool ->
+      val name = tool.activity.name
+      name.removePrefix("mcp__openclaw__").removePrefix("mcp_openclaw_") in handoffTools
+    }
+  if (handoffs.isEmpty()) return null
+  val keys = handoffs.map { it.identity }.toSet()
+  return copy(tools = handoffs, liveTools = liveTools.filterKeys { it in keys }, settledToolKeys = settledToolKeys.intersect(keys))
+}
+
 internal fun PreparedChatHistory.buildTimeline(
   pendingRunCount: Int,
   pendingToolCalls: List<ChatPendingToolCall>,
@@ -181,10 +199,15 @@ internal fun PreparedChatHistory.buildTimeline(
   questions: List<ChatQuestionPrompt> = emptyList(),
   expandedWorkKeys: Set<String> = emptySet(),
   activeRunId: String? = null,
+  activeRunIds: Set<String> = setOfNotNull(activeRunId),
+  display: ChatDisplayPreferences = ChatDisplayPreferences(),
 ): ChatTimeline {
   val stream = streamingAssistantText?.trim()?.takeIf { it.isNotEmpty() }
   val latestTurnLive = pendingRunCount > 0 || pendingToolCalls.any { !it.isComplete } || stream != null
   val workRowKeys = mutableSetOf<String>()
+
+  fun visibleMessage(item: ChatTimelineItem) = item !is ChatTimelineItem.Message || display.showsMessage(item.message, activeRunIds, showReasoning)
+
   val sourceItems =
     buildList {
       // reverseLayout: index 0 renders bottom-most; queued commands are the newest user input.
@@ -201,18 +224,23 @@ internal fun PreparedChatHistory.buildTimeline(
         if (span != null && rowIndex == span.endExclusive - 1) {
           val live =
             (span.inLatestTurn && latestTurnLive) || (span.inLatestRunChain && pendingRunCount > 0) ||
-              activeRunId?.let { (span.runLastTurnIndexes[it] ?: -1) >= span.turnIndex } == true
+              activeRunIds.any { (span.runLastTurnIndexes[it] ?: -1) >= span.turnIndex }
           if (live) {
             for (index in rowIndex downTo span.start) add(rows[index])
           } else {
             span.preservedRowIndexes.asReversed().forEach { add(rows[it]) }
-            if (span.key in expandedWorkKeys) {
+            val expanded = span.key in expandedWorkKeys
+            if (!display.toolCalls || expanded) {
               span.workRowIndexes.asReversed().forEach {
-                add(rows[it])
-                workRowKeys += chatTimelineItemKey(rows[it])
+                if (visibleMessage(rows[it])) {
+                  add(rows[it])
+                  workRowKeys += chatTimelineItemKey(rows[it])
+                }
               }
             }
-            add(ChatTimelineItem.WorkedSummary(span.key, span.durationMs, span.key in expandedWorkKeys, span.outcomes))
+            if (display.toolCalls && span.workRowIndexes.any { visibleMessage(rows[it]) }) {
+              add(ChatTimelineItem.WorkedSummary(span.key, span.durationMs, expanded, span.outcomes))
+            }
           }
           rowIndex = span.start - 1
           spanIndex--
@@ -221,7 +249,14 @@ internal fun PreparedChatHistory.buildTimeline(
         }
       }
     }
-  val items = projectToolActivity(sourceItems, pendingToolCalls)
+  val items =
+    projectToolActivity(sourceItems, pendingToolCalls).mapNotNull { item ->
+      when {
+        item is ChatTimelineItem.ToolActivity && !display.toolCalls -> item.handoffsOnly()
+        !visibleMessage(item) -> null
+        else -> item
+      }
+    }
   val latestUserIndex = items.indexOfFirst { it is ChatTimelineItem.Message && it.message.id == latestUserMessageId }.takeIf { it >= 0 }
   val latestContentIndex = 0.takeIf { items.isNotEmpty() }
   // In reverseLayout, index 0 is bottom-most. Keep the latest prompt as a stable
@@ -265,6 +300,7 @@ internal fun ChatMessage.isHiddenHarnessContext(): Boolean =
 private fun buildTranscriptTimeline(
   messages: List<ChatMessage>,
   toolScopes: List<String>,
+  showReasoning: Boolean,
 ): MutableList<ChatTimelineItem> {
   val toolsByMessage = projectTranscriptToolActivity(messages)
   return mutableListOf<ChatTimelineItem>().apply {
@@ -302,7 +338,7 @@ private fun buildTranscriptTimeline(
       val knownRunIds = tools.mapNotNull { it.runId }.toSet()
       val unresolvedTools = tools.any { it.pending || it.activity.requiresReply }
       val lastFailure = tools.maxOfOrNull { it.lastFailureMessageIndex } ?: -1
-      val hasVisibleContent = message.content.any { it.toolActivity == null && it.type != "reply" }
+      val hasVisibleContent = (showReasoning && message.displayReasoning != null) || message.content.any { it.toolActivity == null && it.type != "reply" }
       // Empty or consumed result envelopes must not erase a pending turn boundary.
       if (tools.isEmpty() && !hasVisibleContent && message.transcriptMarker == null) return@forEachIndexed
       val key = message.entryId ?: message.idempotencyKey ?: message.id
@@ -601,7 +637,7 @@ private fun classifyTranscriptMessage(
     )
   }
 
-  return message.takeIf { it.content.isNotEmpty() }?.let(ChatTimelineItem::Message)
+  return message.takeIf { it.content.isNotEmpty() || it.displayReasoning != null }?.let(ChatTimelineItem::Message)
 }
 
 // Results belong to their invocation even when commentary separates the two.

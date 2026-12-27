@@ -4,6 +4,7 @@ import ai.openclaw.app.chat.ChatActiveRunPresentation
 import ai.openclaw.app.chat.ChatCommandEntry
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatController
+import ai.openclaw.app.chat.ChatDisplayPreferenceStore
 import ai.openclaw.app.chat.ChatGoalAction
 import ai.openclaw.app.chat.ChatGoalMutation
 import ai.openclaw.app.chat.ChatGoalSupport
@@ -440,7 +441,9 @@ class MainViewModel internal constructor(
     )
 
   internal val chatReplies = ChatReplyDrafts(chatDraftSession.restored)
-  internal val speechBubbles = ChatSpeechBubbles(app.getSharedPreferences("chat-presentation", Context.MODE_PRIVATE))
+  private val presentation = app.getSharedPreferences("chat-presentation", Context.MODE_PRIVATE)
+  internal val speechBubbles = ChatSpeechBubbles(presentation)
+  internal val chatDisplayPreferences = ChatDisplayPreferenceStore(presentation, speechBubbles)
 
   private var readComposerDrafts: () -> List<StoredChatDraft> = { chatReplies.initialDrafts }
 
@@ -2137,7 +2140,9 @@ class MainViewModel internal constructor(
     parentKey: String,
     ownerAgentId: String? = null,
     fromLastCompleted: Boolean = false,
-  ): String? = ensureRuntime().chat.forkSession(parentKey, ownerAgentId, fromLastCompleted)
+    ownerCurrent: () -> Boolean = { true },
+    canFork: () -> Boolean = ownerCurrent,
+  ): String? = ensureRuntime().chat.forkSession(parentKey, ownerAgentId, fromLastCompleted, ownerCurrent, canFork)
 
   internal fun rewindChatAtEntry(
     entryId: String,
