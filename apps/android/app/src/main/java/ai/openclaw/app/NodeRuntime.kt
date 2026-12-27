@@ -6,6 +6,7 @@ import ai.openclaw.app.chat.ChatCacheScope
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatController
 import ai.openclaw.app.chat.ChatGoalSupport
+import ai.openclaw.app.chat.ChatPanelGateway
 import ai.openclaw.app.chat.ChatReactionAccess
 import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionDeletion
@@ -22,6 +23,7 @@ import ai.openclaw.app.chat.OutgoingAttachment
 import ai.openclaw.app.chat.PERSONAL_SESSION_PINS_CAPABILITY
 import ai.openclaw.app.chat.PROGRESS_CARD_REFRESH_METHOD
 import ai.openclaw.app.chat.SESSION_GOAL_START_CAPABILITY
+import ai.openclaw.app.chat.SESSION_PULL_REQUESTS_CHANGED_EVENT
 import ai.openclaw.app.chat.SESSION_UNREAD_ACK_CAPABILITY
 import ai.openclaw.app.chat.SelectedTalkTarget
 import ai.openclaw.app.chat.SessionDiffSnapshot
@@ -1357,6 +1359,10 @@ class NodeRuntime internal constructor(
   @Volatile private var pinGrantIfProfileVerified: PersonalSessionPinAccess.Verified? = null
   private val personalSessionPinAccessState = MutableStateFlow<PersonalSessionPinAccess>(PersonalSessionPinAccess.Unsupported)
   internal val personalSessionPinAccess = personalSessionPinAccessState.asStateFlow()
+  private val chatPanelMethodsState = MutableStateFlow<Set<String>>(emptySet())
+  internal val chatPanelMethods: StateFlow<Set<String>> = chatPanelMethodsState.asStateFlow()
+  private val sessionPullRequestEvents = MutableSharedFlow<String>(extraBufferCapacity = 16)
+  internal val chatPanels = ChatPanelGateway(::requestChatPanelData, sessionPullRequestEvents)
   private val _sessionDiffAvailable = MutableStateFlow(false)
   val sessionDiffAvailable: StateFlow<Boolean> = _sessionDiffAvailable.asStateFlow()
   private val _sessionCompactAvailable = MutableStateFlow(false)
@@ -7107,6 +7113,7 @@ class NodeRuntime internal constructor(
       val record = runCatching { json.decodeFromString<QuestionRecord>(payloadJson) }.getOrNull()
       if (record?.status == "pending") attention.requested(AttentionRequest(null, record.id, record.createdAtMs), record.expiresAtMs)
     }
+    if (event == SESSION_PULL_REQUESTS_CHANGED_EVENT && payloadJson != null) sessionPullRequestEvents.tryEmit(payloadJson)
     chat.handleGatewayEvent(event, payloadJson)
     if (event == "chat" && !payloadJson.isNullOrBlank()) {
       runCatching { json.parseToJsonElement(payloadJson) }
@@ -8178,6 +8185,19 @@ class NodeRuntime internal constructor(
     if (!isGatewayDataScopeCurrent(gatewayScope)) throw CancellationException("gateway scope changed")
     check(snapshot.sessionKey == sessionKey) { "The gateway returned changes for a different conversation." }
     return snapshot
+  }
+
+  /** A panel names its own Gateway and method; neither may be swapped for whatever is connected by now. */
+  private suspend fun requestChatPanelData(
+    gatewayStableId: String,
+    method: String,
+    paramsJson: String,
+    timeoutMs: Long,
+  ): String {
+    val gatewayScope = captureGatewayDataScope()
+    if (gatewayScope?.stableId != gatewayStableId) throw CancellationException("The conversation's gateway changed.")
+    check(method in chatPanelMethodsState.value) { "This Gateway does not offer $method." }
+    return requestGatewayData(gatewayScope, method, paramsJson, timeoutMs)
   }
 
   /** Lists one directory of the active agent's workspace (read-only RPC). */
@@ -9810,6 +9830,7 @@ class NodeRuntime internal constructor(
       gatewayApprovalRpcFamily = selectGatewayApprovalRpcFamily(advertisedMethods)
       _clawHubSkillMethodsAvailable.value = supportsClawHubSkillManagement(advertisedMethods)
       _sessionCatalogAvailable.value = sessionCatalogAvailableFor(advertisedMethods, _operatorScopes.value)
+      chatPanelMethodsState.value = advertisedMethods
       _sessionDiffAvailable.value = GatewayMethod.SessionsDiff.rawValue in advertisedMethods
       _sessionCompactAvailable.value = GatewayMethod.SessionsCompact.rawValue in advertisedMethods
       progressRefreshAvailableState.value = PROGRESS_CARD_REFRESH_METHOD in advertisedMethods

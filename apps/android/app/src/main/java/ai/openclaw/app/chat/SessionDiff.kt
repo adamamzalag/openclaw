@@ -11,6 +11,7 @@ data class SessionDiffSnapshot(
   val branch: String? = null,
   val truncated: Boolean = false,
   val unavailableReason: String? = null,
+  val root: String? = null,
 )
 
 @Serializable

@@ -85,7 +85,6 @@ internal fun ChatWorkersInspectorSheet(
   onOpenThread: (ChatWorker) -> Unit,
 ) {
   var selectedKey by remember(controller) { mutableStateOf<String?>(null) }
-  var pendingStop by remember(controller) { mutableStateOf<PendingWorkerStop?>(null) }
   val selected = workers.all.firstOrNull { it.key == selectedKey }
   ClawSheetContainer(
     controller = controller,
@@ -93,32 +92,66 @@ internal fun ChatWorkersInspectorSheet(
     subtitle = workersSummary(workers).takeIf { selected == null },
     scrollable = false,
   ) {
-    val listState = rememberLazyListState()
     BackHandler(enabled = selected != null) { selectedKey = null }
-    if (selected == null) {
-      WorkerList(workers, loading, loadFailed, listState, onReload) { selectedKey = it.key }
-    } else {
-      val title = workerTitle(selected)
-      WorkerDetail(
-        worker = selected,
-        title = title,
-        stop = stops[selected.key],
-        canStop = canStop(selected),
-        loadOutput = loadOutput,
-        onBack = { selectedKey = null },
-        onStop = { runId -> pendingStop = PendingWorkerStop(selected.key, runId, title) },
-        onOpenThread = { onOpenThread(selected) },
-      )
-    }
+    ChatWorkersInspector(
+      workers = workers,
+      selectedKey = selectedKey,
+      loading = loading,
+      loadFailed = loadFailed,
+      stops = stops,
+      canStop = canStop,
+      loadOutput = loadOutput,
+      onReload = onReload,
+      onStop = onStop,
+      onOpenThread = onOpenThread,
+      onSelect = { selectedKey = it.key },
+      onBack = { selectedKey = null },
+    )
+  }
+}
+
+/** The worker list, or one worker. The caller owns the selection; without [onBack] it also draws the way back. */
+@Composable
+internal fun ChatWorkersInspector(
+  workers: ChatWorkers,
+  selectedKey: String?,
+  loading: Boolean,
+  loadFailed: Boolean,
+  stops: Map<String, ChatWorkerStop>,
+  canStop: (ChatWorker) -> Boolean,
+  loadOutput: suspend (workerKey: String) -> ChatWorkerOutput,
+  onReload: () -> Unit,
+  onStop: (worker: ChatWorker, runId: String) -> Unit,
+  onOpenThread: (ChatWorker) -> Unit,
+  onSelect: (ChatWorker) -> Unit,
+  onBack: (() -> Unit)?,
+) {
+  var pendingStop by remember { mutableStateOf<PendingWorkerStop?>(null) }
+  val listState = rememberLazyListState()
+  val selected = workers.all.firstOrNull { it.key == selectedKey }
+  if (selected == null) {
+    WorkerList(workers, loading, loadFailed, listState, onReload, onSelect)
+  } else {
+    val title = workerTitle(selected)
+    WorkerDetail(
+      worker = selected,
+      title = title,
+      stop = stops[selected.key],
+      canStop = canStop(selected),
+      loadOutput = loadOutput,
+      onBack = onBack,
+      onStop = { runId -> pendingStop = PendingWorkerStop(selected.key, runId, title) },
+      onOpenThread = { onOpenThread(selected) },
+    )
   }
   val pending = pendingStop
   if (pending != null) {
     val target = workers.all.firstOrNull { it.key == pending.workerKey && it.stopRunId == pending.runId && canStop(it) }
     // The question names one run. Once that run ends, or may not be stopped any more, there is nothing left to confirm.
-    LaunchedEffect(pending, target == null, controller.isOpen) {
-      if (target == null || !controller.isOpen) pendingStop = null
+    LaunchedEffect(pending, target == null) {
+      if (target == null) pendingStop = null
     }
-    if (target != null && controller.isOpen) {
+    if (target != null) {
       AppConfirmationDialog(
         title = nativeString("Stop this worker?"),
         confirmLabel = nativeString("Stop"),
@@ -146,7 +179,7 @@ internal fun workersSummary(workers: ChatWorkers): String? =
   }
 
 @Composable
-private fun workerTitle(worker: ChatWorker): String {
+internal fun workerTitle(worker: ChatWorker): String {
   val unnamed = nativeString("Worker")
   return chatHeaderSessionTitle(worker.session) { unnamed }
 }
@@ -167,7 +200,7 @@ private fun workerStateLabel(state: ChatWorkerState): String =
   }
 
 @Composable
-private fun workerStatusLine(worker: ChatWorker): String {
+internal fun workerStatusLine(worker: ChatWorker): String {
   val label = workerStateLabel(worker.state)
   val since = (if (worker.state.unfinished) worker.session.startedAt else worker.finishedAtMs) ?: return label
   return nativeString("\$state · \$time", label, relativeSessionTime(since))
@@ -281,7 +314,7 @@ private fun WorkerDetail(
   stop: ChatWorkerStop?,
   canStop: Boolean,
   loadOutput: suspend (workerKey: String) -> ChatWorkerOutput,
-  onBack: () -> Unit,
+  onBack: (() -> Unit)?,
   onStop: (runId: String) -> Unit,
   onOpenThread: () -> Unit,
 ) {
@@ -294,10 +327,10 @@ private fun WorkerDetail(
   }
   Column(Modifier.fillMaxWidth().testTag("chat-worker-detail")) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(start = ClawTheme.spacing.xs, end = 20.dp, bottom = 4.dp),
+      modifier = Modifier.fillMaxWidth().padding(start = if (onBack == null) 20.dp else ClawTheme.spacing.xs, end = 20.dp, bottom = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      ClawIconButton(ClawIcons.ArrowLeft, nativeString("Back to workers"), onBack)
+      onBack?.let { ClawIconButton(ClawIcons.ArrowLeft, nativeString("Back to workers"), it) }
       Column(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
         Text(title, style = ClawTheme.type.title, color = ClawTheme.colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(

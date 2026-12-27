@@ -12,7 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 
-internal enum class ChatSheetParent { None, ChatInfo, ChatActions, Attachments }
+internal enum class ChatSheetParent { None, ChatInfo, ChatActions, Attachments, DetailsPanels }
 
 internal class ChatModelPickerSession(
   val composerOwner: ChatComposerOwner,

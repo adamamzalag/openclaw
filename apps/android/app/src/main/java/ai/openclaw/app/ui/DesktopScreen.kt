@@ -40,6 +40,7 @@ internal fun DesktopViewer(
   source: String? = null,
   session: String? = null,
   interactive: Boolean = true,
+  claimsDrags: Boolean = false,
   onBack: () -> Unit,
 ) {
   if (isConnected && page != null) {
@@ -56,6 +57,7 @@ internal fun DesktopViewer(
           url = desktopUrl(baseUrl = page.baseUrl, source = source, session = session),
           modifier = Modifier.fillMaxSize(),
           interactive = interactive,
+          claimsDrags = claimsDrags,
           onLeaveRoute = onBack,
         )
       }
