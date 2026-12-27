@@ -14,11 +14,13 @@ import androidx.lifecycle.Lifecycle
 
 internal enum class ChatSheetParent { None, ChatInfo, ChatActions, Attachments, DetailsPanels }
 
+/** [connectionRevision] is the connection the sheet was opened on. Only a sheet that reads the workspace needs it. */
 internal class ChatModelPickerSession(
   val composerOwner: ChatComposerOwner,
   val sessionKey: String,
   val geometry: FoldAwareSheetState,
   val parent: ChatSheetParent = ChatSheetParent.None,
+  val connectionRevision: Long = 0L,
 )
 
 /** Main-thread admission is separate from deferred Compose removal. */
@@ -43,6 +45,7 @@ internal class ChatModelPickerSessionOwner(
     composerOwner: ChatComposerOwner,
     sessionKey: String,
     parent: ChatSheetParent = ChatSheetParent.None,
+    connectionRevision: Long = 0L,
   ) {
     if (active != null || !targetIsCurrent(composerOwner)) return
     var captured: ChatModelPickerSession? = null
@@ -53,7 +56,7 @@ internal class ChatModelPickerSessionOwner(
     // Preflight must not treat a missing first publication as a flat window.
     geometry.publishFeatures(features)
     if (!geometry.canOpen()) return
-    val session = ChatModelPickerSession(composerOwner, sessionKey, geometry, parent)
+    val session = ChatModelPickerSession(composerOwner, sessionKey, geometry, parent, connectionRevision)
     captured = session
     active = session
     visible = session

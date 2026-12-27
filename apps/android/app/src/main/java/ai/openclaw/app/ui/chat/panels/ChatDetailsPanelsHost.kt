@@ -29,7 +29,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-/** One thing read from the Gateway. A failed re-read keeps what is already on screen. */
+/**
+ * One thing read from the Gateway. A failed re-read keeps what is already on screen. A cancelled read is neither [answered]
+ * nor [failed], which matters where an answer can itself be null.
+ */
 @Stable
 internal class ChatPanelLoad<T> {
   var value by mutableStateOf<T?>(null)
@@ -38,6 +41,8 @@ internal class ChatPanelLoad<T> {
     private set
   var failed by mutableStateOf(false)
     private set
+  var answered by mutableStateOf(false)
+    private set
   private var latest = 0
 
   suspend fun read(fetch: suspend () -> T) {
@@ -45,10 +50,7 @@ internal class ChatPanelLoad<T> {
     loading = true
     try {
       val next = fetch()
-      if (turn == latest) {
-        value = next
-        failed = false
-      }
+      if (turn == latest) publish(next)
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
@@ -60,6 +62,7 @@ internal class ChatPanelLoad<T> {
 
   fun publish(next: T) {
     value = next
+    answered = true
     failed = false
   }
 
@@ -67,6 +70,7 @@ internal class ChatPanelLoad<T> {
   fun clear() {
     latest += 1
     value = null
+    answered = false
     loading = false
     failed = false
   }

@@ -1,6 +1,7 @@
 package ai.openclaw.app
 
 import ai.openclaw.app.chat.ChatPanelTarget
+import ai.openclaw.app.gateway.GatewayRequestNotEnqueued
 import ai.openclaw.app.gateway.GatewaySession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -15,6 +16,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -159,6 +161,48 @@ class ChatPanelsRuntimeTest {
       gateway.awaitWire()
       assertEquals("Not sent again", listOf("sessions.files.list"), workspaceRequests(gateway))
       never.complete("{}")
+    }
+  }
+
+  /** A socket is retired first and reported lost later; holding back the report keeps that moment open. */
+  @Test
+  fun aReadBetweenLosingTheSocketAndHearingOfItIsDroppedRatherThanFailed() {
+    runBlocking {
+      val gateway = createGateway()
+      gateway.respond = ::workspaceReply
+      val runtime = gateway.runtime
+      val session = session(gateway)
+      val approved = runtime.gatewayCatalogRevision.value
+      val reads =
+        listOf<suspend () -> Any?>(
+          { runtime.chatPanels.files(target(gateway), approved) },
+          { runtime.chatPanels.file(target(gateway), approved, "src/App.kt") },
+          { runtime.loadSessionDiff(SESSION_KEY, "coder", gateway.endpoint.stableId, approved) },
+        )
+      synchronized(ReflectionHelpers.getField<Any>(session, "notificationLock")) {
+        session.reconnect()
+        for (read in reads) {
+          assertNull(session.captureRequestLease())
+          assertEquals(approved, runtime.gatewayCatalogRevision.value)
+          val failure = runCatching { runBlocking { read() } }.exceptionOrNull()
+          assertTrue("$failure", failure is CancellationException)
+        }
+      }
+      gateway.await { session.captureRequestLease() != null }
+      gateway.awaitWire()
+      assertEquals(emptyList<String>(), workspaceRequests(gateway))
+    }
+  }
+
+  @Test
+  fun aReadWithNoConnectionAtAllStillFails() {
+    runBlocking {
+      val gateway = createGateway()
+      val runtime = gateway.runtime
+      session(gateway).disconnectAndJoin()
+      val offline = runtime.gatewayCatalogRevision.value
+      val failure = runCatching { runtime.loadSessionDiff(SESSION_KEY, "coder", gateway.endpoint.stableId, offline) }.exceptionOrNull()
+      assertTrue("$failure", failure is GatewayRequestNotEnqueued)
     }
   }
 

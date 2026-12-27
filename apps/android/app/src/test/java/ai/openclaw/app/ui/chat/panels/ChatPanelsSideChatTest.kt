@@ -3,6 +3,7 @@ package ai.openclaw.app.ui.chat.panels
 import ai.openclaw.app.chat.ChatPanelGateway
 import ai.openclaw.app.chat.ChatPanelTarget
 import ai.openclaw.app.chat.SIDE_CHAT_QUESTION_MAX_CHARS
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.emptyFlow
@@ -146,6 +147,20 @@ class ChatPanelsSideChatTest {
       assertEquals(SIDE_CHAT_QUESTION_MAX_CHARS, model.draft.length)
       answer.complete("{}")
       assertNotNull(model.ask(gateway, target) { true })
+    }
+
+  @Test
+  fun aCancelledReadIsNotAnEmptyAnswer() =
+    runTest {
+      val load = ChatPanelLoad<String?>()
+      assertTrue(runCatching { load.read { throw CancellationException("connection changed") } }.exceptionOrNull() is CancellationException)
+      assertFalse(load.answered)
+      assertFalse(load.failed)
+      assertFalse(load.loading)
+      load.read { null }
+      assertTrue(load.answered)
+      load.clear()
+      assertFalse(load.answered)
     }
 
   @Test

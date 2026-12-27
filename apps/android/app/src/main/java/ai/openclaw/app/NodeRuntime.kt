@@ -7394,7 +7394,15 @@ class NodeRuntime internal constructor(
     val lease = operatorSession.captureRequestLease(gatewayScope.stableId)
     requireConnection()
     if (mode == NodeRuntimeMode.ScreenshotFixture) return requestGatewayData(gatewayScope, method, paramsJson, timeoutMs)
-    if (lease == null) throw GatewayRequestNotEnqueued("not connected")
+    if (lease == null) {
+      synchronized(gatewayMethodsLock) {
+        requireConnection()
+        // The socket is retired before its disconnect moves the revision on. Until then this read lost its connection
+        // rather than failed; once the catalog is gone too, there is simply no connection.
+        if (gatewayMethodCatalogPresent) throw CancellationException("The conversation's connection changed.")
+      }
+      throw GatewayRequestNotEnqueued("not connected")
+    }
     val response =
       try {
         lease.request(method, paramsJson, timeoutMs) { enqueue ->

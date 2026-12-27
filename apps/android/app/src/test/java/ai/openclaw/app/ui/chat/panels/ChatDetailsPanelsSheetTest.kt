@@ -266,6 +266,28 @@ class ChatDetailsPanelsSheetTest {
   }
 
   @Test
+  fun onlyAnAnsweredPreviewSaysTheFileCannotBePreviewed() {
+    val unpreviewable = "This file cannot be previewed. It may be binary or too large."
+    access = access.copy(connection = 1L)
+    open()
+    tap("Panels")
+    openPanel("Files")
+    // The sheet is still drawn for connection 1 when the file is opened, so the read is cancelled.
+    composeRule.runOnIdle { liveConnection = 2L }
+    tap("App.kt")
+    composeRule.waitForIdle()
+    composeRule.runOnIdle { assertTrue("sessions.files.get" to 1L in refused) }
+    composeRule.onNodeWithText(unpreviewable).assertDoesNotExist()
+    composeRule.onNodeWithText("Loading file…").assertIsDisplayed()
+
+    // Once the sheet follows, the Gateway answers without a preview.
+    composeRule.runOnIdle { access = access.copy(connection = 2L) }
+    composeRule.waitForIdle()
+    composeRule.runOnIdle { assertTrue(asked.any { it.first == "sessions.files.get" }) }
+    composeRule.onNodeWithText(unpreviewable).assertIsDisplayed()
+  }
+
+  @Test
   fun closingTheSheetKeepsItsPlaceAndAnotherChatStartsFresh() {
     open()
     tap("Panels")

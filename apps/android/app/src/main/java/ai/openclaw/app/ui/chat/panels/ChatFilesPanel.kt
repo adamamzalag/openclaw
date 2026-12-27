@@ -263,7 +263,7 @@ private fun FilePreview(
     Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = ClawTheme.spacing.sm)) {
       when {
         loaded != null -> WorkspaceFileContent(loaded)
-        file.failed || !file.loading -> ChatPanelNote(nativeString("This file cannot be previewed. It may be binary or too large."))
+        file.failed || file.answered -> ChatPanelNote(nativeString("This file cannot be previewed. It may be binary or too large."))
         else -> ChatPanelNote(nativeString("Loading file…"))
       }
     }

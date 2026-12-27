@@ -1440,6 +1440,9 @@ internal fun ChatScreen(
     )
   }
   if (actions.isOpen) {
+    // The connection this menu offers its actions for, not a newer one it has not been drawn for.
+    val offeredConnection = gatewayCatalogRevision
+
     fun child(show: () -> Unit) {
       actions.close()
       if (viewModel.isCurrentChatSelection(chatSelection.owner, chatSelection.generation)) {
@@ -1482,7 +1485,7 @@ internal fun ChatScreen(
           }
         },
       onOpenReviewDiff = {
-        child { reviewDiff.open(composerOwner, sessionKey, ChatSheetParent.ChatActions) }
+        child { reviewDiff.open(composerOwner, sessionKey, ChatSheetParent.ChatActions, offeredConnection) }
       },
       onOpenBranchSwitcher = {
         child {
@@ -2076,8 +2079,10 @@ internal fun ChatScreen(
   reviewDiff.visible?.let { opening ->
     key(opening) {
       SessionDiffSheet(
-        viewModel = viewModel,
         opening = opening,
+        isCurrentOwner = { viewModel.isCurrentChatComposerOwner(opening.composerOwner) },
+        currentConnection = { viewModel.gatewayCatalogRevision.value },
+        load = { gateway, approved -> viewModel.loadSessionDiff(opening.sessionKey, opening.composerOwner.agentId, gateway, approved) },
         admit = { reviewDiff.admit(opening) },
         onDismiss = { reviewDiff.dismiss(opening, ::restore) },
         onReference = { reference ->

@@ -1,6 +1,5 @@
 package ai.openclaw.app.ui.chat
 
-import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.chat.SessionDiffFile
 import ai.openclaw.app.chat.SessionDiffLine
 import ai.openclaw.app.chat.SessionDiffLineKind
@@ -125,24 +124,33 @@ internal fun prepareSessionDiffFiles(snapshot: SessionDiffSnapshot): List<Sessio
     )
   }
 
+/** One tap that asked for the changes, with the connection it was made on. Asking again is always a new request. */
+private class SessionDiffRequest(
+  val connectionRevision: Long,
+)
+
+/** [load] gets the Gateway and the connection the changes were asked for on, which may no longer be the live one. */
 @Composable
 internal fun SessionDiffSheet(
-  viewModel: MainViewModel,
   opening: ChatModelPickerSession,
+  isCurrentOwner: () -> Boolean,
+  currentConnection: () -> Long,
+  load: suspend (gatewayStableId: String, approvedConnection: Long) -> SessionDiffSnapshot,
   admit: () -> Boolean,
   onDismiss: () -> Unit,
   onReference: (String) -> Unit,
 ) {
-  var refresh by remember { mutableIntStateOf(0) }
+  var request by remember { mutableStateOf(SessionDiffRequest(opening.connectionRevision)) }
   var snapshot by remember { mutableStateOf<SessionDiffSnapshot?>(null) }
   var files by remember { mutableStateOf<List<SessionDiffFileView>>(emptyList()) }
   var loading by remember { mutableStateOf(true) }
   var error by remember { mutableStateOf<String?>(null) }
 
-  fun isCurrent() = !opening.geometry.revoked && viewModel.isCurrentChatComposerOwner(opening.composerOwner)
+  fun isCurrent() = !opening.geometry.revoked && isCurrentOwner()
 
-  LaunchedEffect(opening, refresh) {
-    val gatewayRevision = viewModel.gatewayCatalogRevision.value
+  LaunchedEffect(opening, request) {
+    // A reconnect can come before this runs, so the live connection is not the one to ask on.
+    val approved = request.connectionRevision
     loading = true
     error = null
     snapshot = null
@@ -150,15 +158,9 @@ internal fun SessionDiffSheet(
     try {
       val gateway = opening.composerOwner.gatewayStableId ?: error(nativeString("Connect to a Gateway to review changes."))
       if (!isCurrent()) return@LaunchedEffect
-      val result =
-        viewModel.loadSessionDiff(
-          sessionKey = opening.sessionKey,
-          agentId = opening.composerOwner.agentId,
-          expectedGatewayStableId = gateway,
-          expectedConnectionRevision = gatewayRevision,
-        )
+      val result = load(gateway, approved)
       val prepared = withContext(Dispatchers.Default) { prepareSessionDiffFiles(result) }
-      if (isCurrent() && viewModel.gatewayCatalogRevision.value == gatewayRevision) {
+      if (isCurrent() && currentConnection() == approved) {
         snapshot = result
         files = prepared
       } else if (isCurrent()) {
@@ -193,7 +195,7 @@ internal fun SessionDiffSheet(
       files = files,
       loading = loading,
       error = error,
-      onRefresh = { if (admit()) refresh++ },
+      onRefresh = { if (admit()) request = SessionDiffRequest(currentConnection()) },
       onClose = onDismiss,
       onReference = { reference -> if (isCurrent() && admit()) onReference(reference) },
       modifier =
