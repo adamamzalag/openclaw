@@ -9,10 +9,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -23,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -195,6 +198,12 @@ class ChatModelPickerSheetTest {
     val named = delta.copy(provider = "openai-codex")
     models.value = catalog + named + named
     render()
+    for (label in listOf("All", "Starred", "OpenAI Codex")) {
+      ui
+        .onNode(hasText(label) and hasClickAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+        .assertHeightIsAtLeast(48.dp)
+        .assertWidthIsAtLeast(48.dp)
+    }
     ui.onNode(hasText("OpenAI Codex") and hasClickAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performClick()
     ui.onNodeWithText("Alpha").assertDoesNotExist()
     ui.onAllNodesWithText("Delta").assertCountEquals(1)

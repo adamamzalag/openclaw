@@ -64,6 +64,17 @@ internal data class SessionViewOptions(
   fun encode() = listOf(status.name, newest, folders, grouping.name, automations, system, hideEmpty, preview).joinToString(":")
 
   companion object {
+    // Three-field preferences predate Include. Archived and Snoozed showed both kinds of thread.
+    fun restore(raw: String?): SessionViewOptions {
+      val options = decode(raw)
+      val legacy = raw?.count { it == ':' } == 2
+      return if (legacy && (options.status == SessionFilter.Archived || options.status == SessionFilter.Snoozed)) {
+        options.copy(automations = true, system = true)
+      } else {
+        options
+      }
+    }
+
     fun decode(raw: String?): SessionViewOptions {
       val parts = raw?.split(':') ?: return SessionViewOptions()
 
@@ -153,16 +164,18 @@ private fun SessionFilterSheet(
         options.status,
         statuses.map { it to if (extended && it == SessionFilter.Automations) nativeString("Automation threads only") else sessionStatusLabel(it) },
       ) { onChange(options.copy(status = it)) }
+
+      fun includeGroup() =
+        ClawFilterGroup(
+          nativeString("Include"),
+          listOf(
+            ClawFilterChoice(if (extended) nativeString("Automations") else nativeString("Automation threads"), options.automations) { onChange(options.copy(automations = !options.automations)) },
+            ClawFilterChoice(nativeString("System"), options.system) { onChange(options.copy(system = !options.system)) },
+          ),
+          singleChoice = false,
+        )
       if (extended && options.status != SessionFilter.Automations && options.status != SessionFilter.Current) {
-        groups +=
-          ClawFilterGroup(
-            nativeString("Include"),
-            listOf(
-              ClawFilterChoice(nativeString("Automations"), options.automations) { onChange(options.copy(automations = !options.automations)) },
-              ClawFilterChoice(nativeString("System"), options.system) { onChange(options.copy(system = !options.system)) },
-            ),
-            singleChoice = false,
-          )
+        groups += includeGroup()
       }
       Choices(
         nativeString("Sort"),
@@ -191,6 +204,7 @@ private fun SessionFilterSheet(
           options.folders,
           listOf(true to nativeString("Folders"), false to nativeString("None")),
         ) { onChange(options.copy(grouping = if (it) SessionGrouping.Category else SessionGrouping.None)) }
+        if (options.status == SessionFilter.Archived || options.status == SessionFilter.Snoozed) groups += includeGroup()
       }
       extraChoices()
     }

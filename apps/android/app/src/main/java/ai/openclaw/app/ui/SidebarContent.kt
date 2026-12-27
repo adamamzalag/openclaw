@@ -464,8 +464,6 @@ internal fun OpenClawSidebar(
   val folders = sessionFolderActions(viewModel, onOpenChat)
   val groupCatalog by viewModel.sessionGroupCatalog.collectAsState()
   val rosterHasMore by viewModel.sessionRosterHasMore.collectAsState()
-  val rosterLoadingMore by viewModel.sessionRosterLoadingMore.collectAsState()
-  val rosterLoadFailed by viewModel.sessionRosterLoadFailed.collectAsState()
   val questions by viewModel.chatQuestions.collectAsState()
   val approvalInbox by viewModel.execApprovalInbox.collectAsState()
   val defaultAgentId by viewModel.gatewayDefaultAgentId.collectAsState()
@@ -1065,11 +1063,17 @@ internal fun OpenClawSidebar(
         if (options.status == SessionFilter.All && searchState.unavailable) {
           SidebarCatalogStatus(nativeString("Some sessions could not be loaded."), palette)
         }
+        if (searchState.partial) SidebarCatalogStatus(nativeString("Sorting loaded threads only"), palette)
         if (searchState.query.isNotEmpty()) {
           SidebarSectionTitle(nativeString("Threads"), palette)
-          if (searchResults.isEmpty()) {
+          if (searchResults.isEmpty() && !searchState.partial) {
             Text(
-              text = if (searchState.loading) nativeString("Searching threads") else nativeString("No matching threads"),
+              text =
+                when {
+                  searchState.loading -> nativeString("Searching threads")
+                  searchState.unavailable -> nativeString("Threads unavailable")
+                  else -> nativeString("No matching threads")
+                },
               style = ClawTheme.type.rowCaption.tabularNumerals(),
               color = palette.muted,
               modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
@@ -1146,8 +1150,8 @@ internal fun OpenClawSidebar(
           )
           if (!recentFirst && options.folders) FoldersHeading()
           if (searchResults.isEmpty() && !layoutApplies) {
-            // An unfinished archive may still hold matches; its own row below continues the search.
-            if (searchState.continuation?.partial != true) {
+            // An unfinished page may still hold matches.
+            if (!searchState.partial) {
               SidebarCatalogStatus(
                 if (searchState.loading) {
                   nativeString("Loading threads…")
@@ -1285,24 +1289,11 @@ internal fun OpenClawSidebar(
               catalogErrorText?.let { SidebarCatalogStatus(it, palette) }
             }
           }
-          if (rosterHasMore && options.status != SessionFilter.Archived) {
-            if (rosterLoadFailed) {
-              SidebarCatalogStatus(nativeString("Could not load more sessions. Try again."), palette)
-            }
-            SidebarActionRow(
-              label = nativeString(if (rosterLoadingMore) "Loading" else "Load more sessions"),
-              icon = ClawIcons.ChevronDown,
-              palette = palette,
-              onClick = { if (!rosterLoadingMore) scope.launch { viewModel.loadMoreChatSessions() } },
-            )
-          }
         }
         SidebarActionRow(nativeString("View all sessions"), ClawIcons.ChevronRight, palette, onClick = { onSelectDestination(SidebarDestination.Threads) })
-        // Archived chats page on their own, with or without a search.
-        searchState.continuation?.let { continuation ->
-          if (continuation.partial) SidebarCatalogStatus(nativeString("Sorting loaded threads only"), palette)
+        searchState.continuations.forEach { continuation ->
           continuation.errorText()?.let { SidebarCatalogStatus(it, palette) }
-          SidebarActionRow(continuation.actionLabel(), ClawIcons.ChevronDown, palette, onClick = continuation.onLoad)
+          SidebarActionRow(continuation.actionLabel(options.status == SessionFilter.All), ClawIcons.ChevronDown, palette, onClick = continuation.onLoad)
         }
       }
     }

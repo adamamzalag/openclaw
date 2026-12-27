@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -332,7 +334,7 @@ internal fun ClawPill(
     if (onClick == null) {
       modifier
     } else {
-      modifier.selectable(selected = selected, role = Role.Button, onClick = onClick)
+      modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).selectable(selected = selected, role = Role.Button, onClick = onClick)
     }
 
   Surface(
@@ -344,7 +346,7 @@ internal fun ClawPill(
   ) {
     Text(
       text = text,
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+      modifier = Modifier.wrapContentSize().padding(horizontal = 10.dp, vertical = 5.dp),
       style = ClawTheme.type.caption,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,

@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -27,16 +28,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.text.DateFormat
 import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 
 private data class UsageSnapshot(
   val report: SessionUsage,
   val fetchedAt: Date,
+  val query: JsonObject,
 )
 
 private enum class UsageFailure {
@@ -52,21 +57,29 @@ internal fun UsageCostSection(
   currentAgentId: String?,
   load: suspend (JsonObject) -> JsonObject?,
   knownAgents: List<String> = emptyList(),
+  today: (ZoneId) -> LocalDate = { LocalDate.now(it) },
 ) {
   var period by rememberSaveable { mutableStateOf(UsagePeriod.Month) }
   var allAgents by rememberSaveable { mutableStateOf(true) }
   var picked by remember(revision) { mutableStateOf<String?>(null) }
   var discovered by remember(revision) { mutableStateOf(emptyList<String>()) }
   val agentId = picked ?: currentAgentId.takeUnless { allAgents }
-  val query = remember(revision, period, agentId, refresh) { period.params(agentId = agentId) }
-  var snapshot by remember(revision, query) { mutableStateOf<UsageSnapshot?>(null) }
+  // Re-selecting Today after midnight must also read the current local date.
+  var selection by remember { mutableIntStateOf(0) }
+  val query =
+    remember(revision, period, agentId, refresh, selection) {
+      val zone = ZoneId.systemDefault()
+      period.params(zone, today(zone), agentId)
+    }
+  var snapshot by remember(revision) { mutableStateOf<UsageSnapshot?>(null) }
+  var loading by remember(revision, query, refresh) { mutableStateOf(true) }
   var failure by remember(revision, query) { mutableStateOf<UsageFailure?>(null) }
   LaunchedEffect(revision, query, refresh) {
-    if (snapshot == null) failure = null
+    failure = null
     try {
       val response = load(query)
       ensureActive()
-      snapshot = response?.let { UsageSnapshot(parseSessionUsage(it), Date()) }
+      snapshot = response?.let { UsageSnapshot(parseSessionUsage(it), Date(), query) }
       if (agentId == null) discovered = snapshot?.report?.agents.orEmpty()
       failure = if (snapshot == null) UsageFailure.Unsupported else null
     } catch (cancelled: CancellationException) {
@@ -77,11 +90,18 @@ internal fun UsageCostSection(
       snapshot = null
       failure = UsageFailure.Permission
     } catch (_: Exception) {
+      ensureActive()
+      if (snapshot?.query != query) snapshot = null
       failure = UsageFailure.Temporary
+    } finally {
+      if (isActive) loading = false
     }
   }
 
-  FlowRow(horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
+  FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
+    verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
+  ) {
     UsagePeriod.entries.forEach { option ->
       val label =
         when (option) {
@@ -92,18 +112,23 @@ internal fun UsageCostSection(
           UsagePeriod.Year -> nativeString("1y")
           UsagePeriod.All -> nativeString("All")
         }
-      ClawPill(text = label, selected = option == period, onClick = { period = option })
+      ClawPill(text = label, selected = option == period, onClick = {
+        period = option
+        selection++
+      })
     }
   }
   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
     ClawPill(text = nativeString("All agents"), selected = agentId == null, onClick = {
       picked = null
       allAgents = true
+      selection++
     })
     if (currentAgentId != null) {
       ClawPill(text = nativeString("Current agent"), selected = agentId == currentAgentId, onClick = {
         picked = null
         allAgents = false
+        selection++
       })
     }
     if (failure != UsageFailure.Permission) {
@@ -112,23 +137,31 @@ internal fun UsageCostSection(
         .filter { it.isNotBlank() && it != currentAgentId }
         .sorted()
         .forEach { id ->
-          ClawPill(text = id, selected = id == agentId, onClick = { picked = id })
+          ClawPill(text = id, selected = id == agentId, onClick = {
+            picked = id
+            selection++
+          })
         }
     }
   }
+  val result = snapshot
+  val shownQuery = result?.query ?: query
+  val shownAgent = shownQuery["agentId"]?.jsonPrimitive?.content
   val range =
-    when (period) {
-      UsagePeriod.Day -> nativeString("Today since midnight")
-      UsagePeriod.All -> nativeString("Available history")
-      else -> "${query.getValue("startDate").jsonPrimitive.content} – ${query.getValue("endDate").jsonPrimitive.content}"
+    when {
+      "range" in shownQuery -> nativeString("Available history")
+      shownQuery == query && period == UsagePeriod.Day -> nativeString("Today since midnight")
+      else -> "${shownQuery.getValue("startDate").jsonPrimitive.content} – ${shownQuery.getValue("endDate").jsonPrimitive.content}"
     }
-  val zone = query.getValue("timeZone").jsonPrimitive.content
+  val zone = shownQuery.getValue("timeZone").jsonPrimitive.content
+  if (loading && result != null) {
+    SettingsMessagePanel(text = nativeString("Loading usage… Showing the previous report."))
+  }
   Text(
-    if (agentId == null) nativeString("\$range · \$zone", range, zone) else nativeString("\$agentId · \$range · \$zone", agentId, range, zone),
+    if (shownAgent == null) nativeString("\$range · \$zone", range, zone) else nativeString("\$agentId · \$range · \$zone", shownAgent, range, zone),
     style = ClawTheme.type.caption.tabularNumerals(),
     color = ClawTheme.colors.textMuted,
   )
-  val result = snapshot
   when {
     failure == UsageFailure.Unsupported -> SettingsMessagePanel(text = nativeString("This gateway does not support session usage."))
     failure == UsageFailure.Permission -> SettingsMessagePanel(text = nativeString("You need permission to view session usage."))
@@ -143,7 +176,7 @@ internal fun UsageCostSection(
     color = ClawTheme.colors.textMuted,
   )
   val usage = result.report
-  if (period == UsagePeriod.All && usage.warning != null) {
+  if ("range" in shownQuery && usage.warning != null) {
     SettingsMessagePanel(text = nativeString("History may be incomplete. Totals cover reported usage only."), color = ClawTheme.colors.warning)
   }
   when {

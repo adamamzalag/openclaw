@@ -201,7 +201,7 @@ internal fun SessionsScreen(
       query = searchState.query,
       loading = searchState.loading,
       unavailable = searchState.unavailable,
-      incomplete = searchState.continuation?.partial == true,
+      incomplete = searchState.partial,
     )
   val pinAccess by viewModel.personalSessionPinAccess.collectAsState()
   val personalPins = pinAccess != PersonalSessionPinAccess.Unsupported
@@ -408,7 +408,7 @@ internal fun SessionsScreen(
             if (filter == SessionFilter.All && searchState.unavailable) {
               item(key = "archive-unavailable") { ThreadListNote(nativeString("Some sessions could not be loaded.")) }
             }
-            if (searchState.continuation?.partial == true) {
+            if (searchState.partial) {
               item(key = "session-partial-sort") { ThreadListNote(nativeString("Sorting loaded threads only")) }
             }
 
@@ -525,8 +525,8 @@ internal fun SessionsScreen(
               }
             }
 
-            searchState.continuation?.let { continuation ->
-              item(key = "session-continuation") { SessionContinuationFooter(continuation) }
+            searchState.continuations.forEach { continuation ->
+              item(key = "session-continuation-${continuation.archived}") { SessionContinuationFooter(continuation, filter == SessionFilter.All) }
             }
           }
         }
@@ -1064,7 +1064,10 @@ internal enum class SessionFilter {
 }
 
 @Composable
-private fun SessionContinuationFooter(continuation: SessionBrowserContinuation) {
+private fun SessionContinuationFooter(
+  continuation: SessionBrowserContinuation,
+  combined: Boolean,
+) {
   Column(
     modifier = Modifier.fillMaxWidth().padding(horizontal = ClawTheme.spacing.sm, vertical = ClawTheme.spacing.xxs),
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1072,7 +1075,7 @@ private fun SessionContinuationFooter(continuation: SessionBrowserContinuation) 
   ) {
     continuation.errorText()?.let { Text(text = it, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted) }
     ClawSecondaryButton(
-      text = continuation.actionLabel(),
+      text = continuation.actionLabel(combined),
       onClick = continuation.onLoad,
       enabled = continuation.status != SessionContinuationStatus.Loading,
     )
@@ -1089,6 +1092,7 @@ internal enum class SessionContinuationStatus {
 internal data class SessionBrowserContinuation(
   val status: SessionContinuationStatus,
   val partial: Boolean,
+  val archived: Boolean,
   val onLoad: () -> Unit,
 ) {
   fun errorText(): String? =
@@ -1098,11 +1102,15 @@ internal data class SessionBrowserContinuation(
       SessionContinuationStatus.RefreshFailed -> nativeString("Check the Gateway connection and try again.")
     }
 
-  fun actionLabel(): String =
-    when (status) {
-      SessionContinuationStatus.Ready -> nativeString("Load more sessions")
-      SessionContinuationStatus.Loading -> nativeString("Loading")
-      SessionContinuationStatus.LoadFailed, SessionContinuationStatus.RefreshFailed -> nativeString("Retry")
+  fun actionLabel(combined: Boolean): String =
+    when {
+      status == SessionContinuationStatus.Loading -> nativeString("Loading")
+      status == SessionContinuationStatus.Ready && !combined -> nativeString("Load more sessions")
+      status == SessionContinuationStatus.Ready && archived -> nativeString("Load more archived sessions")
+      status == SessionContinuationStatus.Ready -> nativeString("Load more active sessions")
+      !combined -> nativeString("Retry")
+      archived -> nativeString("Retry archived sessions")
+      else -> nativeString("Retry active sessions")
     }
 }
 
@@ -1118,8 +1126,10 @@ internal data class SessionBrowserSearchState(
   val loading: Boolean,
   /** No Gateway read has succeeded for this query, so an empty list is not an answer. */
   val unavailable: Boolean = false,
-  val continuation: SessionBrowserContinuation? = null,
-)
+  val continuations: List<SessionBrowserContinuation> = emptyList(),
+) {
+  val partial get() = continuations.any { it.partial }
+}
 
 @Composable
 internal fun rememberSessionBrowserView(
@@ -1138,7 +1148,7 @@ internal fun rememberSessionBrowserView(
         entries = (first.entries + archive.entries.filter { it.archived == true }).distinctBy { it.key },
         loading = first.loading || archive.loading,
         unavailable = first.unavailable || archive.unavailable,
-        continuation = archive.continuation,
+        continuations = first.continuations + archive.continuations,
       )
     }
   }
@@ -1151,7 +1161,26 @@ internal fun rememberSessionBrowserSearchState(
   archived: Boolean,
 ): SessionBrowserSearchState {
   val normalizedQuery = query.trim()
-  if (normalizedQuery.isEmpty() && !archived) return SessionBrowserSearchState(normalizedQuery, sessions, false)
+  if (normalizedQuery.isEmpty() && !archived) {
+    val hasMore by viewModel.sessionRosterHasMore.collectAsState()
+    if (!hasMore) return SessionBrowserSearchState(normalizedQuery, sessions, false)
+    val loading by viewModel.sessionRosterLoadingMore.collectAsState()
+    val failed by viewModel.sessionRosterLoadFailed.collectAsState()
+    val scope = rememberCoroutineScope()
+    val continuation =
+      SessionBrowserContinuation(
+        status =
+          when {
+            loading -> SessionContinuationStatus.Loading
+            failed -> SessionContinuationStatus.LoadFailed
+            else -> SessionContinuationStatus.Ready
+          },
+        partial = true,
+        archived = false,
+        onLoad = { if (!loading) scope.launch { viewModel.loadMoreChatSessions() } },
+      )
+    return SessionBrowserSearchState(normalizedQuery, sessions, false, continuations = listOf(continuation))
+  }
   val gatewayId by viewModel.activeGatewayStableId.collectAsState()
   val ownerAgentId by viewModel.chatSessionOwnerAgentId.collectAsState()
   val connected by viewModel.isConnected.collectAsState()
@@ -1204,7 +1233,7 @@ internal fun rememberSessionBrowserSearchState(
 
     val window = accepted
     val continuation =
-      if (archived && window != null && (window.isTruncated || failed || (loading && request.userStarted))) {
+      if (window != null && (window.isTruncated || failed || (loading && request.userStarted))) {
         SessionBrowserContinuation(
           status =
             when {
@@ -1214,12 +1243,13 @@ internal fun rememberSessionBrowserSearchState(
               else -> SessionContinuationStatus.Ready
             },
           partial = window.isTruncated,
+          archived = archived,
           onLoad = { load(if (failed) request.offset else window.nextOffset) },
         )
       } else {
         null
       }
-    SessionBrowserSearchState(normalizedQuery, window?.entries.orEmpty(), loading, unavailable = !loading && window == null, continuation)
+    SessionBrowserSearchState(normalizedQuery, window?.entries.orEmpty(), loading, unavailable = !loading && window == null, continuations = listOfNotNull(continuation))
   }
 }
 

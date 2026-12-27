@@ -11,8 +11,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -31,6 +34,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.LocalDate
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -178,6 +182,57 @@ class UsageSettingsScreenTest {
     ui.onNodeWithText("All agents").assertIsSelected()
     ui.onNodeWithText("Current agent").assertDoesNotExist()
     assertEquals(listOf(UsagePeriod.Month.params()), calls)
+  }
+
+  @Test
+  fun switchingRangeOrAgentKeepsThePreviousReportUntilItsReplacementArrives() {
+    lateinit var pending: Continuation<JsonObject>
+    var first = true
+    render {
+      if (first) {
+        first = false
+        reportFixture()
+      } else {
+        suspendCoroutine { pending = it }
+      }
+    }
+    for (label in listOf("Today", "Current agent")) {
+      ui.onNodeWithText(label).performClick()
+      ui.onNodeWithText("Loading usage… Showing the previous report.").assertExists()
+      ui.onNodeWithText("$1.25").assertExists()
+      ui.onNodeWithText("coder · Today since midnight", substring = true).assertDoesNotExist()
+      ui.runOnIdle { pending.resume(reportFixture()) }
+      ui.onNodeWithText("Loading usage… Showing the previous report.").assertDoesNotExist()
+    }
+    ui.onNodeWithText("coder · Today since midnight", substring = true).assertExists()
+  }
+
+  @Test
+  fun todayUsesTheNewLocalDayOnReselectionAndRefresh() {
+    val calls = mutableListOf<JsonObject>()
+    var day = LocalDate.of(2026, 12, 31)
+    val refresh = mutableStateOf(0)
+    ui.setContent {
+      ClawDesignTheme {
+        Column {
+          UsageCostSection(1, refresh.value, null, load = {
+            calls.add(it)
+            reportFixture()
+          }, today = { day })
+        }
+      }
+    }
+    ui.onNodeWithText("Today").performClick()
+    ui.waitForIdle()
+    assertEquals(UsagePeriod.Day.params(today = day), calls.last())
+    day = day.plusDays(1)
+    ui.onNodeWithText("Today").performClick()
+    ui.waitForIdle()
+    assertEquals(UsagePeriod.Day.params(today = day), calls.last())
+    day = day.plusDays(1)
+    ui.runOnIdle { refresh.value++ }
+    ui.waitForIdle()
+    assertEquals(UsagePeriod.Day.params(today = day), calls.last())
   }
 
   @Test
@@ -371,6 +426,9 @@ class UsageSettingsScreenTest {
   @Config(qualifiers = "en-rUS-w320dp-h720dp-mdpi")
   fun dailyBarsExposeBothValuesAndFollowProviderAndModelChips() {
     render { detailedReport() }
+    for (label in listOf("Today", "7d", "All", "All agents", "Current agent", "Tokens", "Cost", "Provider: OpenAI", "Model: one · OpenAI")) {
+      ui.onNodeWithText(label).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+    }
     ui.onNodeWithText("Cache read").performScrollTo().assertIsDisplayed()
     ui.onNodeWithText("Cache write").performScrollTo().assertIsDisplayed()
     ui.onNodeWithContentDescription("20 tokens · $1.25", substring = true).performScrollTo().assertIsDisplayed()

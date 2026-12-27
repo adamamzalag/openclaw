@@ -12,6 +12,7 @@ import ai.openclaw.app.gateway.GatewayRegistryEntry
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.gateway.GatewayRequestOutcomeUnknown
 import ai.openclaw.app.ui.design.ClawDesignTheme
+import ai.openclaw.app.ui.sessions.SessionViewOptions
 import android.content.Context
 import android.os.Looper
 import androidx.compose.foundation.text.BasicText
@@ -227,6 +228,8 @@ class SessionBrowserRefreshTest {
 
   private class ArchiveGateway(
     count: Int,
+    val includeHelpers: Boolean = false,
+    val pageSize: Int = Int.MAX_VALUE,
   ) {
     val threads = CopyOnWriteArrayList((1..count).toList())
     val reads = CopyOnWriteArrayList<JsonObject>()
@@ -243,16 +246,22 @@ class SessionBrowserRefreshTest {
     suspend fun answer(params: JsonObject): String {
       if (params["archived"] != JsonPrimitive(true)) {
         activeReads.add(params)
+        if (includeHelpers) {
+          return """{"sessions":[{"key":"first"},{"key":"cron:s","label":"Snoozed cron","snoozedUntil":4102444800000},{"key":"sys","label":"Snoozed system","createdActor":{"type":"system"},"snoozedUntil":4102444800000}]}"""
+        }
         return if (params.int("offset") == 1) {
           """{"sessions":[{"key":"second"}],"totalCount":2}"""
         } else {
           """{"sessions":[{"key":"first"}],"totalCount":2}"""
         }
       }
+      if (includeHelpers) {
+        return """{"sessions":[{"key":"normal","label":"Thread 1","archived":true},{"key":"cron:a","label":"Archived cron","archived":true},{"key":"system","label":"Archived system","createdActor":{"type":"system"},"archived":true}]}"""
+      }
       val offset = params.int("offset") ?: 0
       val search = params["search"]?.jsonPrimitive?.content.orEmpty()
       val matches = threads.filter { "Thread $it".contains(search, ignoreCase = true) || "agent:main:archived-$it".contains(search, ignoreCase = true) }
-      val page = if (withholdsRows) emptyList() else matches.drop(offset).take(requireNotNull(params.int("limit")))
+      val page = if (withholdsRows) emptyList() else matches.drop(offset).take(minOf(pageSize, requireNotNull(params.int("limit"))))
       val end = offset + page.size
       val hasMore = end < matches.size
       val rows = page.joinToString { """{"key":"agent:main:archived-$it","label":"Thread $it","archived":true,"updatedAt":${1_700_000_000_000 - it}}""" }
@@ -376,6 +385,62 @@ class SessionBrowserRefreshTest {
 
   private fun refreshArchive(runtime: NodeRuntime) {
     runtime.chat.handleGatewayEvent("users.prefs.changed", """{"keys":["ui.railShortcuts"]}""")
+  }
+
+  @Test
+  fun threadsCanIncludeArchivedAndSnoozedAutomationsAndSystemRows() {
+    withArchivedThreads(ArchiveGateway(1, includeHelpers = true)) { _, _ ->
+      assertNotListed("Archived cron")
+      assertNotListed("Archived system")
+      compose.onNode(hasContentDescription("Filter and sort", substring = true)).performClick()
+      compose.onNodeWithText("Automation threads").performScrollTo().performClick()
+      compose.onNodeWithText("System").performScrollTo().performClick()
+      compose.onNodeWithText("Done").performScrollTo().performClick()
+      waitUntilListed("Archived cron")
+      scrollTo("Archived system")
+      chooseView("Snoozed")
+      waitUntilListed("Snoozed cron")
+      scrollTo("Snoozed system")
+    }
+  }
+
+  @Test
+  fun allContinuesTheActiveRosterAndArchiveIndependently() {
+    val gateway = ArchiveGateway(2, pageSize = 1)
+    withArchivedThreads(gateway) { _, model ->
+      compose.runOnIdle { model.setSessionViewOptions(SessionViewOptions(SessionFilter.All)) }
+      waitUntilListed("Load more archived sessions")
+      scrollTo("Sorting loaded threads only")
+      tap("Load more active sessions")
+      compose.waitUntil(5_000) { model.chatSessions.value.any { it.key == "second" } }
+      waitUntilListed("Load more archived sessions")
+      assertNotListed("Load more active sessions")
+      scrollTo("Sorting loaded threads only")
+      tap("Load more archived sessions")
+      waitUntilListed("Thread 2")
+      assertNotListed("Sorting loaded threads only")
+      assertNotListed("Load more archived sessions")
+    }
+  }
+
+  @Test
+  fun allSearchContinuesBothQueriesWithoutPagingTheRoster() {
+    val gateway = ArchiveGateway(2, pageSize = 1)
+    withArchivedThreads(gateway) { _, model ->
+      compose.runOnIdle { model.setSessionViewOptions(SessionViewOptions(SessionFilter.All)) }
+      compose.onNodeWithContentDescription("Search threads").performClick()
+      compose.onNode(hasSetTextAction()).performTextInput("Thread")
+      compose.mainClock.advanceTimeBy(300)
+      waitUntilListed("Load more archived sessions")
+      tap("Load more archived sessions")
+      waitUntilListed("Thread 2")
+      scrollTo("Sorting loaded threads only")
+      tap("Load more active sessions")
+      compose.waitUntil(5_000) { gateway.activeReads.any { it["offset"] == JsonPrimitive(1) && it["search"] == JsonPrimitive("Thread") } }
+      compose.waitForIdle()
+      assertNotListed("Sorting loaded threads only")
+      assertTrue(model.chatSessions.value.none { it.key == "second" })
+    }
   }
 
   @Test

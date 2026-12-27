@@ -55,6 +55,17 @@ class SessionViewOptionsTest {
   }
 
   @Test
+  fun restoringSavedLegacyViewsPreservesVisibleThreadsUntilExplicitlyFiltered() {
+    for (status in listOf(SessionFilter.Archived, SessionFilter.Snoozed)) {
+      val restored = SessionViewOptions.restore("${status.name}:false:true")
+      assertEquals(SessionViewOptions(status, newest = false, automations = true, system = true), restored)
+      val filtered = restored.copy(automations = false, system = false)
+      assertEquals(filtered, SessionViewOptions.restore(filtered.encode()))
+    }
+    assertEquals(SessionViewOptions(), SessionViewOptions.restore("Recent:true:true"))
+  }
+
+  @Test
   fun automationAndSystemVisibilityAreIndependentOfStatusAndEachOther() {
     val entries =
       listOf(
@@ -85,6 +96,30 @@ class SessionViewOptionsTest {
     assertEquals(listOf("cron:two"), keys(SessionFilter.Archived, true, false))
     assertEquals(listOf("d", "cron:two"), keys(SessionFilter.Archived, true, true))
     assertEquals(listOf("d", "c", "cron:two", "a", "cron:one", "b"), keys(SessionFilter.All, true, true))
+  }
+
+  @Test
+  fun projectsGroupByRootAndUseReadableNamesBeforeFallingBackToIds() {
+    val entries =
+      listOf(
+        ChatSessionEntry("repo", 5, projectPath = "https://example.com/team/Mobile", projectId = "workspace:main"),
+        ChatSessionEntry("tree", 4, projectPath = "/src/Core/.claude/worktrees/fix/src"),
+        ChatSessionEntry("root", 3, projectPath = "/src/Core/"),
+        ChatSessionEntry("workspace", 2, projectPath = """C:\work\Docs\.claude\worktrees\patch"""),
+        ChatSessionEntry("id", 1, projectId = "workspace:main"),
+        ChatSessionEntry("empty", 0),
+      )
+    val sections = metadataSections(entries, SessionGrouping.Project)
+    assertEquals(listOf("Core", "Docs", "main", "Mobile", "No project"), sections.map { it.title })
+    assertEquals(listOf("tree", "root"), sections.first().entries.map { it.key })
+  }
+
+  @Test
+  fun sameNameProjectsRemainDistinctWithoutShowingRepositoryUrls() {
+    val rows = listOf(ChatSessionEntry("a", 2, projectPath = "https://example.com/team/main"), ChatSessionEntry("b", 1, projectId = "workspace:main"))
+    val sections = metadataSections(rows, SessionGrouping.Project)
+    assertEquals(listOf("main · 1", "main · 2"), sections.map { it.title })
+    assertEquals(listOf("a", "b"), sections.map { it.entries.single().key })
   }
 
   @Test

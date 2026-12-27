@@ -558,6 +558,7 @@ data class ChatSessionEntry(
   val goal: ChatSessionGoal? = null,
   val hasGoalMetadata: Boolean = goal != null,
   val projectId: String? = null,
+  val projectPath: String? = null,
   val personId: String? = null,
   val personLabel: String? = null,
   val lastMessagePreview: String? = null,

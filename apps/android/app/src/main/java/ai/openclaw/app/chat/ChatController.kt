@@ -1638,16 +1638,22 @@ class ChatController internal constructor(
 
   internal suspend fun loadMoreSessions(): Boolean =
     sessionRosterLoadMutex.withLock {
-      val offset = sessionRosterNextOffset ?: return false
+      val offset = sessionRosterNextOffset
       if (sessionsListArchived || !sessionRosterHasMoreMutable.value) return false
       val owner = currentCacheScope()
       val ownerAgentId = resolveAgentIdForSessionKey(_sessionKey.value)
       sessionRosterLoadingMoreMutable.value = true
       sessionRosterLoadFailedMutable.value = false
       try {
-        val loaded = fetchSessions(sessionsListLimit ?: SIDEBAR_SESSION_ROSTER_LIMIT, offset = offset, append = true)
-        if (owner == currentCacheScope() && ownerAgentId == resolveAgentIdForSessionKey(_sessionKey.value)) {
-          sessionRosterLoadFailedMutable.value = !loaded
+        val loaded =
+          if (offset == null) {
+            // The Gateway reported an incomplete window without an advancing cursor. Retry the loaded prefix only.
+            fetchSessions(sessionRosterLoadedLimit ?: sessionsListLimit ?: SIDEBAR_SESSION_ROSTER_LIMIT, preserveWindow = true)
+          } else {
+            fetchSessions(sessionsListLimit ?: SIDEBAR_SESSION_ROSTER_LIMIT, offset = offset, append = true)
+          }
+        if (!loaded && owner == currentCacheScope() && ownerAgentId == resolveAgentIdForSessionKey(_sessionKey.value)) {
+          sessionRosterLoadFailedMutable.value = true
         }
         loaded
       } finally {
@@ -2886,7 +2892,7 @@ class ChatController internal constructor(
     fun cachedMatches(): SessionBrowserPage? {
       if (archived || offset != null) return null
       val matches = if (query == null) sessions.value else filterSessionEntries(sessions.value, query)
-      return SessionBrowserPage(matches, nextOffset = null, isTruncated = false)
+      return SessionBrowserPage(matches, nextOffset = null, isTruncated = sessionRosterHasMore.value)
     }
 
     val ownerAgentId = resolveAgentIdForSessionKey(requestSessionKey) ?: return cachedMatches()
@@ -6155,7 +6161,8 @@ class ChatController internal constructor(
               } else {
                 sessionRosterLoadedLimit = requestLimit?.plus(offset ?: 0)
                 sessionRosterNextOffset = parsed.nextOffset
-                sessionRosterHasMoreMutable.value = parsed.hasMore
+                sessionRosterHasMoreMutable.value = parsed.isTruncated
+                sessionRosterLoadFailedMutable.value = parsed.isTruncated && parsed.nextOffset == null
               }
               // A cursor can introduce an earlier expiry but cannot retire the loaded prefix's.
               if (!archived) {
@@ -9568,7 +9575,6 @@ class ChatController internal constructor(
   private data class SessionListResult(
     val sessions: List<ChatSessionEntry>,
     val isTruncated: Boolean,
-    val hasMore: Boolean = false,
     val nextOffset: Int? = null,
     val wake: SessionWakeDeadline? = null,
     val clockOffsetMs: Long? = null,
@@ -9607,7 +9613,22 @@ class ChatController internal constructor(
       (root["nextOffset"].asLongOrNull()?.toInt() ?: loadedEnd)
         .takeIf { more && sessions.isNotEmpty() && it > requestedOffset }
     val isTruncated = more || (totalCount != null && totalCount > loadedEnd.toLong())
-    return SessionListResult(sessions, isTruncated, nextOffset != null, nextOffset, wake, clockOffset)
+    return SessionListResult(sessions, isTruncated, nextOffset, wake, clockOffset)
+  }
+
+  // Match resolveSessionWorkContext on web. A remote execution node must not inherit a host checkout.
+  private fun sessionProjectPath(row: JsonObject): String? {
+    val remote = row.nonBlankString("execNode") != null
+    val repository = row["repository"].asObjectOrNull()?.nonBlankString("url")
+    return row["deviceFolder"].asObjectOrNull()?.nonBlankString("path")
+      ?: repository?.removeSuffix(".git")?.takeIf(String::isNotBlank)
+      ?: if (remote) {
+        row.nonBlankString("execCwd")
+      } else {
+        row["worktree"].asObjectOrNull()?.nonBlankString("repoRoot")
+          ?: row.nonBlankString("spawnedWorkspaceDir")
+          ?: row.nonBlankString("spawnedCwd")
+      }
   }
 
   private fun parseSessionEntry(
@@ -9626,6 +9647,7 @@ class ChatController internal constructor(
     return ChatSessionEntry(
       key = key,
       projectId = obj.nonBlankString("projectId"),
+      projectPath = sessionProjectPath(obj),
       personId = person?.get("identity").asObjectOrNull()?.nonBlankString("id") ?: person?.nonBlankString("id"),
       personLabel = person?.nonBlankString("label"),
       lastMessagePreview = obj.nonBlankString("lastMessagePreview"),
@@ -11120,6 +11142,7 @@ internal fun mergeChatSessionEntry(
     updatedAtMs = next.updatedAtMs ?: existing.updatedAtMs,
     ownerAgentId = next.ownerAgentId ?: existing.ownerAgentId,
     projectId = next.projectId ?: existing.projectId,
+    projectPath = next.projectPath ?: existing.projectPath,
     personId = next.personId ?: existing.personId,
     personLabel = if (next.personId != null) next.personLabel else existing.personLabel,
     lastMessagePreview = next.lastMessagePreview ?: existing.lastMessagePreview,

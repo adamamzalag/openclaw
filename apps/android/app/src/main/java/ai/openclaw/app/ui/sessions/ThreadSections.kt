@@ -267,6 +267,19 @@ internal fun groupSessionEntries(
   }
 }
 
+private val worktreeCheckout = Regex("""[\\/]\.claude[\\/]worktrees[\\/][^\\/]""")
+
+private fun ChatSessionEntry.projectGroup(): String? {
+  val path = projectPath?.trim()?.trimEnd('/', '\\').orEmpty()
+  val root = worktreeCheckout.find(path)?.let { path.take(it.range.first) } ?: path
+  return root.ifBlank { projectId?.trim()?.takeIf(String::isNotEmpty) }
+}
+
+private fun projectHeading(path: String): String {
+  val display = path.removePrefix("workspace:").removePrefix("project:").trimEnd('/', '\\')
+  return display.substringAfterLast('/').substringAfterLast('\\').ifBlank { path }
+}
+
 /** Metadata headings are not editable folders. A child with another owner belongs under that owner. */
 internal fun metadataSections(
   entries: List<ChatSessionEntry>,
@@ -274,13 +287,34 @@ internal fun metadataSections(
 ): List<SessionSection> {
   val project = grouping == SessionGrouping.Project
   val fallback = if (project) nativeString("No project") else nativeString("Unassigned")
-  val grouped = entries.groupBy { (if (project) it.projectId else it.personId)?.trim()?.takeIf(String::isNotEmpty) }
-  val labels = grouped.mapValues { (id, rows) -> if (project || id == null) id ?: fallback else rows.firstNotNullOfOrNull { it.personLabel } ?: id }
+  val grouped = entries.groupBy { if (project) it.projectGroup() else it.personId?.trim()?.takeIf(String::isNotEmpty) }
+  val labels =
+    grouped.mapValues { (id, rows) ->
+      when {
+        id == null -> fallback
+        project -> projectHeading(id)
+        else -> rows.firstNotNullOfOrNull { it.personLabel } ?: id
+      }
+    }
   val duplicates = labels.values.groupingBy { it }.eachCount()
+  val projectNumbers =
+    if (project) {
+      labels.keys
+        .filterNotNull()
+        .sorted()
+        .groupBy { labels.getValue(it) }
+    } else {
+      emptyMap()
+    }
   return grouped
     .map { (id, rows) ->
       val label = labels.getValue(id)
-      val title = if (id != null && duplicates.getValue(label) > 1) "$label · $id" else label
+      val title =
+        when {
+          id == null || duplicates.getValue(label) == 1 -> label
+          project -> "$label · ${projectNumbers.getValue(label).indexOf(id) + 1}"
+          else -> "$label · $id"
+        }
       SessionSection(title, rows)
     }.sortedBy { it.title?.lowercase() }
 }
