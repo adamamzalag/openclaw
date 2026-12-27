@@ -242,6 +242,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -1233,7 +1234,16 @@ internal fun ChatScreen(
       if (composerOwnerReady) {
         returnPill?.let(::add)
         if (workers.pillVisible && workersLabel != null) {
-          add(ClawActivityPill("workers", workersLabel, ClawIcons.Agents, working = workers.working > 0 || workers.unlistedActivity, onClick = openWorkers))
+          add(
+            ClawActivityPill(
+              "workers",
+              workersLabel,
+              ClawIcons.Agents,
+              working = workers.working > 0 || workers.unlistedActivity,
+              count = workersCount(workers),
+              onClick = openWorkers,
+            ),
+          )
         }
         swarmGroups.forEach { group ->
           add(ClawActivityPill("swarm:${group.groupId}", group.label, ClawIcons.Agents, working = group.running > 0) { openSheet { swarmSheet.open() } })
@@ -1622,8 +1632,9 @@ internal fun ChatScreen(
     header = { compactHeight, tabletop ->
       if ((!compactHeight || tabletop) && !detailsExpanded) headerContent { detailsExpanded = false }
     },
-  ) { compactHeight, tabletop, inputModifier ->
+  ) { compactHeight, tabletop, dockHeight, inputModifier ->
     ChatComposer(
+      dockHeight = dockHeight,
       inputModifier = inputModifier,
       replyTarget = replyTarget,
       onCancelReply = {
@@ -2422,7 +2433,7 @@ private fun ChatMessageList(
   conversationStatus: @Composable () -> Unit,
   browser: (@Composable (Dp) -> Unit)?,
   header: @Composable (Boolean, Boolean) -> Unit,
-  composer: @Composable (Boolean, Boolean, Modifier) -> Unit,
+  composer: @Composable (Boolean, Boolean, Dp, Modifier) -> Unit,
 ) {
   val streamingAssistantText = streamingAssistant?.text
   val history = remember(messages, sessionKey, mainSessionKey) { prepareChatHistory(messages, sessionKey, mainSessionKey) }
@@ -3828,6 +3839,7 @@ private val COMPOSER_EDITOR_INSET = 2.dp
 
 @Composable
 private fun ChatComposer(
+  dockHeight: Dp,
   inputModifier: Modifier,
   replyTarget: ChatReplyTarget?,
   onCancelReply: () -> Unit,
@@ -4196,13 +4208,19 @@ private fun ChatComposer(
         compactHeight && replyTarget == null -> 0.dp
         else -> ChatReadingFloor
       }
-    val inputHeightLimit = maxOf(minimumInput, maxHeight - rowHeight * rows - readingReserve)
-    Column(modifier = if (detailsExpanded) Modifier.clearAndSetSemantics {} else Modifier) {
+    // A long draft leaves one row to whatever is above it: Talk controls, notices or commands.
+    var noticesShown by remember { mutableStateOf(false) }
+    val noticesReserve = if (!tabletop && !compactHeight && (noticesShown || shouldShowSlashCommandMenu(value))) rowHeight else 0.dp
+    val inputHeightLimit = maxOf(minimumInput, minOf(dockHeight, maxHeight - readingReserve) - rowHeight * rows - noticesReserve)
+    // Notices and slash commands take what the rows and the input leave of the dock, never the reading floor.
+    // Details still opens over the whole pane.
+    Column(Modifier.heightIn(max = dockHeight).then(if (detailsExpanded) Modifier.clearAndSetSemantics {} else Modifier)) {
       if (!compactHeight && !detailsExpanded) {
         BoxWithConstraints(Modifier.weight(1f, fill = false).gapBelowContent(ComposerRowGap)) {
           val auxiliaryHeight = maxHeight
           Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()),
+            // Measured inside the scroll, so content squeezed to nothing still asks for its row.
+            modifier = Modifier.verticalScroll(rememberScrollState()).onSizeChanged { noticesShown = it.height > 0 },
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             auxiliaryContent(auxiliaryHeight)
@@ -4215,8 +4233,9 @@ private fun ChatComposer(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+          // The pills keep their counts whole and the quoted words take the rest.
           Box(Modifier.weight(1f)) { ChatReplyBanner(replyTarget, onCancelReply, dense = true) }
-          Box(Modifier.weight(1f)) { pillStrip(true) }
+          Box(Modifier.widthIn(max = this@BoxWithConstraints.maxWidth - DenseReplyMinWidth - 8.dp)) { pillStrip(true) }
         }
       } else {
         if (stripInDock && !detailsExpanded) Box(Modifier.padding(bottom = ComposerRowGap)) { pillStrip(false) }
@@ -4276,6 +4295,9 @@ private fun ChatComposer(
 }
 
 private val ComposerRowGap = 4.dp
+
+/** The dense reply's icon, a few quoted words and its full-size Cancel button. */
+private val DenseReplyMinWidth = 140.dp
 
 /** Spaces content from the row below it, and takes nothing at all while there is no content. */
 private fun Modifier.gapBelowContent(gap: Dp): Modifier =

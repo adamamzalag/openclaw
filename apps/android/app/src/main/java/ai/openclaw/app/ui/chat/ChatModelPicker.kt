@@ -37,7 +37,8 @@ internal fun chatModelDisplayName(
  * than calling an unknown model "Model" and correcting itself a moment later.
  */
 internal class ChatModelLabels {
-  private val names = mutableMapOf<Pair<String?, String>, String>()
+  // Each agent has its own catalog, so one agent's alias says nothing about the same reference elsewhere.
+  private val names = mutableMapOf<Triple<String?, String, String>, String>()
   private val shown = mutableMapOf<ChatComposerOwner, String>()
 
   fun resolve(
@@ -52,7 +53,7 @@ internal class ChatModelLabels {
       shown.remove(owner)
       return unknown
     }
-    val key = owner.gatewayStableId to modelRef
+    val key = Triple(owner.gatewayStableId, owner.agentId, modelRef)
     if (!catalogName.isNullOrBlank()) names[key] = catalogName
     return chatModelDisplayName(modelRef, catalogName ?: names[key]).also { shown[owner] = it }
   }

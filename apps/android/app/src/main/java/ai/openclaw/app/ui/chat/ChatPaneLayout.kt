@@ -72,7 +72,7 @@ internal fun ChatPaneLayout(
   header: @Composable (compact: Boolean, tabletop: Boolean) -> Unit,
   transcript: @Composable (dockInset: Dp, dockFade: Modifier) -> Unit,
   status: @Composable () -> Unit,
-  composer: @Composable (compact: Boolean, tabletop: Boolean, inputModifier: Modifier) -> Unit,
+  composer: @Composable (compact: Boolean, tabletop: Boolean, dockHeight: Dp, inputModifier: Modifier) -> Unit,
 ) {
   val inputHeight = remember { mutableIntStateOf(0) }
   SubcomposeLayout(modifier.fillMaxSize()) { constraints ->
@@ -106,9 +106,10 @@ internal fun ChatPaneLayout(
       // Notices, slash commands and the plan share what the header, pill strip and input leave.
       // Without a usable row for them, compact mode moves them and the strip into Details.
       val headerExcess = if (tabletop) 0 else (headerFloor - statusFloor).coerceAtLeast(0)
-      // A reply can share the pills' row, but the message it answers has to stay readable above it.
+      // A reply can share the pills' row, but the message it answers keeps the whole reading floor above it, besides the
+      // row for notices and commands.
       val contextFloor = if (tabletop) stripFloor else maxOf(stripFloor, replyFloor)
-      val replyReading = if (tabletop || replyFloor == 0) 0 else (ChatReadingFloor.roundToPx() - statusFloor).coerceAtLeast(0)
+      val replyReading = if (tabletop || replyFloor == 0) 0 else ChatReadingFloor.roundToPx()
       val compact = lowerHeight < inputFloor + statusFloor * 2 + headerExcess + contextFloor + replyReading + topPadding + padding + gap * 2
       val inset = if (tabletop || !compact) padding else 0
       val topInset = if (tabletop || !compact) topPadding else 0
@@ -131,9 +132,22 @@ internal fun ChatPaneLayout(
       val headerGap = if (headerPlaceable.height > 0) spacing else 0
       val composerLimit =
         if (tabletop) lowerAvailable else (lowerAvailable - headerPlaceable.height - headerGap - spacing).coerceAtLeast(0)
+      // The dock grows only into what the reading floor leaves. Its own minimum (input, one pill or reply row and, outside
+      // compact mode, one row of notices or commands) comes first only where the pane cannot hold both.
+      val dockFloor = inputFloor + if (compact) replyFloor else contextFloor + statusFloor
+      val readingLimit = composerLimit - ChatReadingFloor.roundToPx()
+      val dockLimit =
+        when {
+          tabletop || readingLimit >= dockFloor -> if (tabletop) composerLimit else readingLimit
+
+          // A pane this short has no floor to keep, so the draft may use what there is.
+          compact && replyFloor == 0 -> composerLimit
+
+          else -> dockFloor.coerceAtMost(composerLimit)
+        }
       val composerPlaceable =
         measureSlot(ChatPaneSlot.Composer, Constraints.fixedWidth(lowerBounds.width).copy(maxHeight = composerLimit)) {
-          Box { composer(compact, tabletop, Modifier.onSizeChanged { inputHeight.intValue = it.height }) }
+          Box { composer(compact, tabletop, dockLimit.toDp(), Modifier.onSizeChanged { inputHeight.intValue = it.height }) }
         }
       val statusLimit =
         if (tabletop) (upperHeight - headerPlaceable.height - headerGap - readerFloor - spacing).coerceAtLeast(0) else 0

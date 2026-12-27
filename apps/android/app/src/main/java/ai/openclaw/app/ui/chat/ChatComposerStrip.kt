@@ -5,6 +5,7 @@ import ai.openclaw.app.chat.ChatProgressCard
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ActivityPill
+import ai.openclaw.app.ui.design.CLAW_CHAT_PILL_PADDING
 import ai.openclaw.app.ui.design.ClawActivityPill
 import ai.openclaw.app.ui.design.ClawChatPill
 import ai.openclaw.app.ui.design.ClawIcon
@@ -56,6 +57,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -67,6 +69,9 @@ private const val PROGRESS_PILL_SHARED_FRACTION = 0.5f
 /** Beside other pills the count comes first; below this width the step's name would be cut to a letter or two. */
 private val PROGRESS_PILL_STEP_MIN_WIDTH = 200.dp
 
+/** What a dense row keeps for the other pills: one icon with a two-digit count. */
+private val DENSE_PILLS_MIN_WIDTH = 64.dp
+
 internal fun chatComposerStripVisible(
   attachments: List<PendingAttachment>,
   dictationState: ChatDictationState,
@@ -77,7 +82,7 @@ internal fun chatComposerStripVisible(
 
 /**
  * The one row above the composer: what will be sent, what is being captured, and what the run is doing. [dense] shares
- * that row with a reply, so progress keeps its count and drops the rest.
+ * that row with a reply, so pills keep their counts whole, drop the rest and take no more width than that needs.
  */
 @Composable
 internal fun ChatComposerPillStrip(
@@ -92,12 +97,17 @@ internal fun ChatComposerPillStrip(
   onOpenProgress: () -> Unit,
   dense: Boolean = false,
 ) {
-  BoxWithConstraints(Modifier.fillMaxWidth()) {
+  BoxWithConstraints(if (dense) Modifier else Modifier.fillMaxWidth()) {
     // Capture the composer width before horizontal scrolling makes the row unbounded.
     val pillMaxWidth = minOf(ATTACHMENT_PILL_MAX_WIDTH, maxWidth)
     val scrollingPills = attachments.isNotEmpty() || activity?.visible == true || pills.isNotEmpty()
     // Progress sits outside the scrolling part, so no number of other pills can push it off screen.
-    val progressMaxWidth = if (scrollingPills) maxWidth * PROGRESS_PILL_SHARED_FRACTION else maxWidth
+    val progressMaxWidth =
+      when {
+        !scrollingPills -> maxWidth
+        dense -> maxWidth - DENSE_PILLS_MIN_WIDTH - ClawTheme.spacing.xxs
+        else -> maxWidth * PROGRESS_PILL_SHARED_FRACTION
+      }
     val showStep = !dense && (!scrollingPills || progressMaxWidth >= PROGRESS_PILL_STEP_MIN_WIDTH * LocalDensity.current.fontScale)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs)) {
       if (scrollingPills) {
@@ -110,11 +120,11 @@ internal fun ChatComposerPillStrip(
             key(attachment.id) { AttachmentPill(attachment, pillMaxWidth, onRemove = { onRemoveAttachment(attachment.id) }) }
           }
           activity?.let { ActivityPills(it) }
-          pills.forEach { pill -> key(pill.key) { ActivityPill(pill) } }
+          pills.forEach { pill -> key(pill.key) { ActivityPill(pill, dense) } }
         }
       }
       progressCard?.let { card ->
-        ProgressPill(card, hasActiveRun, progressCardPaused, progressOpen, Modifier.widthIn(max = progressMaxWidth), onOpenProgress, dense, showStep)
+        ProgressPill(card, hasActiveRun, progressCardPaused, progressOpen, progressMaxWidth, onOpenProgress, dense, showStep)
       }
     }
   }
@@ -344,7 +354,7 @@ private fun ProgressPill(
   hasActiveRun: Boolean,
   paused: Boolean,
   open: Boolean,
-  modifier: Modifier = Modifier,
+  maxWidth: Dp,
   onOpen: () -> Unit,
   dense: Boolean,
   showStep: Boolean,
@@ -357,7 +367,8 @@ private fun ProgressPill(
   val interactionSource = remember { MutableInteractionSource() }
   ClawChatPill(
     modifier =
-      modifier
+      Modifier
+        .widthIn(max = maxWidth)
         .testTag("chat-progress-pill")
         .clickable(interactionSource = interactionSource, indication = null, onClickLabel = openLabel.takeIf { countOnly }, role = Role.Button, onClick = onOpen),
     contentColor = ClawTheme.colors.captionColorOn(ClawTheme.colors.surface),
@@ -381,10 +392,14 @@ private fun ProgressPill(
       val full = progressFullLabel(card, progress)
       val unseen = listOfNotNull(nativeString("Paused").takeIf { paused && countOnly }, progress.step?.step?.takeUnless { stepShown })
       val spoken = (unseen + full).joinToString(" \u00b7 ")
+      val style = ClawTheme.type.rowCaption.tabularNumerals()
+      val label = progressStepLabel(card, progress)
+      // An ellipsis would eat the numbers, so where the words do not fit only the numbers stay.
+      val fits = !countOnly || rememberTextMeasurer().measure(label, style, maxLines = 1).size.width <= with(LocalDensity.current) { (maxWidth - CLAW_CHAT_PILL_PADDING * 2).roundToPx() }
       Text(
-        text = progressStepLabel(card, progress),
+        text = if (fits) label else "${progress.position}/${card.steps.size}",
         modifier = Modifier.semantics { contentDescription = spoken },
-        style = ClawTheme.type.rowCaption.tabularNumerals(),
+        style = style,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )

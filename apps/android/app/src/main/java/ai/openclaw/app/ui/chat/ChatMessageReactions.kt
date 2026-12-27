@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -141,13 +143,16 @@ internal fun activeReactionEmoji(
   viewerId: String?,
 ): Set<String> = reactions.filter { reaction -> reaction.identities.any { it.id == viewerId } }.map { it.emoji }.toSet()
 
-/** Over its trigger when that fits, otherwise under it, and always clear of the edges, status bar and keyboard. */
+/** Over its trigger when that fits, otherwise under it, and always clear of the edges, system bars and keyboard. */
 internal data class ChatOverlayPosition(
   val gap: Int,
   val margin: Int,
   val statusBar: Int,
-  val keyboardTop: Int,
+  val safeBottom: Int,
 ) : PopupPositionProvider {
+  /** The tallest content that still fits between the status bar and the keyboard; anything longer has to scroll. */
+  val maxContentHeight: Int get() = (safeBottom - statusBar - margin * 2).coerceAtLeast(0)
+
   override fun calculatePosition(
     anchorBounds: IntRect,
     windowSize: IntSize,
@@ -155,7 +160,7 @@ internal data class ChatOverlayPosition(
     popupContentSize: IntSize,
   ): IntOffset {
     val highest = statusBar + margin
-    val lowest = minOf(windowSize.height, keyboardTop) - margin - popupContentSize.height
+    val lowest = minOf(windowSize.height, safeBottom) - margin - popupContentSize.height
     val left = anchorBounds.center.x - popupContentSize.width / 2
     val above = anchorBounds.top - gap - popupContentSize.height
     val top = if (above >= highest) above else anchorBounds.bottom + gap
@@ -178,7 +183,7 @@ internal fun ChatAnchoredOverlay(
   content: @Composable () -> Unit,
 ) {
   val density = LocalDensity.current
-  val keyboard = WindowInsets.ime.getBottom(density)
+  val bottomInset = maxOf(WindowInsets.ime.getBottom(density), WindowInsets.navigationBars.getBottom(density))
   val rootHeight = LocalView.current.rootView.height
   val position =
     with(density) {
@@ -186,7 +191,7 @@ internal fun ChatAnchoredOverlay(
         gap = 4.dp.roundToPx(),
         margin = 8.dp.roundToPx(),
         statusBar = WindowInsets.statusBars.getTop(this),
-        keyboardTop = if (keyboard > 0 && rootHeight > 0) rootHeight - keyboard else Int.MAX_VALUE,
+        safeBottom = if (rootHeight > 0) rootHeight - bottomInset else Int.MAX_VALUE,
       )
     }
   val configuration = LocalConfiguration.current
@@ -194,7 +199,8 @@ internal fun ChatAnchoredOverlay(
     // A popup window starts over from the device's text size and language; the conversation's own still apply.
     CompositionLocalProvider(LocalDensity provides density, LocalConfiguration provides configuration) {
       Surface(
-        modifier = Modifier.semantics { paneTitle = title },
+        // Placement can only move the overlay, so its height has to fit the safe area first.
+        modifier = Modifier.heightIn(max = with(density) { position.maxContentHeight.toDp() }).semantics { paneTitle = title },
         shape = shape,
         color = ClawTheme.colors.surfaceRaised,
         contentColor = ClawTheme.colors.text,

@@ -71,6 +71,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -11390,6 +11391,16 @@ internal data class ChatReplyTarget(
   val unavailable: Boolean = false,
   val quoteSelection: Boolean = false,
 ) {
+  /**
+   * The readable line made from the whole source. Screen only: it is never saved, sent, quoted or compared, and a
+   * restored reply cleans its stored [preview] instead.
+   */
+  @Transient
+  var displayPreview: String? = null
+    private set
+
+  fun showing(source: String): ChatReplyTarget = apply { displayPreview = chatReplySourceDisplay(source) }
+
   companion object {
     private const val QUOTE_LIMIT = 500
 
@@ -11400,7 +11411,7 @@ internal data class ChatReplyTarget(
       selected: Boolean = false,
     ): ChatReplyTarget {
       val preview = if (selected || sourceId == null) passage.takeUtf16Safe(QUOTE_LIMIT) else chatReplyPreview(passage)
-      return ChatReplyTarget(sourceId, chatReplyPreview(author), preview, quoteSelection = selected)
+      return ChatReplyTarget(sourceId, chatReplyPreview(author), preview, quoteSelection = selected).showing(passage)
     }
   }
 
@@ -11420,7 +11431,7 @@ internal val ChatMessage.replyTarget: ChatReplyTarget?
       runCatching { Json.decodeFromString<ChatReplyTarget>(it) }.getOrNull()
     }
 
-internal fun chatReplyPreview(text: String): String = text.trim().takeUtf16Safe(280).replace(Regex("\\s+"), " ")
+internal fun chatReplyPreview(text: String): String = text.trim().takeUtf16Safe(CHAT_REPLY_PREVIEW_LIMIT).replace(Regex("\\s+"), " ")
 
 internal fun parseChatReply(obj: JsonObject): ChatReplyTarget? {
   val meta = obj["__openclaw"].asObjectOrNull()
@@ -11446,7 +11457,7 @@ internal fun parseChatReply(obj: JsonObject): ChatReplyTarget? {
   }
   val text = parseChatMessageContents(source).firstOrNull { it.type == "text" }?.text
   val author = if (role == "user") source["senderLabel"].asJsonStringOrNull()?.takeIf { it.isNotBlank() } ?: nativeString("You") else nativeString("OpenClaw")
-  return ChatReplyTarget(id, chatReplyPreview(author), text?.let(::chatReplyPreview))
+  return ChatReplyTarget(id, chatReplyPreview(author), text?.let(::chatReplyPreview)).showing(text.orEmpty())
 }
 
 private const val REPLY_RECORD = "\u001eopenclaw:reply:1:"

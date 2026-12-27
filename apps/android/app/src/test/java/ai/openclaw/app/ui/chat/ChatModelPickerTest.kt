@@ -61,6 +61,24 @@ class ChatModelPickerTest {
   }
 
   @Test
+  fun modelChipNeverBorrowsAnotherAgentsAliasForTheSameModel() {
+    val labels = ChatModelLabels()
+    val ref = "synthetic/atlas-pro"
+    val main = ChatComposerOwner("gateway", "main", "agent:main:chat")
+    val research = ChatComposerOwner("gateway", "research", "agent:research:chat")
+
+    fun label(
+      owner: ChatComposerOwner,
+      name: String? = null,
+    ) = labels.resolve(owner, ref, name, settled = false, unknown = "Model")
+    assertEquals("Main alias", label(main, "Main alias"))
+    assertEquals("Another agent's catalog has not arrived", "Atlas Pro", label(research))
+    assertEquals("Research alias", label(research, "Research alias"))
+    assertEquals("Each agent keeps its own alias", "Main alias", label(main))
+    assertEquals("Research alias", label(research))
+  }
+
+  @Test
   fun searchRanksExactNamesThenLiteralTermsThenTyposDeterministically() {
     val catalog =
       listOf(

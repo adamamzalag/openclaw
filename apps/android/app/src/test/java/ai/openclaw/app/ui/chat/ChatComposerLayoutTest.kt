@@ -1406,6 +1406,91 @@ class ChatComposerLayoutTest {
   }
 
   @Test
+  @Config(qualifiers = "w360dp-h720dp-mdpi")
+  fun slashSuggestionsUnderAReplyAndKeyboardLeaveTheReadingFloor() {
+    val height = mutableStateOf(640.dp)
+    withReaderHistory(assistantCount = 24, viewportHeight = { height.value }, useChatShell = true) { model ->
+      showProgressCard(model, listOf("Inspect the Android layout", "Implement the panel"))
+      composeRule.runOnIdle {
+        controllerFlow<List<ChatCommandEntry>>("_commands").value =
+          List(14) { ChatCommandEntry(name = "plugin${it + 1}", description = "Plugin ${it + 1}", textAliases = listOf("/plugin${it + 1}")) }
+        model.setChatReplyDraft(ChatReplyTarget("source", "Alex", "Wave 8 is done"), model.captureChatShareOwner())
+      }
+      composerEditor().performClick()
+      composerEditor().performTextReplacement("/plugin")
+      applyChatImeInsets()
+      val commands = composeRule.onNodeWithTag("chat-slash-commands")
+      val modes = mutableSetOf<Boolean>()
+      for (paneHeight in (720 downTo 560 step 8).map { it.dp }) {
+        composeRule.runOnIdle { height.value = paneHeight }
+        composeRule.waitForIdle()
+        val compact = composeRule.onAllNodesWithContentDescription(nativeString("Details")).fetchSemanticsNodes().isNotEmpty()
+        modes += compact
+        // Below this the commands wait in Details instead of covering the conversation.
+        if (compact) continue
+        val dock = commands.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val reader = composeRule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot()
+        assertTrue("At $paneHeight the commands keep a usable row: $dock", dock.bottom - dock.top >= 47.dp)
+        assertTrue("At $paneHeight the reader keeps its floor: $reader over $dock", dock.top - reader.top >= ChatReadingFloor)
+        composeRule.onNodeWithText("Wave 8 is done", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(nativeString("Send")).assertIsDisplayed()
+      }
+      assertEquals("The sweep crosses into compact mode", setOf(true, false), modes)
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h720dp-mdpi")
+  fun sharedRowKeepsWorkerAndProgressCountsWholeAtPhoneWidth() {
+    val scale = mutableStateOf(1f)
+    withReaderHistory(assistantCount = 24, fontScale = { scale.value }, useChatShell = true) { model ->
+      val key = model.chatSessionKey.value
+      showProgressCard(model, List(20) { "Planned item ${it + 1}" }, current = 11)
+      val workers = List(12) { runningWorker(key).copy(key = "agent:main:subagent:worker-$it", activeRunIds = listOf("run-$it")) }
+      publishSessionRows(model, ChatSessionEntry(key, 2, label = "Current thread"), *workers.toTypedArray())
+      composeRule.runOnIdle { model.setChatReplyDraft(ChatReplyTarget("source", "Alex", "Wave 8 is done"), model.captureChatShareOwner()) }
+      composerEditor().performClick()
+      applyChatImeInsets()
+
+      fun assertWhole(
+        text: SemanticsNodeInteraction,
+        count: String,
+      ) {
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        text.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+        val shown = layouts.single()
+        assertTrue("The count is on screen: ${shown.layoutInput.text}", count in shown.layoutInput.text)
+        assertFalse("No ellipsis in ${shown.layoutInput.text}", shown.isLineEllipsized(0))
+        assertTrue("All of ${shown.layoutInput.text} is drawn", shown.multiParagraph.maxIntrinsicWidth <= shown.size.width)
+      }
+      val worker = nativeString("\$count working", 12)
+      for (fontScale in listOf(1f, 1.3f)) {
+        composeRule.runOnIdle { scale.value = fontScale }
+        composeRule.waitForIdle()
+        val row = composeRule.onNodeWithTag("chat-composer-shared-row").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertWhole(composeRule.onNode(hasContentDescription("Step 12 of 20", substring = true) and hasAnyAncestor(hasTestTag("chat-progress-pill")), useUnmergedTree = true), "12")
+        assertWhole(composeRule.onNode(hasContentDescription(worker) and hasAnyAncestor(hasTestTag("chat-activity-strip")), useUnmergedTree = true), "12")
+        val strip = composeRule.onNodeWithTag("chat-activity-strip")
+        assertEquals("The worker pill needs no scrolling", 0f, strip.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange].maxValue(), 0f)
+        val progress =
+          composeRule
+            .onNodeWithTag("chat-progress-pill")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .getUnclippedBoundsInRoot()
+        assertTrue("Progress stays inside the row: $progress in $row", progress.right <= row.right)
+        val cancel = composeRule.onNodeWithContentDescription("Cancel reply").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Cancel keeps a full target: $cancel", cancel.right - cancel.left >= 48.dp && cancel.right <= strip.getUnclippedBoundsInRoot().left)
+      }
+      composeRule.onNode(hasContentDescription(worker) and hasClickAction()).performTouchInput { click() }
+      composeRule.onNodeWithTag("chat-workers-list").assertIsDisplayed()
+      backFromSheet()
+      composeRule.onNodeWithContentDescription("Cancel reply").performTouchInput { click() }
+      composeRule.runOnIdle { assertEquals(null, model.chatReplies[model.captureChatShareOwner()]) }
+    }
+  }
+
+  @Test
   fun longPlanScrollsUnderItsTitleAndClose() {
     val viewModel = showChat(viewportHeight = { 640.dp })
     showProgressCard(viewModel, List(40) { "Planned item ${it + 1}" })
@@ -7285,6 +7370,7 @@ class ChatComposerLayoutTest {
     viewModel: MainViewModel,
     steps: List<String>,
     markdown: String? = null,
+    current: Int = 0,
   ) {
     val response =
       buildJsonObject {
@@ -7302,7 +7388,18 @@ class ChatComposerLayoutTest {
                   add(
                     buildJsonObject {
                       put("step", JsonPrimitive(step))
-                      put("status", JsonPrimitive(if (index == 0) "in_progress" else "pending"))
+                      put(
+                        "status",
+                        JsonPrimitive(
+                          if (index == current) {
+                            "in_progress"
+                          } else if (index < current) {
+                            "completed"
+                          } else {
+                            "pending"
+                          },
+                        ),
+                      )
                     },
                   )
                 }

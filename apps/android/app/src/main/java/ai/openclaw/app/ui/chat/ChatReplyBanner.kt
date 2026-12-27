@@ -2,6 +2,7 @@ package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatReplyTarget
+import ai.openclaw.app.chat.chatReplyDisplayText
 import ai.openclaw.app.chat.chatReplyPreview
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawIcon
@@ -52,57 +53,12 @@ internal fun resolveChatReply(
 
 private fun ChatMessage.asReplyTarget(agentName: String?): ChatReplyTarget {
   val author = if (role == "user") senderLabel ?: nativeString("You") else agentName ?: nativeString("OpenClaw")
-  return ChatReplyTarget(entryId, chatReplyPreview(author), chatReplyPreview(chatMessagePlainText(content)))
-}
-
-private val replyEscape = Regex("""\\([\\`*_{}\[\]()#+\-.!~>|])""")
-private val replyFence = Regex("""(`{3,}|~{3,})[\w+#.-]*""")
-private val replyCode = Regex("""(`+)(.+?)\1""", RegexOption.DOT_MATCHES_ALL)
-private val replyHeld = Regex("[\uE000-\uF8FF]")
-private val replyLineMarks = Regex("""(?m)^[ \t]*(?:(?:>[ \t]?)+|#{1,6}[ \t]+|[-*+][ \t]+(?:\[[ xX]][ \t]+)?|(?:[-*_][ \t]*){3,}$)""")
-
-/** Stored previews are already on one line, so a later heading only shows as its hashes. */
-private val replyInnerHeading = Regex("""(?<=\s)#{2,6}\s+""")
-private val replyFormatting =
-  listOf(
-    Regex("""!?\[([^\[\]]*)]\([^()\s]*(?:\([^()]*\)[^()\s]*)*(?:\s+"[^"]*")?\)""") to "$1",
-    Regex("""!?\[([^\[\]]+)]\[[^\[\]]*]""") to "$1",
-    // The preview limit can cut a link before its closing parenthesis.
-    Regex("""!?\[([^\[\]]+)]\([^()\s]*…?$""") to "$1",
-    Regex("""<((?:https?://|mailto:)[^<>\s]+)>""") to "$1",
-    Regex("""\*\*(?=\S)(.+?)(?<=\S)\*\*""", RegexOption.DOT_MATCHES_ALL) to "$1",
-    Regex("""(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)""", RegexOption.DOT_MATCHES_ALL) to "$1",
-    Regex("""~~(?=\S)(.+?)(?<=\S)~~""", RegexOption.DOT_MATCHES_ALL) to "$1",
-    Regex("""(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=\S)\*(?![\w*])""") to "$1",
-    Regex("""(?<!\w)_(?=[^\s_])([^_]+?)(?<=\S)_(?!\w)""") to "$1",
-    // What is left open was cut off by the preview limit.
-    Regex("""(?<!\S)(?:\*\*|__|~~|`)(?=\S)""") to "",
-  )
-
-/**
- * Display only: how a quoted message reads without its Markdown. The stored preview is also what gets quoted and
- * saved with the draft, so it keeps every character.
- */
-internal fun chatReplyDisplayText(preview: String): String {
-  // Code and escaped characters are literal, so they sit out the passes below.
-  val held = mutableListOf<String>()
-
-  fun hold(literal: String): String {
-    if (held.size > 0x18FF) return literal
-    held += literal
-    return (0xE000 + held.lastIndex).toChar().toString()
-  }
-  var text = preview.replace(replyHeld, "").replace(replyFence, " ")
-  text = replyCode.replace(text) { hold(it.groupValues[2].trim()) }
-  text = replyEscape.replace(text) { hold(it.groupValues[1]) }
-  text = text.replace(replyLineMarks, "").replace(replyInnerHeading, "")
-  for ((pattern, replacement) in replyFormatting) text = text.replace(pattern, replacement)
-  text = replyHeld.replace(text) { held.getOrElse(it.value.single().code - 0xE000) { "" } }
-  return text.replace(Regex("\\s+"), " ").trim().ifEmpty { preview.trim() }
+  val text = chatMessagePlainText(content)
+  return ChatReplyTarget(entryId, chatReplyPreview(author), chatReplyPreview(text)).showing(text)
 }
 
 @Composable
-private fun replyPreview(target: ChatReplyTarget): String = remember(target.preview) { target.preview?.takeIf(String::isNotBlank)?.let(::chatReplyDisplayText) } ?: nativeString("Attachment")
+private fun replyPreview(target: ChatReplyTarget): String = remember(target.preview, target.displayPreview) { target.displayPreview ?: target.preview?.takeIf(String::isNotBlank)?.let { chatReplyDisplayText(it) } } ?: nativeString("Attachment")
 
 @Composable
 private fun replyLabel(target: ChatReplyTarget): String =
