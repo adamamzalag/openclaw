@@ -75,7 +75,7 @@ internal fun SystemBusynessScreen(
     for (gap in sample.gaps) SettingsMessagePanel(gap.description())
     val activity = sample.activity
     val vitals = sample.vitals
-    Text(nativeString("Gateway activity"), style = ClawTheme.type.section)
+    Text(nativeString("Gateway activity"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
     SettingsMetricPanel(
       listOf(
         SettingsMetric(nativeString("Running sessions"), sample.sessions?.toString() ?: unavailable),
@@ -87,7 +87,7 @@ internal fun SystemBusynessScreen(
     if (!activity?.busy.isNullOrEmpty()) {
       SettingsMessagePanel(activity.busy.joinToString(", "), title = nativeString("Busy lanes"))
     }
-    Text(nativeString("Gateway resources"), style = ClawTheme.type.section)
+    Text(nativeString("Gateway resources"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
     val format = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }
 
     fun memory(bytes: Long) = nativeString("\$size MiB", format.format(bytes / 1048576.0))
@@ -107,7 +107,7 @@ internal fun SystemBusynessScreen(
         SettingsMetric(nativeString("Gateway version"), connection.version ?: unavailable),
       ),
     )
-    Text(nativeString("Phone connection"), style = ClawTheme.type.section)
+    Text(nativeString("Phone connection"), style = ClawTheme.type.section, color = ClawTheme.colors.text)
     SettingsMetricPanel(
       listOf(SettingsMetric(nativeString("RPC round trip"), sample.roundTripMs?.let { nativeString("\$ping ms", it) } ?: unavailable)),
     )

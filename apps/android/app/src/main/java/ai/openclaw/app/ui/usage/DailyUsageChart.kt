@@ -41,7 +41,7 @@ internal fun DailyUsageChart(usage: SessionUsage) {
   fun value(day: UsageDay) = if (tokens) day.tokens.toDouble() else day.cost
   val peak = days.maxOf { value(it) ?: 0.0 }
   val width = (106 * LocalDensity.current.fontScale.coerceIn(1f, 2f)).dp
-  Text(nativeString("Daily usage · newest first"), style = ClawTheme.type.label)
+  Text(nativeString("Daily usage · newest first"), style = ClawTheme.type.label, color = ClawTheme.colors.text)
   FlowRow(
     horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs),
     verticalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xxs),
@@ -63,7 +63,7 @@ internal fun DailyUsageChart(usage: SessionUsage) {
         Box(Modifier.fillMaxWidth().height(56.dp).background(ClawTheme.colors.surfaceRaised), contentAlignment = Alignment.BottomCenter) {
           Box(Modifier.fillMaxWidth().height((56 * ratio).dp).background(ClawTheme.colors.accent))
         }
-        Text(if (tokens) amount else cost, style = ClawTheme.type.label.tabularNumerals())
+        Text(if (tokens) amount else cost, style = ClawTheme.type.label.tabularNumerals(), color = ClawTheme.colors.text)
         Text(date, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
       }
     }
