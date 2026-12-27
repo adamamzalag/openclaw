@@ -23,6 +23,7 @@ class ChatPanelsGatewayTest {
     val gateway: String,
     val method: String,
     val params: JsonObject,
+    val connectionRevision: Long?,
   ) {
     fun text(key: String): String? = params[key]?.jsonPrimitive?.content
 
@@ -38,8 +39,8 @@ class ChatPanelsGatewayTest {
   private val events = MutableSharedFlow<String>()
   private val gateway =
     ChatPanelGateway(
-      requester = { gatewayStableId, method, paramsJson, _ ->
-        calls += Call(gatewayStableId, method, Json.parseToJsonElement(paramsJson).jsonObject)
+      requester = { gatewayStableId, connectionRevision, method, paramsJson, _ ->
+        calls += Call(gatewayStableId, method, Json.parseToJsonElement(paramsJson).jsonObject, connectionRevision)
         replies[method] ?: "{}"
       },
       pullRequestEvents = events,
@@ -51,7 +52,7 @@ class ChatPanelsGatewayTest {
   fun everyCallNamesItsOwnGatewayChatAndAgent() =
     runTest {
       gateway.details(target)
-      gateway.files(target, folder = "src")
+      gateway.files(target, 7L, folder = "src")
       gateway.outputs(target)
       gateway.processes(target)
       gateway.sideChat(target)
@@ -71,6 +72,15 @@ class ChatPanelsGatewayTest {
     }
 
   @Test
+  fun workspaceReadsNameTheConnectionThatOpenedTheWorkspace() =
+    runTest {
+      gateway.files(target, 7L, search = "App")
+      gateway.file(target, 7L, "src/App.kt")
+      gateway.outputs(target)
+      assertEquals(listOf("sessions.files.list" to 7L, "sessions.files.get" to 7L, "artifacts.list" to null), calls.map { it.method to it.connectionRevision })
+    }
+
+  @Test
   fun aFileReadAndWrittenIsListedOnce() =
     runTest {
       replies["sessions.files.list"] =
@@ -79,7 +89,7 @@ class ChatPanelsGatewayTest {
           {"path":"/work/a.kt","workspacePath":"a.kt","name":"a.kt","kind":"modified","missing":false,"size":12},
           {"path":"b.kt","name":"b.kt","kind":"read","missing":true}],
           "browser":{"path":"","entries":[{"path":"src","name":"src","kind":"directory"}],"truncated":true}}"""
-      val files = gateway.files(target)
+      val files = gateway.files(target, 7L)
       assertEquals(listOf("a.kt", "b.kt"), files.touched.map { it.displayPath })
       assertEquals(ChatFileActivity.ReadAndWritten, files.touched.first().activity)
       assertEquals("The Gateway gets back the path it gave", "/work/a.kt", files.touched.first().path)
@@ -236,8 +246,8 @@ class ChatPanelsGatewayTest {
   @Test
   fun aRefusedGatewayReachesTheCaller() =
     runTest {
-      val moved = ChatPanelGateway({ _, _, _, _ -> throw CancellationException("The conversation's gateway changed.") }, events)
-      val failure = runCatching { moved.files(target) }.exceptionOrNull()
+      val moved = ChatPanelGateway({ _, _, _, _, _ -> throw CancellationException("The conversation's gateway changed.") }, events)
+      val failure = runCatching { moved.files(target, 7L) }.exceptionOrNull()
       assertTrue(failure is CancellationException)
     }
 }

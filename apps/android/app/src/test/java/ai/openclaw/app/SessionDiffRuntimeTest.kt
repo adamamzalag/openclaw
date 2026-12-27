@@ -46,7 +46,7 @@ class SessionDiffRuntimeTest {
       }
       assertEquals(
         sessionKey,
-        runtime.loadSessionDiff(sessionKey, "coder", gateway.endpoint.stableId).sessionKey,
+        runtime.loadSessionDiff(sessionKey, "coder", gateway.endpoint.stableId, runtime.gatewayCatalogRevision.value).sessionKey,
       )
     }
   }
@@ -61,7 +61,7 @@ class SessionDiffRuntimeTest {
         null
       }
       assertThrows(CancellationException::class.java) {
-        runBlocking { runtime.loadSessionDiff(sessionKey, "coder", expectedGatewayStableId = "other") }
+        runBlocking { runtime.loadSessionDiff(sessionKey, "coder", "other", runtime.gatewayCatalogRevision.value) }
       }
       gateway.awaitWire()
       assertFalse(gateway.requests.any { it.method == "sessions.diff" })
@@ -83,7 +83,7 @@ class SessionDiffRuntimeTest {
       }
       assertThrows(CancellationException::class.java) {
         runBlocking {
-          runtime.loadSessionDiff(sessionKey, "coder", expectedGatewayStableId = gateway.endpoint.stableId)
+          runtime.loadSessionDiff(sessionKey, "coder", gateway.endpoint.stableId, runtime.gatewayCatalogRevision.value)
         }
       }
     }
@@ -99,7 +99,7 @@ class SessionDiffRuntimeTest {
       }
       assertThrows(IllegalStateException::class.java) {
         runBlocking {
-          runtime.loadSessionDiff(sessionKey, "coder", expectedGatewayStableId = gateway.endpoint.stableId)
+          runtime.loadSessionDiff(sessionKey, "coder", gateway.endpoint.stableId, runtime.gatewayCatalogRevision.value)
         }
       }
     }

@@ -7379,6 +7379,38 @@ class NodeRuntime internal constructor(
     return response
   }
 
+  /** Only the connection counted as [expectedConnectionRevision] may carry this read; a replacement socket never does. */
+  private suspend fun requestGatewayDataOnConnection(
+    gatewayScope: GatewayDataScope,
+    expectedConnectionRevision: Long,
+    method: String,
+    paramsJson: String?,
+    timeoutMs: Long,
+  ): String {
+    fun requireConnection() {
+      if (gatewayMethodsEpoch.value != expectedConnectionRevision) throw CancellationException("The conversation's connection changed.")
+    }
+    // The lease comes first: a hello makes its socket ready and moves the revision on under one lock.
+    val lease = operatorSession.captureRequestLease(gatewayScope.stableId)
+    requireConnection()
+    if (mode == NodeRuntimeMode.ScreenshotFixture) return requestGatewayData(gatewayScope, method, paramsJson, timeoutMs)
+    if (lease == null) throw GatewayRequestNotEnqueued("not connected")
+    val response =
+      try {
+        lease.request(method, paramsJson, timeoutMs) { enqueue ->
+          requireConnection()
+          enqueue()
+        }
+      } catch (err: Throwable) {
+        requireConnection()
+        if (!lease.isCurrent()) throw CancellationException("The conversation's connection changed.")
+        throw err
+      }
+    requireConnection()
+    if (!isGatewayDataScopeCurrent(gatewayScope)) throw CancellationException("gateway scope changed")
+    return response
+  }
+
   private suspend fun requestGatewayObject(
     gatewayScope: GatewayDataScope,
     method: String,
@@ -8166,6 +8198,7 @@ class NodeRuntime internal constructor(
     sessionKey: String,
     agentId: String?,
     expectedGatewayStableId: String,
+    expectedConnectionRevision: Long,
   ): SessionDiffSnapshot {
     require(sessionKey.isNotBlank()) { "Select a conversation to review its changes." }
     val gatewayScope =
@@ -8180,7 +8213,7 @@ class NodeRuntime internal constructor(
         agentId?.takeIf { it.isNotBlank() }?.let { put("agentId", JsonPrimitive(it)) }
         put("scope", JsonPrimitive("uncommitted"))
       }
-    val payload = requestGatewayData(gatewayScope, GatewayMethod.SessionsDiff.rawValue, params.toString(), timeoutMs = 30_000)
+    val payload = requestGatewayDataOnConnection(gatewayScope, expectedConnectionRevision, GatewayMethod.SessionsDiff.rawValue, params.toString(), timeoutMs = 30_000)
     val snapshot = withContext(Dispatchers.Default) { json.decodeFromString<SessionDiffSnapshot>(payload) }
     if (!isGatewayDataScopeCurrent(gatewayScope)) throw CancellationException("gateway scope changed")
     check(snapshot.sessionKey == sessionKey) { "The gateway returned changes for a different conversation." }
@@ -8190,14 +8223,21 @@ class NodeRuntime internal constructor(
   /** A panel names its own Gateway and method; neither may be swapped for whatever is connected by now. */
   private suspend fun requestChatPanelData(
     gatewayStableId: String,
+    expectedConnectionRevision: Long?,
     method: String,
     paramsJson: String,
     timeoutMs: Long,
   ): String {
     val gatewayScope = captureGatewayDataScope()
     if (gatewayScope?.stableId != gatewayStableId) throw CancellationException("The conversation's gateway changed.")
-    check(method in chatPanelMethodsState.value) { "This Gateway does not offer $method." }
-    return requestGatewayData(gatewayScope, method, paramsJson, timeoutMs)
+    synchronized(gatewayMethodsLock) {
+      if (expectedConnectionRevision != null && expectedConnectionRevision != gatewayMethodsEpoch.value) {
+        throw CancellationException("The conversation's connection changed.")
+      }
+      check(method in chatPanelMethodsState.value) { "This Gateway does not offer $method." }
+    }
+    if (expectedConnectionRevision == null) return requestGatewayData(gatewayScope, method, paramsJson, timeoutMs)
+    return requestGatewayDataOnConnection(gatewayScope, expectedConnectionRevision, method, paramsJson, timeoutMs)
   }
 
   /** Lists one directory of the active agent's workspace (read-only RPC). */

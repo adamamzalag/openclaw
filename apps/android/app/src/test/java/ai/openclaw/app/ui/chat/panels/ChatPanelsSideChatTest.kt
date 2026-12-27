@@ -22,7 +22,7 @@ class ChatPanelsSideChatTest {
   private var answer = CompletableDeferred<String>()
   private val gateway =
     ChatPanelGateway(
-      requester = { _, method, _, _ ->
+      requester = { _, _, method, _, _ ->
         methods += method
         when (method) {
           "sessions.companion.ask" -> answer.await()

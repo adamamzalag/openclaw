@@ -72,7 +72,8 @@ internal fun ChatDetailsPanelsBinding(
     offered = offered,
     chat = chat,
     isCurrent = ::current,
-    loadDiff = { viewModel.loadSessionDiff(sessionKey, target.agentId, gatewayId) },
+    // The connection the sheet checked, not the newest one: this can run before the sheet has seen a reconnect.
+    loadDiff = { approved -> viewModel.loadSessionDiff(sessionKey, target.agentId, gatewayId, approved) },
     onRefreshProgress = onRefreshProgress?.let { refresh -> { if (current()) refresh() } },
     onOpenVersions = {
       if (current()) {

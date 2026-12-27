@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,33 +55,37 @@ private const val SEARCH_DELAY_MS = 250L
 private const val FOLDER_STEP = "folder:"
 private const val FILE_STEP = "file:"
 
-/** Files of the open chat: a folder, a search or one file, each a step the sheet's Back can undo. */
+/**
+ * Files of the open chat: a folder, a search or one file, each a step the sheet's Back can undo. Every read is bound to
+ * [connection], the one that opened the workspace, also when it goes out later than it was asked for.
+ */
 @Composable
 internal fun ChatFilesPanel(
   host: ChatDetailsPanelsHost,
   target: ChatPanelTarget,
+  connection: Long,
   gateway: ChatPanelGateway,
 ) {
   val trail = host.state.trail(ChatPanelId.Files)
   val preview = trail.lastOrNull()?.takeIf { it.startsWith(FILE_STEP) }?.removePrefix(FILE_STEP)
   val folder = trail.lastOrNull { it.startsWith(FOLDER_STEP) }?.removePrefix(FOLDER_STEP).orEmpty()
-  LaunchedEffect(target, host.refreshes) {
-    host.files.read { gateway.files(target) }
+  LaunchedEffect(target, connection, host.refreshes) {
+    host.files.read { gateway.files(target, connection) }
   }
   if (preview != null) {
-    FilePreview(preview) { gateway.file(target, preview) }
+    key(connection) { FilePreview(preview) { gateway.file(target, connection, preview) } }
     return
   }
 
   val query = host.filesQuery.trim()
   val filter = host.filesFilter
-  val page = remember(target, folder, query) { ChatPanelLoad<ChatPanelFiles>() }
+  val page = remember(target, connection, folder, query) { ChatPanelLoad<ChatPanelFiles>() }
   val needsPage = folder.isNotEmpty() || query.isNotEmpty()
   LaunchedEffect(page, needsPage, host.refreshes) {
     if (!needsPage) return@LaunchedEffect
     if (query.isNotEmpty()) delay(SEARCH_DELAY_MS)
     page.read {
-      if (query.isNotEmpty()) gateway.files(target, search = query) else gateway.files(target, folder = folder)
+      if (query.isNotEmpty()) gateway.files(target, connection, search = query) else gateway.files(target, connection, folder = folder)
     }
   }
   val overview = host.files.value

@@ -150,7 +150,7 @@ internal fun ChatDetailsPanelsSheet(
   offered: ChatPanelAccess,
   chat: ChatDetailsChat,
   isCurrent: () -> Boolean,
-  loadDiff: suspend () -> SessionDiffSnapshot,
+  loadDiff: suspend (connection: Long) -> SessionDiffSnapshot,
   onRefreshProgress: (() -> Unit)?,
   onOpenVersions: () -> Unit,
   onReference: (String) -> Unit,
@@ -193,7 +193,7 @@ internal fun ChatDetailsPanelsSheet(
           else -> {
             key(panel) {
               when (panel) {
-                ChatPanelId.Files -> ChatFilesPanel(host, target, gateway)
+                ChatPanelId.Files -> ChatFilesPanel(host, target, access.connection, gateway)
                 ChatPanelId.SideChat -> ChatSideChatPanel(host.sideChat, target, gateway, canReset = access.resetSideChat, isCurrent = isCurrent)
                 ChatPanelId.Processes -> ChatProcessesPanel(host.processes, target, gateway)
                 ChatPanelId.Review -> ChatReviewPanel(host, onReference)
@@ -219,7 +219,7 @@ private fun ChatDetailsReads(
   gateway: ChatPanelGateway,
   access: ChatPanelAccess,
   running: Boolean,
-  loadDiff: suspend () -> SessionDiffSnapshot,
+  loadDiff: suspend (connection: Long) -> SessionDiffSnapshot,
 ) {
   LaunchedEffect(target, access.connection, access.details, running, host.refreshes) {
     if (access.details) host.readDetails(access.connection) { gateway.details(target) } else host.forgetWorkspace()
@@ -227,7 +227,7 @@ private fun ChatDetailsReads(
   // Nothing watches the connection while the sheet is closed, so the next opening asks again.
   DisposableEffect(host) { onDispose(host::forgetWorkspace) }
   LaunchedEffect(target, access.connection, access.changes, running, host.refreshes) {
-    if (access.changes) host.diff.read(loadDiff)
+    if (access.changes) host.diff.read { loadDiff(access.connection) }
   }
   LaunchedEffect(target, access.outputs, running, host.refreshes) {
     if (access.outputs) host.outputs.read { gateway.outputs(target) }

@@ -2246,7 +2246,8 @@ class MainViewModel internal constructor(
     sessionKey: String,
     agentId: String?,
     expectedGatewayStableId: String,
-  ): SessionDiffSnapshot = ensureRuntime().loadSessionDiff(sessionKey, agentId, expectedGatewayStableId)
+    expectedConnectionRevision: Long,
+  ): SessionDiffSnapshot = ensureRuntime().loadSessionDiff(sessionKey, agentId, expectedGatewayStableId, expectedConnectionRevision)
 
   suspend fun listWorkspaceFiles(
     path: String?,

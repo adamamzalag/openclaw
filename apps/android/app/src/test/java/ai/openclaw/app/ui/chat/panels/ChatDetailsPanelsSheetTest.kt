@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowInfoTrackerDecorator
 import androidx.window.layout.WindowLayoutInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -84,11 +85,26 @@ class ChatDetailsPanelsSheetTest {
   private var versionsOpened = 0
   private var current = true
   private var diffReads = 0
+
+  /** The connection that is really there, when the sheet has not seen the change yet. */
+  private var liveConnection: Long? = null
+  private val refused = mutableListOf<Pair<String, Long>>()
+
+  private fun requireLive(
+    approved: Long,
+    method: String,
+  ) {
+    if (approved == (liveConnection ?: access.connection)) return
+    refused += method to approved
+    throw CancellationException("The conversation's connection changed.")
+  }
+
   private val allowed = """{"session":{"visibility":"shared","workspaceReadDisabledReason":null,"worktree":{"branch":"feat/panels","repoRoot":"/code/openclaw"}}}"""
   private var describe: suspend () -> String = { allowed }
   private val gateway =
     ChatPanelGateway(
-      requester = { _, method, params, _ ->
+      requester = { _, approved, method, params, _ ->
+        approved?.let { requireLive(it, method) }
         asked += method to params
         when (method) {
           "sessions.describe" -> describe()
@@ -136,7 +152,8 @@ class ChatDetailsPanelsSheetTest {
             offered = access,
             chat = chat,
             isCurrent = { current },
-            loadDiff = {
+            loadDiff = { approved ->
+              requireLive(approved, "sessions.diff")
               diffReads += 1
               SessionDiffSnapshot(target.sessionKey, listOf(SessionDiffFile("src/App.kt", "modified", 4, 1)), 4, 1, root = "/work")
             },
@@ -456,6 +473,48 @@ class ChatDetailsPanelsSheetTest {
     composeRule.waitForIdle()
     assertWorkspaceClosed()
     composeRule.runOnIdle { assertEquals(ChatWorkspaceAccess.Unknown, host.workspaceAccess(2L)) }
+  }
+
+  @Test
+  fun aSearchStillWaitingWhenTheConnectionChangesKeepsTheOldRevision() {
+    access = access.copy(connection = 1L)
+    open()
+    tap("Panels")
+    openPanel("Files")
+    composeRule.onNodeWithText("App.kt").assertIsDisplayed()
+    composeRule.mainClock.autoAdvance = false
+    composeRule.runOnIdle { host.filesQuery = "App" }
+    composeRule.waitForIdle()
+    composeRule.mainClock.advanceTimeBy(100)
+    composeRule.runOnIdle {
+      asked.clear()
+      assertTrue(refused.isEmpty())
+      // The sheet is still drawn for connection 1 when the wait ends.
+      liveConnection = 2L
+    }
+    composeRule.mainClock.advanceTimeBy(400)
+    composeRule.runOnIdle {
+      assertEquals(listOf("sessions.files.list" to 1L), refused)
+      assertTrue(asked.isEmpty())
+    }
+    composeRule.onNodeWithText("Couldn’t load files. Check your connection, then try again.").assertDoesNotExist()
+  }
+
+  @Test
+  fun aDiffReadBeforeTheSheetSeesTheNewConnectionKeepsTheOldRevision() {
+    access = access.copy(connection = 1L)
+    open()
+    composeRule.runOnIdle {
+      assertEquals(1, diffReads)
+      liveConnection = 2L
+      host.refresh()
+    }
+    composeRule.waitForIdle()
+    composeRule.runOnIdle {
+      assertTrue("sessions.diff" to 1L in refused)
+      assertEquals(1, diffReads)
+      assertFalse(host.diff.failed)
+    }
   }
 
   @Test

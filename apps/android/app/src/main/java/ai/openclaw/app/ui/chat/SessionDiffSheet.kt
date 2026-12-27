@@ -155,6 +155,7 @@ internal fun SessionDiffSheet(
           sessionKey = opening.sessionKey,
           agentId = opening.composerOwner.agentId,
           expectedGatewayStableId = gateway,
+          expectedConnectionRevision = gatewayRevision,
         )
       val prepared = withContext(Dispatchers.Default) { prepareSessionDiffFiles(result) }
       if (isCurrent() && viewModel.gatewayCatalogRevision.value == gatewayRevision) {

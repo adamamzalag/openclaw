@@ -26,10 +26,15 @@ internal const val SIDE_CHAT_QUESTION_MAX_CHARS = 400
 private const val SIDE_CHAT_TIMEOUT_MS = 180_000L
 private const val PANEL_READ_TIMEOUT_MS = 30_000L
 
-/** Sends one request to exactly the named Gateway, or fails when that is no longer the connected one. */
+/**
+ * Sends one request to exactly the named Gateway, or fails when that is no longer the connected one. With an
+ * [expectedConnectionRevision] it also has to be that very connection, checked as the request goes out: a chat's workspace
+ * is opened per connection, so a read that waited must not go out on the next one.
+ */
 internal fun interface ChatPanelRequester {
   suspend fun request(
     gatewayStableId: String,
+    expectedConnectionRevision: Long?,
     method: String,
     paramsJson: String,
     timeoutMs: Long,
@@ -48,6 +53,7 @@ internal class ChatPanelGateway(
     method: String,
     keyName: String = "sessionKey",
     timeoutMs: Long = PANEL_READ_TIMEOUT_MS,
+    connectionRevision: Long? = null,
     extra: JsonObjectBuilder.() -> Unit = {},
   ): JsonObject {
     val params =
@@ -56,7 +62,7 @@ internal class ChatPanelGateway(
         target.agentId?.takeIf { it.isNotBlank() }?.let { put("agentId", it) }
         extra()
       }
-    return parse(requester.request(target.gatewayStableId, method, params.toString(), timeoutMs), method)
+    return parse(requester.request(target.gatewayStableId, connectionRevision, method, params.toString(), timeoutMs), method)
   }
 
   private fun parse(
@@ -69,13 +75,15 @@ internal class ChatPanelGateway(
     return session?.let(::parseChatSessionDetails) ?: ChatSessionDetails()
   }
 
+  /** [connectionRevision] is the connection on which this chat's workspace was opened. */
   suspend fun files(
     target: ChatPanelTarget,
+    connectionRevision: Long,
     folder: String? = null,
     search: String? = null,
   ): ChatPanelFiles =
     parseChatPanelFiles(
-      call(target, "sessions.files.list") {
+      call(target, "sessions.files.list", connectionRevision = connectionRevision) {
         folder?.takeIf(String::isNotEmpty)?.let { put("path", it) }
         search?.takeIf(String::isNotEmpty)?.let { put("search", it) }
       },
@@ -83,15 +91,16 @@ internal class ChatPanelGateway(
 
   suspend fun file(
     target: ChatPanelTarget,
+    connectionRevision: Long,
     path: String,
-  ): GatewayWorkspaceFile? = parseChatPanelFileContent(call(target, "sessions.files.get") { put("path", path) })
+  ): GatewayWorkspaceFile? = parseChatPanelFileContent(call(target, "sessions.files.get", connectionRevision = connectionRevision) { put("path", path) })
 
   suspend fun outputs(target: ChatPanelTarget): List<ChatPanelOutput> = parseChatPanelOutputs(call(target, "artifacts.list"))
 
   suspend fun processes(target: ChatPanelTarget): List<ChatPanelProcess> = parseChatPanelProcesses(call(target, "sessions.processes.list", keyName = "key"))
 
   /** Portals belong to the Gateway rather than to one chat, so this call names no chat. */
-  suspend fun portals(target: ChatPanelTarget): List<ChatPanelPortal> = parseChatPanelPortals(parse(requester.request(target.gatewayStableId, PORTAL_LIST_METHOD, "{}", PANEL_READ_TIMEOUT_MS), PORTAL_LIST_METHOD))
+  suspend fun portals(target: ChatPanelTarget): List<ChatPanelPortal> = parseChatPanelPortals(parse(requester.request(target.gatewayStableId, null, PORTAL_LIST_METHOD, "{}", PANEL_READ_TIMEOUT_MS), PORTAL_LIST_METHOD))
 
   suspend fun research(target: ChatPanelTarget): List<ChatPanelResearch> = parseChatPanelResearch(call(target, RESEARCH_LIST_METHOD))
 
@@ -155,6 +164,6 @@ internal class ChatPanelGateway(
         putJsonArray("sessionKeys") { keys.forEach { add(JsonPrimitive(it)) } }
         if (keys.isNotEmpty()) putJsonArray("refreshSessionKeys") { keys.forEach { add(JsonPrimitive(it)) } }
       }
-    requester.request(target.gatewayStableId, SESSION_PULL_REQUESTS_SUBSCRIBE_METHOD, params.toString(), PANEL_READ_TIMEOUT_MS)
+    requester.request(target.gatewayStableId, null, SESSION_PULL_REQUESTS_SUBSCRIBE_METHOD, params.toString(), PANEL_READ_TIMEOUT_MS)
   }
 }
