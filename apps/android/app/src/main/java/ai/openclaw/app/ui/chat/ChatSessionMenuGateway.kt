@@ -77,7 +77,7 @@ internal class ChatSessionMenuGateway(
   suspend fun fork(fromLastCompleted: Boolean) {
     fun canFork() = current() && (fromLastCompleted || viewModel.chatSessions.value.none { it.key == session.key && it.hasActiveRun == true })
     if (!canFork()) return
-    val child = viewModel.forkChatSession(session.key, session.ownerAgentId, fromLastCompleted, ::canFork) ?: return
+    val child = viewModel.forkChatSession(session.key, session.ownerAgentId, fromLastCompleted, ownerCurrent = ::current, canFork = ::canFork) ?: return
     if (current()) viewModel.switchChatSession(child, session.ownerAgentId)
   }
 

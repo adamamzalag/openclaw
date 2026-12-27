@@ -75,13 +75,19 @@ internal fun chatSessionLink(
 internal fun chatSessionTranscript(
   messages: List<ChatMessage>,
   display: ChatDisplayPreferences,
+  activeRunIds: Set<String> = emptySet(),
 ): String =
   messages
     .asSequence()
-    .filter { it.role in setOf("user", "assistant") && it.provenance == null && it.privateCommandRedactedContent == null && display.showsMessage(it) }
+    .filter { it.role in setOf("user", "assistant") && it.provenance == null && it.privateCommandRedactedContent == null && display.showsMessage(it, activeRunIds) }
     .mapNotNull { message ->
       val text = chatMessagePlainText(message.content).trim().takeIf(String::isNotEmpty) ?: return@mapNotNull null
-      val speaker = if (message.role == "user") nativeString("User") else nativeString("Assistant")
+      val speaker =
+        when {
+          message.role == "user" -> nativeString("User")
+          message.deliveryMirror?.kind == "model-fallback" -> nativeString("System")
+          else -> nativeString("Assistant")
+        }
       "$speaker: $text"
     }.joinToString("\n\n")
 
@@ -93,6 +99,7 @@ internal fun ChatSessionMenuSheet(
   management: SessionManagementState,
   nested: ClawSheetRequests<ChatSessionMenuPage>,
   messages: List<ChatMessage>,
+  activeRunIds: Set<String>,
   display: ChatDisplayPreferences,
   onDetails: (() -> Unit)?,
   onManageAction: () -> Unit,
@@ -238,7 +245,7 @@ internal fun ChatSessionMenuSheet(
 
   fun linkCurrent() = current() && viewModel.gatewayControlPage.value === pageAtOpen
 
-  val transcript = remember(messages, display) { chatSessionTranscript(messages, display) }
+  val transcript = remember(messages, display, activeRunIds) { chatSessionTranscript(messages, display, activeRunIds) }
   val newChatInWorktreeLabel = nativeString("Separate working copy")
   ClawActionSheet(
     controller = actions,

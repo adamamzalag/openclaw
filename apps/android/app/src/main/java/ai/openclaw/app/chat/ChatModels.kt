@@ -454,6 +454,7 @@ internal data class ChatActiveRunPresentation(
   val runId: String? = null,
   /** The only live run. Null when several runs, or one without an id, leave no single run that Stop could name. */
   val exactRunId: String? = null,
+  val activeRunIds: Set<String> = emptySet(),
   val clockKey: String? = null,
   val outputTokens: Long? = null,
 )
@@ -521,6 +522,9 @@ data class ChatSessionEntry(
   val thinkingLevel: String? = null,
   val thinkingLevels: List<ChatThinkingLevelOption>? = null,
   val thinkingDefault: String? = null,
+  val reasoningLevel: String? = null,
+  val reasoningDefault: String? = null,
+  val hasReasoningMetadata: Boolean = reasoningLevel != null || reasoningDefault != null,
   val permissionMode: ChatPermissionMode? = null,
   val hasPermissionModeMetadata: Boolean = permissionMode != null,
   val permissionModePending: Boolean? = null,

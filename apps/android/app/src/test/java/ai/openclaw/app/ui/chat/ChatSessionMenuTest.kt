@@ -4,13 +4,18 @@ import ai.openclaw.app.PersonalSessionPinAccess
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatSelection
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.chat.chatControllerTestSetup
 import ai.openclaw.app.ui.SessionManagementAction
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class ChatSessionMenuTest {
   private val session = ChatSessionEntry("agent:a:demo", 1, "stored", "a", sharingRole = "owner")
   private val methods = setOf("sessions.patch", "sessions.create", "sessions.assignOwner", "session.members.list", "session.visibility.set", "sessions.delete")
@@ -69,6 +74,28 @@ class ChatSessionMenuTest {
     assertFalse(access.sharing || access.assign)
     assertEquals(listOf(SessionManagementAction.Unarchive), menu(session.copy(archived = true), scopes).management.map { it.action })
   }
+
+  @Test
+  fun forkRefreshesAndReturnsTheChildEvenIfTheParentStartsRunning() =
+    runTest {
+      var idle = true
+      val (controller, requests) =
+        chatControllerTestSetup {
+          respond("sessions.create") {
+            idle = false
+            """{"session":{"key":"agent:main:forked"}}"""
+          }
+          respond("sessions.list", """{"sessions":[{"key":"main","reasoningLevel":"off","reasoningDefault":"on"}]}""")
+        }
+      val child = controller.forkSession("main", ownerCurrent = { true }, canFork = { idle })
+      assertEquals("agent:main:forked", child)
+      assertTrue(requests.any { it.first == "sessions.list" })
+      val parent = controller.sessions.value.single { it.key == "main" }
+      assertEquals("off", parent.reasoningLevel)
+      assertEquals("on", parent.reasoningDefault)
+      assertNull(controller.forkSession("main", ownerCurrent = { true }, canFork = { idle }))
+      assertEquals(1, requests.count { it.first == "sessions.create" })
+    }
 
   @Test
   fun nestedBackUnwindsOneLevelAtATime() {

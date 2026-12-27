@@ -1395,6 +1395,7 @@ internal fun ChatScreen(
       management = sessionManagement,
       nested = nestedMenu,
       messages = messages,
+      activeRunIds = selectedActiveRun.activeRunIds,
       display = display,
       onDetails = if (composerOwnerReady) ({ child { chatInfo.open() } }) else null,
       onManageAction = {
@@ -1555,6 +1556,7 @@ internal fun ChatScreen(
     activeRunCount = selectedActiveRun.count,
     waitingForApproval = pendingApprovals.isNotEmpty(),
     activeRunId = selectedActiveRun.runId,
+    activeRunIds = selectedActiveRun.activeRunIds,
     activeRunClockKey = selectedActiveRun.clockKey,
     activeRunOutputTokens = selectedActiveRun.outputTokens,
     pendingToolCalls = pendingToolCalls,
@@ -2293,6 +2295,7 @@ private fun ChatMessageList(
   activeRunCount: Int,
   waitingForApproval: Boolean,
   activeRunId: String?,
+  activeRunIds: Set<String>,
   activeRunClockKey: String?,
   activeRunOutputTokens: Long?,
   pendingToolCalls: List<ChatPendingToolCall>,
@@ -2333,7 +2336,8 @@ private fun ChatMessageList(
   composer: @Composable (Boolean, Boolean, Modifier) -> Unit,
 ) {
   val streamingAssistantText = streamingAssistant?.text
-  val history = remember(messages, sessionKey, mainSessionKey) { prepareChatHistory(messages, sessionKey, mainSessionKey) }
+  val showReasoning = display.showsHistoryReasoning(session)
+  val history = remember(messages, sessionKey, mainSessionKey, showReasoning) { prepareChatHistory(messages, sessionKey, mainSessionKey, showReasoning) }
   val indicatorVisible = activeRunCount > 0
   val workingRunTracker = remember(sessionKey) { ChatWorkingRunTracker(sessionKey) }
   val workingRun =
@@ -2365,7 +2369,7 @@ private fun ChatMessageList(
     rowsBeforeReveal = null
   }
   val timeline =
-    remember(history, display, turnRecap, expandedWorkKeys, activeRunCount, activeRunId, presentedTools, questions, streamingAssistantText, outboxItems, recoveryOutboxItems) {
+    remember(history, display, turnRecap, expandedWorkKeys, activeRunCount, activeRunIds, presentedTools, questions, streamingAssistantText, outboxItems, recoveryOutboxItems) {
       history
         .buildTimeline(
           pendingRunCount = activeRunCount,
@@ -2376,7 +2380,7 @@ private fun ChatMessageList(
           questions = questions,
           expandedWorkKeys = expandedWorkKeys,
           display = display,
-          activeRunId = activeRunId,
+          activeRunIds = activeRunIds,
         ).withTurnRecap(turnRecap)
     }
   val readerScroll =
@@ -2510,7 +2514,7 @@ private fun ChatMessageList(
                             item.message.replyTarget?.let { resolveChatReply(it, timeline.items, agentName) }
                           }
                         val messageBubble: @Composable () -> Unit = {
-                          val reasoning = item.message.displayReasoning.takeIf { display.reasoning }
+                          val reasoning = item.message.displayReasoning.takeIf { showReasoning }
                           if (reasoning != null) ChatReasoningBlock(reasoning)
                           ChatBubble(
                             assistantAnswer = display.speechBubbles && item.message.isAssistantAnswer(workRow, item.hasUnresolvedTools),

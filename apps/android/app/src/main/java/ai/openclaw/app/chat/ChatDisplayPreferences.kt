@@ -14,7 +14,9 @@ internal data class ChatDisplayPreferences(
   val toolCalls: Boolean = true,
   val keepCommentary: Boolean = true,
   val speechBubbles: Boolean = true,
-)
+) {
+  fun showsHistoryReasoning(session: ChatSessionEntry?): Boolean = reasoning && (session?.reasoningLevel ?: session?.reasoningDefault) == "on"
+}
 
 internal class ChatDisplayPreferenceStore(
   private val preferences: SharedPreferences,
@@ -72,8 +74,16 @@ internal fun chatDisplayReasoning(message: JsonObject): String? =
     }?.joinToString("\n")
     ?.takeIf(String::isNotEmpty)
 
-internal fun ChatDisplayPreferences.showsMessage(message: ChatMessage): Boolean {
+internal fun ChatDisplayPreferences.showsMessage(
+  message: ChatMessage,
+  activeRunIds: Set<String> = emptySet(),
+  showReasoning: Boolean = false,
+): Boolean {
   if (message.role != "assistant" || message.isError || message.provenance != null) return true
-  if (!keepCommentary && message.phase == "commentary" && message.content.none { it.toolActivity == null && it.type !in setOf("text", "reply") }) return false
-  return reasoning || message.displayReasoning == null || message.content.any { it.toolActivity == null && it.type != "reply" }
+  if (!keepCommentary && message.phase == "commentary" && message.runId !in activeRunIds &&
+    message.content.none { it.toolActivity == null && it.type !in setOf("text", "reply") }
+  ) {
+    return false
+  }
+  return (reasoning && showReasoning) || message.displayReasoning == null || message.content.any { it.toolActivity == null && it.type != "reply" }
 }

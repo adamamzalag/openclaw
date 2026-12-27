@@ -2119,7 +2119,8 @@ class MainViewModel internal constructor(
     ownerAgentId: String? = null,
     fromLastCompleted: Boolean = false,
     ownerCurrent: () -> Boolean = { true },
-  ): String? = ensureRuntime().chat.forkSession(parentKey, ownerAgentId, fromLastCompleted, ownerCurrent)
+    canFork: () -> Boolean = ownerCurrent,
+  ): String? = ensureRuntime().chat.forkSession(parentKey, ownerAgentId, fromLastCompleted, ownerCurrent, canFork)
 
   internal fun rewindChatAtEntry(
     entryId: String,
