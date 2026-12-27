@@ -1,0 +1,97 @@
+package ai.openclaw.app.ui.chat
+
+import ai.openclaw.app.ChatSpeechBubbles
+import ai.openclaw.app.chat.ChatComposerOwner
+import ai.openclaw.app.chat.ChatDisplayPreferenceStore
+import ai.openclaw.app.chat.ChatDisplayPreferences
+import ai.openclaw.app.chat.ChatMessage
+import ai.openclaw.app.chat.ChatMessageContent
+import ai.openclaw.app.chat.ChatPendingToolCall
+import ai.openclaw.app.chat.ChatToolActivity
+import ai.openclaw.app.chat.chatDisplayReasoning
+import android.content.Context
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+
+@RunWith(RobolectricTestRunner::class)
+class ChatDisplayPreferencesTest {
+  private val owner = ChatComposerOwner("gateway", "a", "agent:a:main")
+  private val off = ChatDisplayPreferences(false, false, false, false)
+
+  @Test
+  fun preferencesPersistByGatewayAgentAndChatAndUseExistingBubbleStorage() {
+    val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("display", Context.MODE_PRIVATE)
+    val bubbles = ChatSpeechBubbles(prefs)
+    val store = ChatDisplayPreferenceStore(prefs, bubbles)
+    assertEquals(ChatDisplayPreferences(true, true, true, true), store.read(owner))
+    bubbles.setSpeechBubblesEnabled(owner, false)
+    assertFalse(store.read(owner).speechBubbles)
+    store.update(owner) { it.copy(speechBubbles = true) }
+    assertTrue(bubbles.speechBubblesEnabled(owner))
+    store.update(owner) { off }
+    assertFalse(bubbles.speechBubblesEnabled(owner))
+    val restart = ChatDisplayPreferenceStore(prefs, ChatSpeechBubbles(prefs))
+    assertEquals(off, restart.read(owner))
+    for (other in listOf(owner.copy(gatewayStableId = "other"), owner.copy(agentId = "b"), owner.copy(sessionKey = "other"))) {
+      assertEquals(ChatDisplayPreferences(), restart.read(other))
+    }
+    val privateOwner = owner.copy(sessionKey = "agent:a:dashboard:incognito-123")
+    store.update(privateOwner) { off }
+    assertEquals(off, store.read(privateOwner))
+    assertEquals(ChatDisplayPreferences(), restart.read(privateOwner))
+  }
+
+  @Test
+  fun onlyExplicitDisplayBlocksQualifyAsReasoning() {
+    fun extract(content: String) = chatDisplayReasoning(Json.parseToJsonElement("""{"content":[$content]}""").jsonObject)
+    assertEquals("Summary", extract("""{"type":"thinking","thinking":" Summary "}"""))
+    assertNull(extract("""{"type":"redacted_thinking","thinking":"private"},{"type":"text","text":"<think>not a block</think>"},{"type":"thinking","signature":"ignored"},{"type":"thinking","thinking":42}"""))
+  }
+
+  @Test
+  fun togglesFilterOnlyPresentationAndRestoreTheOriginalRows() {
+    val user = ChatMessage("u", "user", listOf(ChatMessageContent(text = "Prompt")), 1)
+    val reasoning = ChatMessage("r", "assistant", emptyList(), 2, displayReasoning = "Summary")
+    val note = ChatMessage("n", "assistant", listOf(ChatMessageContent(text = "Note")), 3, phase = "commentary")
+    val final = ChatMessage("f", "assistant", listOf(ChatMessageContent(text = "Answer")), 4, phase = "final_answer", displayReasoning = "Summary")
+    val messages = listOf(user, reasoning, note, final)
+    val history = prepareChatHistory(messages, "agent:a:demo", "main")
+    val tool = ChatPendingToolCall("call", "read", startedAtMs = 3)
+
+    fun rows(display: ChatDisplayPreferences) = history.buildTimeline(1, listOf(tool), "Streaming", display = display)
+    val original = rows(ChatDisplayPreferences())
+    assertTrue(original.items.any { it is ChatTimelineItem.ToolActivity })
+    val filtered = rows(off)
+    assertTrue(filtered.items.none { it is ChatTimelineItem.ToolActivity || it is ChatTimelineItem.WorkedSummary })
+    assertTrue(filtered.items.any { it is ChatTimelineItem.StreamingAssistant })
+    assertEquals(listOf(final, user), filtered.items.filterIsInstance<ChatTimelineItem.Message>().map { it.message })
+    assertEquals(user, (filtered.items[requireNotNull(filtered.readAnchorIndex)] as ChatTimelineItem.Message).message)
+    assertTrue(rows(off.copy(reasoning = true)).items.filterIsInstance<ChatTimelineItem.Message>().any { it.message == reasoning })
+    assertTrue(rows(off.copy(keepCommentary = true)).items.filterIsInstance<ChatTimelineItem.Message>().any { it.message == note })
+    assertTrue(final.isAssistantAnswer(false, false))
+    assertEquals(original, rows(ChatDisplayPreferences()))
+    assertEquals("User: Prompt\n\nAssistant: Answer", chatSessionTranscript(messages, off))
+  }
+
+  @Test
+  fun disablingToolCallsDoesNotHideCommentaryInsideCompletedWork() {
+    val user = ChatMessage("user", "user", listOf(ChatMessageContent(text = "Prompt")), 1000)
+    val note = ChatMessage("note", "assistant", listOf(ChatMessageContent(text = "Update")), 2000, phase = "commentary")
+    val call = ChatMessage("call", "assistant", listOf(ChatMessageContent(type = "toolCall", toolActivity = ChatToolActivity("c", "read", "summary", "ok", false))), 3000)
+    val final = ChatMessage("answer", "assistant", listOf(ChatMessageContent(text = "Done")), 140000)
+    val history = prepareChatHistory(listOf(user, note, call, final), "main", "main")
+
+    fun keys(display: ChatDisplayPreferences) = history.buildTimeline(0, emptyList(), null, display = display).items.map(::chatTimelineItemKey)
+    assertEquals(listOf("message:answer", "worked:answer", "message:user"), keys(ChatDisplayPreferences()))
+    assertEquals(listOf("message:answer", "message:note", "message:user"), keys(off.copy(keepCommentary = true)))
+    assertEquals(listOf("message:answer", "message:user"), keys(off))
+  }
+}

@@ -1707,6 +1707,7 @@ class ChatController internal constructor(
               } else {
                 snoozedUntil?.let { JsonPrimitive(it - (gatewayClockSample?.takeIf { sample -> sample.first == requestCacheScope }?.second ?: 0L)) }
               },
+            "icon" to if (clearIcon) JsonNull else icon?.let(::JsonPrimitive),
             "color" to if (clearColor) JsonNull else color?.let(::JsonPrimitive),
           ).forEach { (key, value) ->
             if (value != null) put(key, value)
@@ -1952,6 +1953,7 @@ class ChatController internal constructor(
     parentKey: String,
     ownerAgentId: String? = null,
     fromLastCompleted: Boolean = false,
+    ownerCurrent: () -> Boolean = { true },
   ): String? {
     val sessionKey = parentKey.trim().takeIf { it.isNotEmpty() } ?: return null
     val requestCacheScope = currentCacheScope()
@@ -1969,7 +1971,8 @@ class ChatController internal constructor(
           capturedOwnerAgentId?.let { put("agentId", JsonPrimitive(it)) }
         }
       val lease = captureRequestLease(requestCacheScope) ?: throw GatewayRequestNotEnqueued("not connected")
-      val createdKey = parseCreatedSessionKey(json, requestSessionCreate(requestCacheScope, params, lease))
+      val createdKey = parseCreatedSessionKey(json, requestSessionCreate(requestCacheScope, params, lease, ownerCurrent))
+      if (!ownerCurrent()) return null
       fetchSessionsForCurrentWindow(archived = false)
       createdKey
     } catch (err: Throwable) {
@@ -9504,6 +9507,7 @@ class ChatController internal constructor(
         },
       turnBoundary = metadata?.get("turnBoundary") == JsonPrimitive(true),
       phase = if (role == "assistant") parseChatAssistantPhase(obj) else null,
+      displayReasoning = if (role == "assistant") chatDisplayReasoning(obj) else null,
       isError = isChatToolError(obj) || obj["stopReason"].asStringOrNull() in setOf("error", "aborted"),
       isSyntheticDisplay = obj["openclawMessageToolMirror"].asObjectOrNull() != null || obj["openclawStreamFallback"].asObjectOrNull() != null,
       truncated =
@@ -9645,6 +9649,8 @@ class ChatController internal constructor(
           ?.lowercase()
           ?.takeIf { it.isNotEmpty() },
       hasColorMetadata = "color" in obj,
+      icon = obj.nonBlankString("icon"),
+      hasIconMetadata = "icon" in obj,
       pinned = obj["pinned"].asBooleanOrNull(),
       archived = obj["archived"].asBooleanOrNull(),
       sharingRole = obj.nonBlankString("sharingRole"),
@@ -11123,6 +11129,8 @@ internal fun mergeChatSessionEntry(
     // Omitted metadata preserves the tint; explicit null from another client clears it.
     color = if (next.hasColorMetadata) next.color else existing.color,
     hasColorMetadata = existing.hasColorMetadata || next.hasColorMetadata,
+    icon = if (next.hasIconMetadata) next.icon else existing.icon,
+    hasIconMetadata = existing.hasIconMetadata || next.hasIconMetadata,
     pinned = next.pinned ?: existing.pinned,
     archived = next.archived ?: existing.archived,
     sharingRole = if (next.hasSharingRoleMetadata) next.sharingRole else existing.sharingRole,

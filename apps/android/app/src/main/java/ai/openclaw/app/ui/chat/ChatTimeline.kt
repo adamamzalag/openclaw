@@ -1,5 +1,6 @@
 package ai.openclaw.app.ui.chat
 
+import ai.openclaw.app.chat.ChatDisplayPreferences
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.chat.ChatOutboxItem
@@ -8,6 +9,7 @@ import ai.openclaw.app.chat.ChatPendingToolCall
 import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatToolActivity
 import ai.openclaw.app.chat.OUTBOX_OWNER_CHANGED_ERROR
+import ai.openclaw.app.chat.showsMessage
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.resolveAgentIdFromMainSessionKey
 
@@ -181,6 +183,7 @@ internal fun PreparedChatHistory.buildTimeline(
   questions: List<ChatQuestionPrompt> = emptyList(),
   expandedWorkKeys: Set<String> = emptySet(),
   activeRunId: String? = null,
+  display: ChatDisplayPreferences = ChatDisplayPreferences(),
 ): ChatTimeline {
   val stream = streamingAssistantText?.trim()?.takeIf { it.isNotEmpty() }
   val latestTurnLive = pendingRunCount > 0 || pendingToolCalls.any { !it.isComplete } || stream != null
@@ -206,13 +209,13 @@ internal fun PreparedChatHistory.buildTimeline(
             for (index in rowIndex downTo span.start) add(rows[index])
           } else {
             span.preservedRowIndexes.asReversed().forEach { add(rows[it]) }
-            if (span.key in expandedWorkKeys) {
+            if (!display.toolCalls || span.key in expandedWorkKeys) {
               span.workRowIndexes.asReversed().forEach {
                 add(rows[it])
                 workRowKeys += chatTimelineItemKey(rows[it])
               }
             }
-            add(ChatTimelineItem.WorkedSummary(span.key, span.durationMs, span.key in expandedWorkKeys, span.outcomes))
+            if (display.toolCalls) add(ChatTimelineItem.WorkedSummary(span.key, span.durationMs, span.key in expandedWorkKeys, span.outcomes))
           }
           rowIndex = span.start - 1
           spanIndex--
@@ -221,7 +224,14 @@ internal fun PreparedChatHistory.buildTimeline(
         }
       }
     }
-  val items = projectToolActivity(sourceItems, pendingToolCalls)
+  val items =
+    projectToolActivity(sourceItems, pendingToolCalls).filter { item ->
+      when (item) {
+        is ChatTimelineItem.ToolActivity -> display.toolCalls
+        is ChatTimelineItem.Message -> display.showsMessage(item.message)
+        else -> true
+      }
+    }
   val latestUserIndex = items.indexOfFirst { it is ChatTimelineItem.Message && it.message.id == latestUserMessageId }.takeIf { it >= 0 }
   val latestContentIndex = 0.takeIf { items.isNotEmpty() }
   // In reverseLayout, index 0 is bottom-most. Keep the latest prompt as a stable
@@ -302,7 +312,7 @@ private fun buildTranscriptTimeline(
       val knownRunIds = tools.mapNotNull { it.runId }.toSet()
       val unresolvedTools = tools.any { it.pending || it.activity.requiresReply }
       val lastFailure = tools.maxOfOrNull { it.lastFailureMessageIndex } ?: -1
-      val hasVisibleContent = message.content.any { it.toolActivity == null && it.type != "reply" }
+      val hasVisibleContent = message.displayReasoning != null || message.content.any { it.toolActivity == null && it.type != "reply" }
       // Empty or consumed result envelopes must not erase a pending turn boundary.
       if (tools.isEmpty() && !hasVisibleContent && message.transcriptMarker == null) return@forEachIndexed
       val key = message.entryId ?: message.idempotencyKey ?: message.id
@@ -601,7 +611,7 @@ private fun classifyTranscriptMessage(
     )
   }
 
-  return message.takeIf { it.content.isNotEmpty() }?.let(ChatTimelineItem::Message)
+  return message.takeIf { it.content.isNotEmpty() || it.displayReasoning != null }?.let(ChatTimelineItem::Message)
 }
 
 // Results belong to their invocation even when commentary separates the two.
