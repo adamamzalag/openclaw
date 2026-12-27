@@ -60,6 +60,8 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.verbatimText
 import ai.openclaw.app.providerQualifiedRef
 import ai.openclaw.app.ui.BrowserNavigationRequest
+import ai.openclaw.app.ui.ChatDestination
+import ai.openclaw.app.ui.ChatOrigin
 import ai.openclaw.app.ui.FoldAwareContent
 import ai.openclaw.app.ui.SessionManagementAction
 import ai.openclaw.app.ui.SessionManagementItem
@@ -6918,6 +6920,39 @@ class ChatComposerLayoutTest {
     composeRule.waitUntil { model.chatSessions.value.containsAll(rows.toList()) }
   }
 
+  @Test
+  fun workerThreadsKeepTheReadingPlaceFromThePillAndFromDetails() {
+    prefs.gatewayRegistry.upsert(GatewayRegistryEntry(stableId = AndroidScreenshotFixture.gatewayId, kind = GatewayRegistryEntryKind.MANUAL, name = "Test gateway"))
+    prefs.gatewayRegistry.setActive(AndroidScreenshotFixture.gatewayId)
+    val opened = mutableListOf<Pair<ChatOrigin, ChatDestination>>()
+    withReaderHistory(assistantCount = 24, onOpenLinkedChat = { origin, chat -> opened += origin to chat }) { model ->
+      val key = model.chatSessionKey.value
+      val worker = runningWorker(key)
+      publishSessionRows(model, ChatSessionEntry(key, 2, label = "Current thread"), worker)
+      readerTranscript().performTouchInput { swipeDown() }
+      composeRule.waitForIdle()
+
+      fun openThread() {
+        composeRule.onNode(hasText("Investigating the layout") and hasClickAction() and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        // This checks what the action hands over, not where the sheet puts its button.
+        composeRule.onNodeWithText(nativeString("Open full thread")).performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+        composeRule.waitForIdle()
+        composeRule.onNode(isDialog()).assertDoesNotExist()
+      }
+      composeRule.onNode(hasText(nativeString("\$count working", 1)) and hasAnyAncestor(hasTestTag("chat-activity-strip"))).performScrollTo().performClick()
+      openThread()
+      // The screenshot Gateway advertises no methods, and Details only opens workers a Gateway can list.
+      composeRule.runOnIdle { ReflectionHelpers.getField<MutableStateFlow<Set<String>>>(runtime, "chatPanelMethodsState").value = setOf("sessions.list") }
+      composeRule.onNodeWithContentDescription(nativeString("Details and panels")).performClick()
+      openThread()
+
+      assertEquals(listOf(worker.key, worker.key), opened.map { it.second.sessionKey })
+      val (fromPill, fromDetails) = opened.map { it.first }
+      assertTrue("The place above the latest reply is kept", fromPill.reading != null)
+      assertEquals("Details returns to the same place as the worker pill", fromPill, fromDetails)
+    }
+  }
+
   private fun sendFixtureRunEnd() =
     controller.handleGatewayEvent(
       "agent",
@@ -7950,6 +7985,7 @@ class ChatComposerLayoutTest {
     historyReply: suspend (JsonObject) -> JsonObject = { it },
     userText: String = "Reader prompt",
     inFlightRunId: String? = null,
+    onOpenLinkedChat: ((ChatOrigin, ChatDestination) -> Unit)? = null,
     assertions: (MainViewModel) -> Unit,
   ) {
     val sessionKey = "agent:main:reader-history"
@@ -7999,6 +8035,7 @@ class ChatComposerLayoutTest {
           onOpenSidebar = onOpenSidebar,
           useChatShell = useChatShell,
           displayFeatures = displayFeatures,
+          onOpenLinkedChat = onOpenLinkedChat,
         )
       composeRule.waitUntil(timeoutMillis = 5_000) {
         composeRule.runOnIdle {
@@ -8425,6 +8462,7 @@ class ChatComposerLayoutTest {
     restorationTester: StateRestorationTester? = null,
     scene: AndroidScreenshotScene = AndroidScreenshotScene.Chat,
     savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    onOpenLinkedChat: ((ChatOrigin, ChatDestination) -> Unit)? = null,
     onComposition: (CompositionData) -> Unit = {},
   ): MainViewModel {
     val viewModel = MainViewModel(app, prefs, savedStateHandle)
@@ -8508,6 +8546,7 @@ class ChatComposerLayoutTest {
                     onOpenDashboard = {},
                     onOpenGatewaySettings = {},
                     onOpenProvidersModels = onOpenProvidersModels,
+                    onOpenLinkedChat = onOpenLinkedChat ?: { _, chat -> viewModel.switchChatSession(chat.sessionKey, chat.agentId) },
                   )
                 }
               }
