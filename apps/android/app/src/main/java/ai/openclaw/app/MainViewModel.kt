@@ -11,6 +11,7 @@ import ai.openclaw.app.chat.ChatGoalSupport
 import ai.openclaw.app.chat.ChatHistoryPaging
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatOutboxItem
+import ai.openclaw.app.chat.ChatPanelGateway
 import ai.openclaw.app.chat.ChatPendingToolCall
 import ai.openclaw.app.chat.ChatPermissionMode
 import ai.openclaw.app.chat.ChatProgressCard
@@ -732,6 +733,9 @@ class MainViewModel internal constructor(
   val sessionCatalogAvailable: StateFlow<Boolean> =
     runtimeState(initial = false) { it.sessionCatalogAvailable }
   internal val personalSessionPinAccess = runtimeState(initial = PersonalSessionPinAccess.Unsupported) { it.personalSessionPinAccess }
+  internal val chatPanelMethods: StateFlow<Set<String>> =
+    runtimeState(initial = emptySet()) { it.chatPanelMethods }
+  internal val chatPanels: ChatPanelGateway get() = ensureRuntime().chatPanels
   internal val sessionDiffAvailable: StateFlow<Boolean> =
     runtimeState(initial = false) { it.sessionDiffAvailable }
   internal val sessionCompactAvailable: StateFlow<Boolean> =
@@ -2269,7 +2273,8 @@ class MainViewModel internal constructor(
     sessionKey: String,
     agentId: String?,
     expectedGatewayStableId: String,
-  ): SessionDiffSnapshot = ensureRuntime().loadSessionDiff(sessionKey, agentId, expectedGatewayStableId)
+    expectedConnectionRevision: Long,
+  ): SessionDiffSnapshot = ensureRuntime().loadSessionDiff(sessionKey, agentId, expectedGatewayStableId, expectedConnectionRevision)
 
   suspend fun listWorkspaceFiles(
     path: String?,

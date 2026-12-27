@@ -383,7 +383,7 @@ private fun WorkspaceFilePreview(
 }
 
 @Composable
-private fun WorkspaceFileContent(file: GatewayWorkspaceFile) {
+internal fun WorkspaceFileContent(file: GatewayWorkspaceFile) {
   if (file.isBase64 && file.mimeType.startsWith("image/")) {
     val imageState = rememberBase64ImageState(file.content)
     when {
@@ -422,7 +422,7 @@ private fun WorkspaceFileContent(file: GatewayWorkspaceFile) {
 private fun workspaceLanguageHint(name: String): String? = name.substringAfterLast('.', missingDelimiterValue = "").lowercase().ifEmpty { null }
 
 /** Exports one previewed file through the system share sheet via FileProvider. */
-private fun shareWorkspaceFile(
+internal fun shareWorkspaceFile(
   context: Context,
   file: GatewayWorkspaceFile,
 ) {

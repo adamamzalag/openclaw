@@ -93,6 +93,10 @@ import ai.openclaw.app.ui.SessionManagementDialogs
 import ai.openclaw.app.ui.SessionManagementState
 import ai.openclaw.app.ui.TabletopPaneBounds
 import ai.openclaw.app.ui.alertsMuted
+import ai.openclaw.app.ui.chat.panels.ChatDetailsChat
+import ai.openclaw.app.ui.chat.panels.ChatDetailsPanelsBinding
+import ai.openclaw.app.ui.chat.panels.ChatHeaderCapsule
+import ai.openclaw.app.ui.chat.panels.rememberChatDetailsPanelsHost
 import ai.openclaw.app.ui.copyGatewayDiagnosticsReport
 import ai.openclaw.app.ui.design.ClawActionSheet
 import ai.openclaw.app.ui.design.ClawActivityPill
@@ -1017,6 +1021,7 @@ internal fun ChatScreen(
         operatorScopesAllowSessionWrite(operatorScopes, it.sharingRole)
     }
   val chatInfo = key(chatSelection) { rememberClawSheetController() }
+  val detailsPanels = key(chatSelection) { rememberChatDetailsPanelsHost() }
   val actions = key(chatSelection) { rememberClawSheetController() }
   val voiceOptions = key(chatSelection) { rememberClawSheetController() }
 
@@ -1027,6 +1032,7 @@ internal fun ChatScreen(
         ChatSheetParent.ChatInfo -> chatInfo.open()
         ChatSheetParent.ChatActions -> actions.open()
         ChatSheetParent.Attachments -> attachmentPicker.open(composerOwner, sessionKey)
+        ChatSheetParent.DetailsPanels -> detailsPanels.controller.open()
         ChatSheetParent.None -> Unit
       }
     }
@@ -1190,6 +1196,53 @@ internal fun ChatScreen(
           },
       )
     }
+  }
+  if (composerOwnerReady && detailsPanels.controller.isOpen) {
+    val rendered = chatSelection
+    ChatDetailsPanelsBinding(
+      viewModel = viewModel,
+      host = detailsPanels,
+      selection = rendered,
+      sessionKey = sessionKey,
+      chat =
+        ChatDetailsChat(
+          running = selectedActiveRun.count > 0,
+          progress = progressCard,
+          progressPaused = progressPaused,
+          progressRefresh = progressRefreshes[rendered.owner],
+          workers = workers,
+          versions = sessionBranches.size,
+        ),
+      browserTab = browserPresentation?.tab,
+      onRefreshProgress =
+        if (progressRefreshAvailable && gatewayConnectionDisplay.isConnected && canWriteSessionSettings && activeSession?.archived != true) {
+          { viewModel.requestChatProgressRefresh(rendered.owner, rendered.generation) }
+        } else {
+          null
+        },
+      onOpenVersions = {
+        val previous = branchPicker.visible
+        branchPicker.open(rendered.owner, sessionKey, ChatSheetParent.DetailsPanels)
+        branchPicker.visible?.takeIf { it !== previous && !it.geometry.revoked }?.let { session ->
+          val opening = ChatBranchOpening(session, rendered.generation)
+          branchOpening = opening
+          scope.launch {
+            if (isCurrentBranchOpening(opening)) viewModel.refreshChatSessionBranches()
+          }
+        }
+      },
+      onReference = { reference ->
+        val draft = inputDrafts[rendered.owner]
+        inputDrafts[rendered.owner] = draft + (if (draft.isEmpty() || draft.endsWith("\n")) "" else "\n") + reference
+        Toast.makeText(context, nativeString("Reference added to chat"), Toast.LENGTH_SHORT).show()
+      },
+      onOpenWorkerThread = { worker ->
+        onOpenLinkedChat(
+          ChatOrigin(currentChat, activeSessionTitle, readerPlace.current()),
+          ChatDestination(rendered.owner.gatewayStableId, worker.agentId, worker.key),
+        )
+      },
+    )
   }
   val chatParent =
     rememberChatParent(
@@ -1365,6 +1418,15 @@ internal fun ChatScreen(
           null
         },
       onOpenActions = { restore(ChatSheetParent.ChatActions) },
+      onOpenPanels =
+        if (composerOwnerReady && composerOwner.gatewayStableId != null) {
+          {
+            viewModel.refreshChatWorkers()
+            restore(ChatSheetParent.DetailsPanels)
+          }
+        } else {
+          null
+        },
       activeAgent = activeAgent,
       projectLabel = activeProjectLabel,
       sessionTitle = activeSessionTitle,
@@ -1384,6 +1446,9 @@ internal fun ChatScreen(
   val display = viewModel.chatDisplayPreferences.read(composerOwner)
   val nestedMenu = key(chatSelection) { rememberClawSheetRequests<ChatSessionMenuPage>() }
   if (actions.isOpen || nestedMenu.shown != null) {
+    // The connection this menu offers its actions for, not a newer one it has not been drawn for.
+    val offeredConnection = gatewayCatalogRevision
+
     fun child(show: () -> Unit) {
       actions.close()
       if (viewModel.isCurrentChatSelection(chatSelection.owner, chatSelection.generation)) {
@@ -1439,7 +1504,7 @@ internal fun ChatScreen(
           }
         },
       onOpenReviewDiff = {
-        child { reviewDiff.open(composerOwner, sessionKey, ChatSheetParent.ChatActions) }
+        child { reviewDiff.open(composerOwner, sessionKey, ChatSheetParent.ChatActions, offeredConnection) }
       },
       onOpenBranchSwitcher = {
         child {
@@ -2041,8 +2106,10 @@ internal fun ChatScreen(
   reviewDiff.visible?.let { opening ->
     key(opening) {
       SessionDiffSheet(
-        viewModel = viewModel,
         opening = opening,
+        isCurrentOwner = { viewModel.isCurrentChatComposerOwner(opening.composerOwner) },
+        currentConnection = { viewModel.gatewayCatalogRevision.value },
+        load = { gateway, approved -> viewModel.loadSessionDiff(opening.sessionKey, opening.composerOwner.agentId, gateway, approved) },
         admit = { reviewDiff.admit(opening) },
         onDismiss = { reviewDiff.dismiss(opening, ::restore) },
         onReference = { reference ->
@@ -2102,6 +2169,7 @@ internal fun chatHeaderProjectLabel(
 private fun ChatHeader(
   onTitleClick: (() -> Unit)?,
   onOpenActions: () -> Unit,
+  onOpenPanels: (() -> Unit)?,
   activeAgent: GatewayAgentSummary?,
   projectLabel: String?,
   sessionTitle: String,
@@ -2147,7 +2215,7 @@ private fun ChatHeader(
         Modifier
           .align(Alignment.CenterStart)
           .fillMaxWidth()
-          .padding(horizontal = 52.dp)
+          .padding(start = 52.dp, end = if (onOpenPanels == null) 52.dp else 100.dp)
           .clip(RoundedCornerShape(ClawTheme.radii.rowHighlight))
           // Outside the cleared semantics below, which would otherwise hide the action.
           .then(
@@ -2240,13 +2308,7 @@ private fun ChatHeader(
       }
     }
     Row(modifier = Modifier.align(Alignment.CenterEnd)) {
-      Box {
-        HeaderIcon(
-          icon = ClawIcons.MoreHorizontal,
-          contentDescription = nativeString("Chat actions"),
-          onClick = onOpenActions,
-        )
-      }
+      ChatHeaderCapsule(onOpenPanels = onOpenPanels, onOpenActions = onOpenActions)
     }
   }
 }

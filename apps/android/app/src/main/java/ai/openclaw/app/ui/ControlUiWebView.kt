@@ -16,6 +16,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.util.Log
 import android.view.ContextThemeWrapper
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -166,6 +167,8 @@ internal fun ControlUiWebView(
   url: String,
   modifier: Modifier = Modifier,
   interactive: Boolean = true,
+  /** Inside a sheet, a drag that starts on the page scrolls the page instead of moving the sheet. */
+  claimsDrags: Boolean = false,
   onUnhandledBack: (() -> Unit)? = null,
   onLeaveRoute: (() -> Unit)? = null,
   onExternalLink: ((String) -> Unit)? = null,
@@ -205,6 +208,12 @@ internal fun ControlUiWebView(
           }
         // WRAP_CONTENT forces a zero-height CSS viewport even when Compose measures the view exactly.
         webView.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        if (claimsDrags) {
+          webView.setOnTouchListener { view, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) view.parent?.requestDisallowInterceptTouchEvent(true)
+            false
+          }
+        }
         val webSettings = webView.settings
         webSettings.setAllowContentAccess(false)
         webSettings.setAllowFileAccess(false)

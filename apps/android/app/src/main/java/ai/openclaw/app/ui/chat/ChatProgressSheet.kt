@@ -76,44 +76,58 @@ internal fun ChatProgressSheet(
     // A long plan scrolls under its title, so Refresh and Close stay within reach.
     scrollable = false,
   ) {
-    val surface = ClawTheme.colors.sheetBackground
-    Column(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .weight(1f, fill = false)
-          .testTag("chat-progress-card")
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 20.dp, vertical = ClawTheme.spacing.xs),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      if (onRefresh != null && phase != null) ProgressRefreshStatus(phase)
-      if (steps.isNotEmpty()) {
-        val done = steps.count { it.status == ChatPlanStepStatus.Completed }
-        val description = nativeString("\$done of \$total steps done", done, steps.size)
-        LinearProgressIndicator(
-          progress = { done.toFloat() / steps.size },
-          modifier = Modifier.fillMaxWidth().semantics { contentDescription = description },
-          color = if (progress.complete) ClawTheme.colors.success else ClawTheme.colors.selectionMarker,
-          trackColor = ClawTheme.colors.fill,
-          drawStopIndicator = {},
+    ChatProgressContent(
+      card = card,
+      hasActiveRun = hasActiveRun,
+      paused = paused,
+      refreshPhase = phase.takeIf { onRefresh != null },
+      modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+    )
+  }
+}
+
+/** The plan itself, without a sheet around it. */
+@Composable
+internal fun ChatProgressContent(
+  card: ChatProgressCard,
+  hasActiveRun: Boolean,
+  paused: Boolean,
+  refreshPhase: ChatProgressRefreshPhase?,
+  modifier: Modifier = Modifier,
+) {
+  val steps = card.steps
+  val progress = progressPosition(card, hasActiveRun)
+  val surface = ClawTheme.colors.sheetBackground
+  Column(
+    modifier = modifier.fillMaxWidth().testTag("chat-progress-card").padding(horizontal = 20.dp, vertical = ClawTheme.spacing.xs),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    if (refreshPhase != null) ProgressRefreshStatus(refreshPhase)
+    if (steps.isNotEmpty()) {
+      val done = steps.count { it.status == ChatPlanStepStatus.Completed }
+      val description = nativeString("\$done of \$total steps done", done, steps.size)
+      LinearProgressIndicator(
+        progress = { done.toFloat() / steps.size },
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = description },
+        color = if (progress.complete) ClawTheme.colors.success else ClawTheme.colors.selectionMarker,
+        trackColor = ClawTheme.colors.fill,
+        drawStopIndicator = {},
+      )
+    }
+    card.markdown?.let { markdown ->
+      CompositionLocalProvider(LocalChatMarkdownSurface provides surface) {
+        ChatMarkdown(text = markdown, textColor = ClawTheme.colors.text, isStreaming = false, progressBars = true)
+      }
+    }
+    steps.forEach { step ->
+      val current = step.status == ChatPlanStepStatus.InProgress && !paused
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlanStepMarker(status = step.status, paused = paused)
+        Text(
+          text = step.step,
+          style = if (current) ClawTheme.type.body.copy(fontWeight = FontWeight.SemiBold) else ClawTheme.type.body,
+          color = if (current) ClawTheme.colors.text else ClawTheme.colors.captionColorOn(surface),
         )
-      }
-      card.markdown?.let { markdown ->
-        CompositionLocalProvider(LocalChatMarkdownSurface provides surface) {
-          ChatMarkdown(text = markdown, textColor = ClawTheme.colors.text, isStreaming = false, progressBars = true)
-        }
-      }
-      steps.forEach { step ->
-        val current = step.status == ChatPlanStepStatus.InProgress && !paused
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          PlanStepMarker(status = step.status, paused = paused)
-          Text(
-            text = step.step,
-            style = if (current) ClawTheme.type.body.copy(fontWeight = FontWeight.SemiBold) else ClawTheme.type.body,
-            color = if (current) ClawTheme.colors.text else ClawTheme.colors.captionColorOn(surface),
-          )
-        }
       }
     }
   }
