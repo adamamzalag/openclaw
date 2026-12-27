@@ -164,9 +164,11 @@ internal fun ChatAssistantFooter(
   onToggleListen: (() -> Unit)?,
   listenActive: Boolean,
   onAddReaction: (() -> Unit)?,
+  reactionPicker: @Composable () -> Unit = {},
 ) {
   val context = LocalContext.current
   val tint = ClawTheme.colors.captionColor
+  val rowHeight = if (showInlineActions || hasChatMessageInfo(timestampMs, metadata)) 48.dp else 24.dp
 
   @Composable
   fun action(
@@ -187,7 +189,7 @@ internal fun ChatAssistantFooter(
         Modifier
       } else {
         Modifier
-          .sizeIn(minWidth = 48.dp, minHeight = if (showInlineActions || hasChatMessageInfo(timestampMs, metadata)) 48.dp else 24.dp)
+          .sizeIn(minWidth = 48.dp, minHeight = rowHeight)
           .clickable(role = Role.Button, onClickLabel = menuLabel, onClick = menu)
           .semantics { contentDescription = menuLabel }
       }
@@ -206,8 +208,7 @@ internal fun ChatAssistantFooter(
       Box(Modifier.padding(horizontal = 5.dp).size(2.dp).background(tint, CircleShape))
       ChatMessageTimestamp(timestampMs, metadata, relative = true, alwaysInteractive = true)
     }
-    if (!showInlineActions) return@Row
-    if (text.isNotBlank()) {
+    if (showInlineActions && text.isNotBlank()) {
       action(nativeString("Reply"), ClawIcons.Reply) { onReply(text) }
       action(nativeString("Copy"), ClawIcons.Copy) { copyChatText(context, text) }
       if (onToggleListen != null) {
@@ -218,7 +219,11 @@ internal fun ChatAssistantFooter(
         }
       }
     }
-    if (onAddReaction != null) action(nativeString("Add reaction"), ClawIcons.Smile, onAddReaction)
+    // Always here, so the picker has the same anchor on older replies without a smile and opening it adds nothing to the row.
+    Box(Modifier.heightIn(min = rowHeight), contentAlignment = Alignment.Center) {
+      if (showInlineActions && onAddReaction != null) action(nativeString("Add reaction"), ClawIcons.Smile, onAddReaction)
+      reactionPicker()
+    }
   }
 }
 
@@ -250,13 +255,13 @@ internal fun ChatMessageActionHost(
   val launchSheet = rememberChatSheetLauncher()
   var actionsOpen by remember { mutableStateOf(false) }
   var selectText by remember { mutableStateOf(false) }
-  val infoExpanded = remember(infoTimestamp, infoMetadata) { mutableStateOf(false) }
+  val info = remember(infoTimestamp, infoMetadata) { ChatMessageInfoState() }
   val openActions = { launchSheet { actionsOpen = true } }
   val selectLabel = if (selectableProse) nativeString("Select raw text") else nativeString("Select text")
   val messageActions =
     buildList {
       if (hasChatMessageInfo(infoTimestamp, infoMetadata)) {
-        add(ClawSheetAction(nativeString("Message info"), ClawIcons.History) { infoExpanded.value = !infoExpanded.value })
+        add(ClawSheetAction(nativeString("Message info"), ClawIcons.History) { info.open = true })
       }
       onAddReaction?.let { add(ClawSheetAction(nativeString("Add reaction"), ClawIcons.Smile, onAction = it)) }
       if (text.isBlank()) return@buildList
@@ -300,13 +305,14 @@ internal fun ChatMessageActionHost(
             }
         }.then(menuGesture),
   ) {
-    val info = infoExpanded.takeIf { hasChatMessageInfo(infoTimestamp, infoMetadata) }
-    CompositionLocalProvider(LocalChatMessageMenu provides openActions, LocalChatInfoExpanded provides info) {
-      Column {
-        content()
-        if (infoExpanded.value) ChatMessageInfoRow(infoTimestamp, infoMetadata)
-      }
+    CompositionLocalProvider(
+      LocalChatMessageMenu provides openActions,
+      LocalChatMessageInfo provides info.takeIf { hasChatMessageInfo(infoTimestamp, infoMetadata) },
+    ) {
+      Column { content() }
     }
+    // The timestamp carries its own info; a message drawn without one still answers the action.
+    if (info.open && info.anchors == 0) ChatMessageInfoOverlay(infoTimestamp, infoMetadata) { info.open = false }
     if (actionsOpen) {
       ClawActionSheet(
         controller = rememberOpenChatSheet { actionsOpen = false },

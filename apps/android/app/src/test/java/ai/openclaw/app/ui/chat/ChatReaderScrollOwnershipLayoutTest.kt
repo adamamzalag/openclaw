@@ -4,6 +4,7 @@ import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.chat.ChatPendingToolCall
 import ai.openclaw.app.i18n.NativeStringResources
+import ai.openclaw.app.ui.ChatReadingPosition
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.design.ClawTheme
 import android.app.Application
@@ -108,6 +109,71 @@ class ChatReaderScrollOwnershipLayoutTest {
   @Test
   fun manualNavigationStopsReplacementAfterTheOlderTransitionIsCancelled() {
     verifyManualTakeover(replaceRunningTransition = true)
+  }
+
+  @Test
+  fun returningToAChatResumesTheRowItWasLeftAtOrOpensAtLatestWhenThatRowIsGone() {
+    var session by mutableStateOf("parent")
+    var load by mutableStateOf(1)
+    var loading by mutableStateOf(false)
+    var returning by mutableStateOf<ChatReadingPosition?>(null)
+    composeRule.setContent {
+      ClawDesignTheme {
+        val timeline =
+          remember(session, load, loading) {
+            val rows =
+              if (loading) {
+                emptyList()
+              } else {
+                List(40) { ChatMessage("$load-$it", if (it % 2 == 0) "user" else "assistant", listOf(ChatMessageContent(text = "$session $it")), null, entryId = "$session-$it") }
+              }
+            prepareChatHistory(rows, "agent:main:main", mainSessionKey = "agent:main:main").buildTimeline(0, emptyList(), null)
+          }
+        val current = rememberChatReaderScrollController(session, timeline, historyLoading = loading, returnReading = returning, onReturnAdopted = { returning = null })
+        SideEffect { reader = current }
+        LazyColumn(Modifier.size(300.dp, 400.dp).nestedScroll(current.nestedScrollConnection), state = current.listState, reverseLayout = true) {
+          items(timeline.items, key = ::chatTimelineItemKey) { item ->
+            Box(Modifier.fillMaxWidth().height(60.dp)) {
+              Text(
+                (item as ChatTimelineItem.Message)
+                  .message.content
+                  .single()
+                  .text
+                  .orEmpty(),
+              )
+            }
+          }
+        }
+      }
+    }
+
+    fun leaveAndReturn(reading: ChatReadingPosition?) {
+      composeRule.runOnIdle { session = "child" }
+      composeRule.onNodeWithText("child 39").assertIsDisplayed()
+      composeRule.runOnIdle {
+        session = "parent"
+        load++
+        loading = true
+        returning = reading
+      }
+      composeRule.waitForIdle()
+      composeRule.runOnIdle { loading = false }
+      composeRule.waitForIdle()
+      assertEquals("The place is used once", null, returning)
+    }
+    composeRule.runOnIdle { assertEquals("At the latest reply there is no place to keep", null, reader.readingPosition()) }
+    composeRule.onNode(hasScrollToIndexAction()).performTouchInput { swipeWithVelocity(center, center + Offset(0f, height / 3f), endVelocity = 1f) }
+    composeRule.waitForIdle()
+    val left = checkNotNull(composeRule.runOnIdle { reader.readingPosition() })
+    val row = checkNotNull(left.entryId).replace('-', ' ')
+    val before = composeRule.onNodeWithText(row).getUnclippedBoundsInRoot()
+
+    leaveAndReturn(left)
+    val after = composeRule.onNodeWithText(row).assertIsDisplayed().getUnclippedBoundsInRoot()
+    assertEquals("The same line is back in the same place", before.top.value, after.top.value, 1f)
+
+    leaveAndReturn(ChatReadingPosition("message:gone", 12, "gone"))
+    composeRule.onNodeWithText("parent 39").assertIsDisplayed()
   }
 
   @Test

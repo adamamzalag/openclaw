@@ -2,6 +2,7 @@ package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.GatewayModelSummary
 import ai.openclaw.app.GatewayModelUnavailableReason
+import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.parseGatewayModels
 import ai.openclaw.app.providerQualifiedRef
 import ai.openclaw.app.selectedChatModelSendBlockingReason
@@ -35,6 +36,28 @@ class ChatModelPickerTest {
     assertEquals("Llama 3 70b Instruct", chatModelDisplayName("llama-3-70b-instruct", null))
     assertEquals("Claude Opus 5.6", chatModelDisplayName("claude-opus-5-6", null))
     assertEquals("GPT 6.3", chatModelDisplayName("gpt-6-3", null))
+  }
+
+  @Test
+  fun modelChipKeepsTheLastNameWhileLoadingAndNamesNoModelOnlyOnceThatIsKnown() {
+    val labels = ChatModelLabels()
+    val first = ChatComposerOwner("gateway", "main", "agent:main:first")
+    val second = first.copy(sessionKey = "agent:main:second")
+
+    fun label(
+      owner: ChatComposerOwner,
+      ref: String?,
+      name: String? = null,
+      settled: Boolean = false,
+    ) = labels.resolve(owner, ref, name, settled, unknown = "Model")
+    assertEquals("A chat never seen before says nothing rather than something wrong", "", label(first, null))
+    assertEquals("Branded XL", label(first, "synthetic/atlas-pro", "Branded XL", settled = true))
+    assertEquals("The catalog is empty again after a switch", "Branded XL", label(first, "synthetic/atlas-pro"))
+    assertEquals("Branded XL", label(first, null))
+    assertEquals("Another chat on the same model already has its name", "Branded XL", label(second, "synthetic/atlas-pro"))
+    assertEquals("The same reference on another Gateway is another model", "Atlas Pro", label(first.copy(gatewayStableId = "other"), "synthetic/atlas-pro"))
+    assertEquals("Model", label(first, null, settled = true))
+    assertEquals("A settled answer replaces the remembered name", "", label(first, null))
   }
 
   @Test

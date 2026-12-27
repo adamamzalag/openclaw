@@ -129,6 +129,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.ceil
 
 internal const val FULL_MESSAGE_FIRST_CHAT = "agent:main:disclosure-a"
 internal const val FULL_MESSAGE_SECOND_CHAT = "agent:main:disclosure-b"
@@ -1796,7 +1797,8 @@ class ChatFullMessageOwnershipLayoutTest {
       val overlap = fetchSemanticsNode().boundsInRoot.bottom - edge
       if (overlap > 0f) {
         val transcript = composeRule.onNode(hasScrollToNodeAction() and hasAnyAncestor(hasContentDescription("OpenClaw")).not(), useUnmergedTree = true)
-        transcript.performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> assertTrue(scroll(0f, -overlap)) }
+        // Whole pixels only: the list keeps a leftover half pixel and rounds it into every later scroll.
+        transcript.performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> assertTrue(scroll(0f, -ceil(overlap))) }
         composeRule.waitForIdle()
       }
       val bounds = fetchSemanticsNode().boundsInRoot

@@ -2,6 +2,7 @@ package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.GatewayModelSummary
 import ai.openclaw.app.GatewayModelUnavailableReason
+import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.i18n.NativeText
 import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.providerDisplayName
@@ -29,6 +30,32 @@ internal fun chatModelDisplayName(
         else -> part.replaceFirstChar { it.titlecase(Locale.ROOT) }
       }
     }.ifEmpty { id }
+}
+
+/**
+ * What the model chip says. It keeps the last known name while a chat's model is still loading, and stays blank rather
+ * than calling an unknown model "Model" and correcting itself a moment later.
+ */
+internal class ChatModelLabels {
+  private val names = mutableMapOf<Pair<String?, String>, String>()
+  private val shown = mutableMapOf<ChatComposerOwner, String>()
+
+  fun resolve(
+    owner: ChatComposerOwner,
+    modelRef: String?,
+    catalogName: String?,
+    settled: Boolean,
+    unknown: String,
+  ): String {
+    if (modelRef == null) {
+      if (!settled) return shown[owner].orEmpty()
+      shown.remove(owner)
+      return unknown
+    }
+    val key = owner.gatewayStableId to modelRef
+    if (!catalogName.isNullOrBlank()) names[key] = catalogName
+    return chatModelDisplayName(modelRef, catalogName ?: names[key]).also { shown[owner] = it }
+  }
 }
 
 internal class ChatModelSearch(

@@ -169,6 +169,19 @@ class ShellNavigationChatOriginTest {
   }
 
   @Test
+  fun eachNestedOriginKeepsItsOwnReadingPlaceThroughRecreation() {
+    val nav = chatNavigation()
+    val first = origin("a").copy(reading = ChatReadingPosition("message:row-1", 37, "entry-1"))
+    val second = origin("b").copy(reading = ChatReadingPosition("message:row-2", 0, null))
+    nav.openLinkedChat(first, chat("b"))
+    nav.openLinkedChat(second, chat("c"))
+    val saved = with(ShellNavigation.Saver) { SaverScope { true }.save(nav) }!!
+    val restored = ShellNavigation.Saver.restore(saved)!!
+    assertEquals(second, restored.backFrom("c"))
+    assertEquals(first, restored.backFrom("b"))
+  }
+
+  @Test
   fun historySurvivesRecreation() {
     val nav = chatNavigation()
     nav.open("a", "b")

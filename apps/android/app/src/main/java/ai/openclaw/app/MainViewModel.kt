@@ -68,6 +68,7 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.push.resolvePushDestination
 import ai.openclaw.app.systemagent.SystemAgentChatState
 import ai.openclaw.app.ui.ChatDestination
+import ai.openclaw.app.ui.ChatOrigin
 import ai.openclaw.app.ui.GatewayConnectPlan
 import ai.openclaw.app.ui.GatewayProxyAuthAction
 import ai.openclaw.app.ui.GatewaySavedAuthAction
@@ -78,6 +79,7 @@ import ai.openclaw.app.ui.chat.ChatComposerDraftSnapshot
 import ai.openclaw.app.ui.chat.ChatComposerSendStartResult
 import ai.openclaw.app.ui.chat.ChatComposerStateStore
 import ai.openclaw.app.ui.chat.ChatComposerTextDraftStore
+import ai.openclaw.app.ui.chat.ChatModelLabels
 import ai.openclaw.app.ui.chat.LoadedChatAttachments
 import ai.openclaw.app.ui.chat.PendingAttachment
 import ai.openclaw.app.ui.chat.admitChatAttachments
@@ -101,7 +103,10 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.SavedStateHandle
@@ -895,6 +900,8 @@ class MainViewModel internal constructor(
   val chatSelectedModelRef: StateFlow<String?> = runtimeState(initial = null) { it.chat.selectedModelRef }
   val chatDefaultModelRef: StateFlow<String?> = runtimeState(initial = null) { it.chat.defaultModelRef }
   val chatModelCatalog: StateFlow<List<GatewayModelSummary>> = runtimeState(initial = emptyList()) { it.chat.modelCatalog }
+  val chatModelCatalogSettled: StateFlow<Boolean> = runtimeState(initial = false) { it.chat.modelCatalogSettled }
+  internal val chatModelLabels = ChatModelLabels()
   val chatPendingSessionSettingsKeys: StateFlow<Set<String>> =
     runtimeState(initial = emptySet()) { it.chat.pendingSessionSettingsKeys }
   internal val chatStreamingAssistant: StateFlow<ChatController.StreamingAssistant?> = runtimeState(initial = null) { it.chat.streamingAssistant }
@@ -2286,10 +2293,26 @@ class MainViewModel internal constructor(
     runtimeRef.value?.stopMessageSpeech()
   }
 
+  /** The place to resume in a chat being returned to; any other switch drops it. */
+  internal var chatReturn by mutableStateOf<ChatOrigin?>(null)
+    private set
+
   fun switchChatSession(
     sessionKey: String,
     ownerAgentId: String? = null,
-  ): Unit = ensureRuntime().switchChatSession(sessionKey, ownerAgentId)
+  ) {
+    chatReturn = null
+    ensureRuntime().switchChatSession(sessionKey, ownerAgentId)
+  }
+
+  internal fun returnToChat(origin: ChatOrigin) {
+    switchChatSession(origin.chat.sessionKey, origin.chat.agentId)
+    chatReturn = origin.takeIf { it.reading != null }
+  }
+
+  internal fun finishChatReturn() {
+    chatReturn = null
+  }
 
   fun refreshSessionCatalog(agentId: String?): Unit = ensureRuntime().refreshSessionCatalog(agentId)
 

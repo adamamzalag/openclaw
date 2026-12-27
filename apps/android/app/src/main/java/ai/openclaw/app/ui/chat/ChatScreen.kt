@@ -54,6 +54,7 @@ import ai.openclaw.app.chat.chatWorkerParentKeys
 import ai.openclaw.app.chat.desktopHandoffQuestion
 import ai.openclaw.app.chat.isTranscriptOnlyOpenClawAssistant
 import ai.openclaw.app.chat.projectChatWorkers
+import ai.openclaw.app.chat.providerQualifiedModelRef
 import ai.openclaw.app.chat.questionsForSession
 import ai.openclaw.app.chat.queuedRenameTitle
 import ai.openclaw.app.chat.replyTarget
@@ -84,6 +85,7 @@ import ai.openclaw.app.ui.AppModalBottomSheet
 import ai.openclaw.app.ui.ChatDestination
 import ai.openclaw.app.ui.ChatExecApprovalCard
 import ai.openclaw.app.ui.ChatOrigin
+import ai.openclaw.app.ui.ChatReadingPosition
 import ai.openclaw.app.ui.ExecApprovalCard
 import ai.openclaw.app.ui.ProviderSignInDialog
 import ai.openclaw.app.ui.SessionManagementAction
@@ -221,7 +223,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -234,12 +235,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -268,6 +269,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -482,6 +484,7 @@ internal fun ChatScreen(
   val manualPort by viewModel.manualPort.collectAsState()
   val manualTls by viewModel.manualTls.collectAsState()
   val modelCatalog by viewModel.chatModelCatalog.collectAsState()
+  val modelCatalogSettled by viewModel.chatModelCatalogSettled.collectAsState()
   val modelFavorites by viewModel.modelFavorites.collectAsState()
   val modelRecents by viewModel.modelRecents.collectAsState()
   val selectedModelRef by viewModel.chatSelectedModelRef.collectAsState()
@@ -817,9 +820,15 @@ internal fun ChatScreen(
     if (modelSelectionLocked) {
       if (activeSession.agentRuntimeId == "codex") nativeString("Native Codex model") else nativeString("Locked session model")
     } else {
-      selectedModelRef?.let { selected ->
-        chatModelDisplayName(selected, selectedCatalogModel?.name)
-      } ?: nativeString("Model")
+      // The session list already knows the model while the chat itself is still loading.
+      val shownModelRef = selectedModelRef ?: providerQualifiedModelRef(activeSession?.model, activeSession?.modelProvider)
+      viewModel.chatModelLabels.resolve(
+        owner = composerOwner,
+        modelRef = shownModelRef,
+        catalogName = modelCatalog.firstOrNull { it.providerQualifiedRef() == shownModelRef }?.name,
+        settled = gatewayOffline || (modelCatalogSettled && healthOk && !historyLoading),
+        unknown = nativeString("Model"),
+      )
     }
   val modelUnavailableReason =
     selectedChatModelSendBlockingReason(
@@ -1095,6 +1104,7 @@ internal fun ChatScreen(
     )
   // An agent that is only assumed must not pass for a known one.
   val currentChat = ChatDestination(composerOwner.gatewayStableId, composerOwner.agentId.takeIf { composerOwner.routingVerified }, sessionKey)
+  val readerPlace = remember { ChatReaderPlace() }
   val workersSheet = key(chatSelection) { rememberClawSheetController() }
   val openWorkers: () -> Unit = {
     openSheet {
@@ -1119,7 +1129,7 @@ internal fun ChatScreen(
         if (viewModel.isCurrentChatSelection(rendered.owner, rendered.generation)) {
           workersSheet.close()
           onOpenLinkedChat(
-            ChatOrigin(currentChat, activeSessionTitle),
+            ChatOrigin(currentChat, activeSessionTitle, readerPlace.current()),
             ChatDestination(rendered.owner.gatewayStableId, worker.agentId, worker.key),
           )
         }
@@ -1295,7 +1305,7 @@ internal fun ChatScreen(
       info =
         ChatInfo(
           title = activeSessionTitle,
-          model = selectedModelLabel,
+          model = selectedModelLabel.ifEmpty { nativeString("Model") },
           onChooseModel =
             if (gatewayConnectionDisplay.isConnected && canWriteSessionSettings) {
               whileSelected { openComposerPicker(ChatComposerPickerPage.Models, ChatSheetParent.ChatInfo) }
@@ -1588,6 +1598,10 @@ internal fun ChatScreen(
     tabletopPanes = tabletopPanes,
     features = features,
     composerStripVisible = composerStripVisible,
+    composerReplyVisible = replyTarget != null,
+    readerPlace = readerPlace,
+    returnReading = viewModel.chatReturn?.takeIf { it.chat.isSameChatAs(currentChat) }?.reading,
+    onReturnAdopted = viewModel::finishChatReturn,
     conversationStatus = conversationStatus,
     browser =
       browserPresentation?.takeIf { composerOwnerReady && dismissedBrowserPresentations[composerOwner] != it.identity }?.let { presentation ->
@@ -1621,6 +1635,7 @@ internal fun ChatScreen(
       agentName = viewModel.chatComposerAgentName(composerOwner),
       ownerReady = composerOwnerReady,
       compactHeight = compactHeight,
+      tabletop = tabletop,
       stripVisible = composerStripVisible,
       activityPills = activityPills,
       detailsExpanded = detailsExpanded,
@@ -2337,6 +2352,11 @@ private fun HeaderIcon(
   }
 }
 
+/** Lets the screen ask the reader where it is at the moment a linked thread opens, without recomposing on every scroll. */
+private class ChatReaderPlace {
+  var current: () -> ChatReadingPosition? = { null }
+}
+
 @Composable
 private fun ChatMessageList(
   speechBubblesEnabled: Boolean,
@@ -2395,6 +2415,10 @@ private fun ChatMessageList(
   tabletopPanes: TabletopPaneBounds?,
   features: List<DisplayFeature>,
   composerStripVisible: Boolean,
+  composerReplyVisible: Boolean,
+  readerPlace: ChatReaderPlace,
+  returnReading: ChatReadingPosition?,
+  onReturnAdopted: () -> Unit,
   conversationStatus: @Composable () -> Unit,
   browser: (@Composable (Dp) -> Unit)?,
   header: @Composable (Boolean, Boolean) -> Unit,
@@ -2453,7 +2477,10 @@ private fun ChatMessageList(
       historyLoading = historyLoading,
       localSendAdmission = localSendAdmission,
       itemIndexOffset = if (historyPaging.hasNewer) 1 else 0,
+      returnReading = returnReading,
+      onReturnAdopted = onReturnAdopted,
     )
+  SideEffect { readerPlace.current = readerScroll.readingPosition }
   DisposableEffect(sessionKey, turnRecapResolver) {
     onDispose { turnRecapResolver.abandonActiveWatch(sessionKey) }
   }
@@ -2497,6 +2524,7 @@ private fun ChatMessageList(
     minimumHeaderHeight = minimumHeaderHeight,
     minimumReaderHeight = minimumReaderHeight,
     composerStripHeight = if (composerStripVisible) ClawTheme.spacing.touchTarget else 0.dp,
+    composerReplyHeight = if (composerReplyVisible) ClawTheme.spacing.touchTarget else 0.dp,
     touchTarget = ClawTheme.spacing.touchTarget,
     modifier = modifier,
     header = header,
@@ -2517,7 +2545,7 @@ private fun ChatMessageList(
             }
           val browserInset = if (browser == null || measuredDockInset == 0.dp) 0.dp else measuredDockInset + ChatDockClearance
           val dockInset = if (browser == null) measuredDockInset else 0.dp
-          val bottomPadding = if (dockInset > 0.dp) dockInset + ChatDockClearance else 3.dp
+          val bottomPadding = chatDockContentPadding(dockInset)
           ChatBrowserLayout(
             browser = { height -> if (browser != null) Box(Modifier.padding(horizontal = 20.dp)) { browser(height) } },
             modifier = Modifier.fillMaxSize().padding(bottom = browserInset),
@@ -2527,13 +2555,7 @@ private fun ChatMessageList(
               modifier =
                 Modifier
                   .fillMaxSize()
-                  .drawWithContent {
-                    if (jumpVisible) {
-                      clipRect(bottom = (size.height - (bottomPadding + 52.dp).toPx()).coerceAtLeast(0f)) { this@drawWithContent.drawContent() }
-                    } else {
-                      drawContent()
-                    }
-                  }.nestedScroll(readerScroll.nestedScrollConnection)
+                  .nestedScroll(readerScroll.nestedScrollConnection)
                   .onGloballyPositioned(readerScroll.navigation.anchors::viewportPlaced),
               state = readerScroll.listState,
               reverseLayout = true,
@@ -2588,7 +2610,7 @@ private fun ChatMessageList(
                               } else {
                                 readerScroll.navigation.launch(replyScope) {
                                   val indexOffset = if (historyPaging.hasNewer) 1 else 0
-                                  readerScroll.listState.animateScrollToItem(source + indexOffset, -with(density) { 56.dp.roundToPx() })
+                                  readerScroll.listState.animateScrollToItem(source + indexOffset, -with(density) { ChatJumpClearance.roundToPx() })
                                   highlightedSource = chatTimelineItemKey(timeline.items[source])
                                 }
                               }
@@ -2782,7 +2804,8 @@ private fun ChatMessageList(
                 visible = true,
                 contentDescription = nativeString("Jump to latest"),
                 onClick = readerScroll.jumpToLatest,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomPadding + 2.dp),
+                // Floats over the text just above the dock; the conversation keeps its full height behind it.
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (dockInset > 0.dp) dockInset + 4.dp else 5.dp),
               )
             }
           }
@@ -3249,6 +3272,19 @@ internal fun ChatBubble(
           onToggle = { onToggleListen(checkNotNull(messageId), messageText) },
         )
       }
+      val reactionPicker: @Composable () -> Unit = {
+        if (reactionPickerOpen && canReact) {
+          ChatReactionPicker(
+            reactions = reactions,
+            viewerId = reactionViewerId,
+            onDismiss = { reactionPickerOpen = false },
+            onSelect = { emoji, remove ->
+              onReact(checkNotNull(reactionMessageId), emoji, remove)
+              reactionPickerOpen = false
+            },
+          )
+        }
+      }
       if (!live && normalizedRole == "assistant") {
         ChatAssistantFooter(
           agentName = agentName ?: speaker,
@@ -3260,26 +3296,13 @@ internal fun ChatBubble(
           onToggleListen = toggleListen,
           listenActive = messageSpeech?.isActive == true,
           onAddReaction = addReaction,
+          reactionPicker = reactionPicker,
         )
-      } else {
-        timestampMs?.let {
-          ChatMessageTimestamp(
-            timestampMs = it,
-            metadata = emptyList(),
-            modifier = Modifier.align(if (isUser) Alignment.End else Alignment.Start),
-          )
+      } else if (timestampMs != null || canReact) {
+        Box(Modifier.align(if (isUser) Alignment.End else Alignment.Start)) {
+          timestampMs?.let { ChatMessageTimestamp(timestampMs = it, metadata = emptyList()) }
+          reactionPicker()
         }
-      }
-      if (reactionPickerOpen && canReact) {
-        ChatReactionPicker(
-          reactions = reactions,
-          viewerId = reactionViewerId,
-          onDismiss = { reactionPickerOpen = false },
-          onSelect = { emoji, remove ->
-            onReact(checkNotNull(reactionMessageId), emoji, remove)
-            reactionPickerOpen = false
-          },
-        )
       }
       if (reactionMessageId != null) {
         ChatMessageReactions(
@@ -3813,6 +3836,7 @@ private fun ChatComposer(
   agentName: String?,
   ownerReady: Boolean,
   compactHeight: Boolean,
+  tabletop: Boolean,
   stripVisible: Boolean,
   activityPills: List<ClawActivityPill>,
   detailsExpanded: Boolean,
@@ -3897,7 +3921,7 @@ private fun ChatComposer(
     )
 
   val activity = ChatComposerActivityState(dictationState, dictationPartialTranscript, preparingAttachments = shareStaging, queuingMessage = sendInFlight)
-  val pillStrip: @Composable () -> Unit = {
+  val pillStrip: @Composable (Boolean) -> Unit = { dense ->
     ChatComposerPillStrip(
       attachments = attachments,
       onRemoveAttachment = onRemoveAttachment,
@@ -3909,6 +3933,7 @@ private fun ChatComposer(
       progressCardPaused = progressCardPaused,
       progressOpen = progressOpen,
       onOpenProgress = onOpenProgress,
+      dense = dense,
     )
   }
   val auxiliaryContent: @Composable (Dp) -> Unit = { availableHeight ->
@@ -4159,15 +4184,22 @@ private fun ChatComposer(
   }
 
   BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-    val aboveInput = ClawTheme.spacing.touchTarget * (if (stripVisible) 2 else 1)
-    val replyHeight = if (replyTarget == null) 0.dp else ClawTheme.spacing.touchTarget + 4.dp
-    val inputHeightLimit = maxOf(minimumChatInputHeight(), maxHeight - replyHeight - if (compactHeight) 0.dp else aboveInput)
-    Column(
-      modifier = if (detailsExpanded) Modifier.clearAndSetSemantics {} else Modifier,
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
+    val minimumInput = minimumChatInputHeight()
+    val rowHeight = ClawTheme.spacing.touchTarget + ComposerRowGap
+    val stripInDock = stripVisible && !compactHeight
+    // Stacked, the reply and the pills would take these two rows from the message being answered.
+    val sharedRow = stripInDock && replyTarget != null && !tabletop && maxHeight - rowHeight * 2 - minimumInput < ChatComfortableReading
+    val rows = (if (stripInDock) 1 else 0) + (if (replyTarget != null && !sharedRow) 1 else 0)
+    val readingReserve =
+      when {
+        tabletop -> if (compactHeight) 0.dp else ClawTheme.spacing.touchTarget
+        compactHeight && replyTarget == null -> 0.dp
+        else -> ChatReadingFloor
+      }
+    val inputHeightLimit = maxOf(minimumInput, maxHeight - rowHeight * rows - readingReserve)
+    Column(modifier = if (detailsExpanded) Modifier.clearAndSetSemantics {} else Modifier) {
       if (!compactHeight && !detailsExpanded) {
-        BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+        BoxWithConstraints(Modifier.weight(1f, fill = false).gapBelowContent(ComposerRowGap)) {
           val auxiliaryHeight = maxHeight
           Column(
             modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -4176,9 +4208,20 @@ private fun ChatComposer(
             auxiliaryContent(auxiliaryHeight)
           }
         }
-        if (stripVisible) pillStrip()
       }
-      if (replyTarget != null) ChatReplyBanner(replyTarget, onCancelReply)
+      if (sharedRow && !detailsExpanded) {
+        Row(
+          modifier = Modifier.padding(bottom = ComposerRowGap).testTag("chat-composer-shared-row"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Box(Modifier.weight(1f)) { ChatReplyBanner(replyTarget, onCancelReply, dense = true) }
+          Box(Modifier.weight(1f)) { pillStrip(true) }
+        }
+      } else {
+        if (stripInDock && !detailsExpanded) Box(Modifier.padding(bottom = ComposerRowGap)) { pillStrip(false) }
+        if (replyTarget != null) Box(Modifier.padding(bottom = ComposerRowGap)) { ChatReplyBanner(replyTarget, onCancelReply) }
+      }
       Row(
         modifier = inputModifier.fillMaxWidth().heightIn(max = inputHeightLimit),
         verticalAlignment = Alignment.CenterVertically,
@@ -4223,7 +4266,7 @@ private fun ChatComposer(
             ) {
               conversationHeader { onDetailsExpandedChange(false) }
               auxiliaryContent(auxiliaryHeight)
-              if (stripVisible) pillStrip()
+              if (stripVisible) pillStrip(false)
             }
           }
         }
@@ -4231,6 +4274,16 @@ private fun ChatComposer(
     }
   }
 }
+
+private val ComposerRowGap = 4.dp
+
+/** Spaces content from the row below it, and takes nothing at all while there is no content. */
+private fun Modifier.gapBelowContent(gap: Dp): Modifier =
+  layout { measurable, constraints ->
+    val space = gap.roundToPx()
+    val placeable = measurable.measure(constraints.offset(vertical = -space))
+    layout(placeable.width, if (placeable.height > 0) placeable.height + space else 0) { placeable.place(0, 0) }
+  }
 
 @Composable
 private fun ComposerWarning(
@@ -4766,7 +4819,7 @@ private fun ChatComposerModelPicker(
       modifier.sizeIn(minWidth = ClawTheme.spacing.touchTarget, minHeight = ClawTheme.spacing.touchTarget).semantics {
         contentDescription = description
         // The description hides the visible label from TalkBack; always announce the whole name.
-        if (label != description) stateDescription = label
+        if (label.isNotEmpty() && label != description) stateDescription = label
         role = Role.Button
       },
     shape = RoundedCornerShape(ClawTheme.radii.pill),

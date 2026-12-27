@@ -39,6 +39,7 @@ import ai.openclaw.app.chat.ChatOutboxItem
 import ai.openclaw.app.chat.ChatOutboxStatus
 import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatQuestionStatus
+import ai.openclaw.app.chat.ChatReplyTarget
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.ChatSessionGoal
 import ai.openclaw.app.chat.ChatThinkingLevelOption
@@ -1335,7 +1336,7 @@ class ChatComposerLayoutTest {
       fun assertClear() {
         val dock = composer.getUnclippedBoundsInRoot()
         val tail = latest.assertIsDisplayed().getUnclippedBoundsInRoot()
-        assertTrue("Resting reply $tail must clear dock $dock and fade", tail.bottom <= dock.top - 24.dp)
+        assertTrue("Resting reply $tail must clear dock $dock and fade", tail.bottom <= dock.top - ChatDockClearance)
         val transcript = readerTranscript()
         assertTrue(transcript.getUnclippedBoundsInRoot().bottom >= dock.bottom)
         assertEquals(transcriptId, transcript.fetchSemanticsNode().id)
@@ -1350,6 +1351,70 @@ class ChatComposerLayoutTest {
       assertTrue(composer.getUnclippedBoundsInRoot().bottom < before.bottom)
       assertClear()
     }
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h720dp-mdpi")
+  fun jumpControlFloatsOverTextWithoutTakingReadingHeight() {
+    withReaderHistory(assistantCount = 3, assistantText = { "Reader answer ${it + 1} " + List(400) { "word" }.joinToString(" ") }, useChatShell = true) {
+      val composer = composeRule.onNodeWithTag("chat-composer-surface").getUnclippedBoundsInRoot()
+      val before = readerTranscript().getUnclippedBoundsInRoot()
+      jumpToLatestControl().assertDoesNotExist()
+      readerTranscript().performTouchInput { swipeDown() }
+      val jump = jumpToLatestControl().assertIsDisplayed().getUnclippedBoundsInRoot()
+      assertJumpFloatsAboveComposer()
+      assertEquals("Jump takes no height from the conversation", before, readerTranscript().getUnclippedBoundsInRoot())
+      assertEquals(composer, composeRule.onNodeWithTag("chat-composer-surface").getUnclippedBoundsInRoot())
+
+      // Text runs on beside the control; a band cleared for it would be a blank shelf over the composer.
+      val viewport = composeRule.onNodeWithTag("chat-viewport")
+      val origin = viewport.getUnclippedBoundsInRoot()
+      val pixels = viewport.captureToImage().toPixelMap()
+      with(composeRule.density) {
+        val canvas = pixels[2, (composer.top - origin.top - 40.dp).roundToPx()].luminance()
+        val rows = (composer.top - origin.top - 48.dp).roundToPx() until (composer.top - origin.top - ChatDockClearance).roundToPx()
+        val columns = 20.dp.roundToPx() until (jump.left - origin.left).roundToPx()
+        val inked = rows.count { y -> columns.any { x -> kotlin.math.abs(pixels[x, y].luminance() - canvas) > 0.2f } }
+        assertTrue("Lines beside the jump control stay visible: $inked of ${rows.count()} rows", inked >= rows.count() / 4)
+      }
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h720dp-mdpi")
+  fun replyKeyboardAndJumpTogetherKeepAReadableConversation() {
+    withReaderHistory(assistantCount = 24, useChatShell = true) { model ->
+      showProgressCard(model, listOf("Inspect the Android layout", "Implement the panel", "Verify the result"))
+      composeRule.runOnIdle { model.setChatReplyDraft(ChatReplyTarget("source", "Alex", "**Wave 8** is done"), model.captureChatShareOwner()) }
+      composerEditor().performClick()
+      composeRule.onNodeWithTag("chat-composer-shared-row").assertDoesNotExist()
+      composeRule.onNodeWithText("Wave 8 is done", substring = true).assertIsDisplayed()
+      applyChatImeInsets()
+      readerTranscript().performTouchInput { swipeDown() }
+      val row = composeRule.onNodeWithTag("chat-composer-shared-row").assertIsDisplayed().getUnclippedBoundsInRoot()
+      val transcript = readerTranscript().getUnclippedBoundsInRoot()
+      assertTrue("The message being answered stays readable: $transcript over $row", row.top - transcript.top >= ChatReadingFloor)
+      val jump = jumpToLatestControl().assertIsDisplayed().getUnclippedBoundsInRoot()
+      assertTrue("Jump stays off the reply: $jump over $row", jump.bottom <= row.top)
+      composeRule.onNodeWithText("Wave 8 is done").assertIsDisplayed()
+      composeRule.onNodeWithText("Step 1 of 3").assertIsDisplayed()
+      assertTrue(composeRule.onNodeWithTag("chat-progress-pill").getUnclippedBoundsInRoot().let { it.bottom - it.top } >= 48.dp)
+      composeRule.onNodeWithContentDescription("Cancel reply").assertIsDisplayed().performClick()
+      composeRule.onNodeWithTag("chat-composer-shared-row").assertDoesNotExist()
+      composeRule.runOnIdle { assertEquals(null, model.chatReplies[model.captureChatShareOwner()]) }
+    }
+  }
+
+  @Test
+  fun longPlanScrollsUnderItsTitleAndClose() {
+    val viewModel = showChat(viewportHeight = { 640.dp })
+    showProgressCard(viewModel, List(40) { "Planned item ${it + 1}" })
+    composeRule.onNodeWithContentDescription(nativeString("Expand progress card")).performClick()
+    val close = composeRule.onNodeWithText(nativeString("Close"))
+    val before = close.assertIsDisplayed().getUnclippedBoundsInRoot()
+    composeRule.onNodeWithText("Planned item 40").performScrollTo().assertIsDisplayed()
+    assertEquals("Close stays put while the plan scrolls", before, close.assertIsDisplayed().getUnclippedBoundsInRoot())
+    composeRule.onNodeWithText("Step 1 of 40 · 0 complete", substring = true).assertIsDisplayed()
   }
 
   @Test
@@ -6854,6 +6919,7 @@ class ChatComposerLayoutTest {
     val editorBefore = editor.getUnclippedBoundsInRoot()
     assertTrue("The strip sits above the composer without touching it: $pillBefore $composerBefore", pillBefore.bottom <= composerBefore.top)
     assertTrue("The pill keeps a full touch target", pillBefore.bottom - pillBefore.top >= 48.dp)
+    pill.assert(hasText("Step 1 of 3")).assert(hasContentDescription("Step 1 of 3 · 0 complete"))
     composeRule.onNodeWithContentDescription(nativeString("Expand progress card")).performClick()
 
     composeRule.onNodeWithTag("chat-progress-card").assertIsDisplayed().assert(hasAnyAncestor(isDialog()))

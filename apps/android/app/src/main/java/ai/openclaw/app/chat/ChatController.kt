@@ -661,6 +661,10 @@ class ChatController internal constructor(
   private val _modelCatalog = MutableStateFlow<List<GatewayModelSummary>>(emptyList())
   val modelCatalog: StateFlow<List<GatewayModelSummary>> = _modelCatalog.asStateFlow()
 
+  /** False until the open chat's catalog request has ended, so "no model" is not mistaken for "not loaded yet". */
+  private val _modelCatalogSettled = MutableStateFlow(false)
+  val modelCatalogSettled: StateFlow<Boolean> = _modelCatalogSettled.asStateFlow()
+
   private val _pendingRunCount = MutableStateFlow(0)
   val pendingRunCount: StateFlow<Int> = _pendingRunCount.asStateFlow()
 
@@ -6229,6 +6233,7 @@ class ChatController internal constructor(
   private fun clearChatMetadata(nextScope: ChatMetadataScope? = null) {
     _commands.value = emptyList()
     _modelCatalog.value = emptyList()
+    _modelCatalogSettled.value = false
     chatMetadataScope = nextScope
     chatMetadataLoaded = false
     chatMetadataNeedsStatusRefresh = false
@@ -6370,6 +6375,7 @@ class ChatController internal constructor(
             refreshChatMetadata(if (metadataLoaded) ChatMetadataRefreshReason.Invalidation else ChatMetadataRefreshReason.Retry)
           } else {
             _modelDiscoveryRetrying.value = false
+            if (isCurrent()) _modelCatalogSettled.value = true
             if (isCurrent() && refresh.statusRequested && (!chatMetadataLoaded || chatMetadataNeedsStatusRefresh)) {
               refreshChatMetadata(ChatMetadataRefreshReason.Status)
             }
@@ -11361,7 +11367,7 @@ private fun sameSessionSettings(
     previous.fastMode == next.fastMode &&
     previous.effectiveFastMode == next.effectiveFastMode
 
-private fun providerQualifiedModelRef(
+internal fun providerQualifiedModelRef(
   model: String?,
   modelProvider: String?,
 ): String? {

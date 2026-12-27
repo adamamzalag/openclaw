@@ -35,7 +35,28 @@ import androidx.window.layout.DisplayFeature
 
 private enum class ChatPaneSlot { Header, Composer, Status, Transcript }
 
-internal val ChatDockClearance = 24.dp
+/** What the last line keeps above the dock at rest. The fade spans exactly this before the dock begins. */
+internal val ChatDockClearance = 12.dp
+
+/** Lifts a row that was jumped to over the floating jump control, measured from the resting line. */
+internal val ChatJumpClearance = 44.dp
+
+/** The least conversation a keyboard, reply and pills may leave before the dock gives up rows of its own. */
+internal val ChatReadingFloor = 120.dp
+
+/** Below this the reply and the pills share one row instead of stacking. */
+internal val ChatComfortableReading = 200.dp
+
+/**
+ * The one dock boundary. The list rests this far from the bottom, and [chatDockInsetPx] takes the clearance back off
+ * for scrolling, text selection and the jump control, so all of them agree on where the dock starts.
+ */
+internal fun chatDockContentPadding(dockInset: Dp): Dp = if (dockInset > 0.dp) dockInset + ChatDockClearance else 3.dp
+
+internal fun chatDockInsetPx(
+  beforeContentPadding: Int,
+  clearance: Int,
+): Int = (beforeContentPadding - clearance).coerceAtLeast(0)
 
 @Composable
 internal fun ChatPaneLayout(
@@ -45,6 +66,7 @@ internal fun ChatPaneLayout(
   minimumHeaderHeight: Dp,
   minimumReaderHeight: Dp,
   composerStripHeight: Dp,
+  composerReplyHeight: Dp,
   touchTarget: Dp,
   modifier: Modifier = Modifier,
   header: @Composable (compact: Boolean, tabletop: Boolean) -> Unit,
@@ -64,6 +86,7 @@ internal fun ChatPaneLayout(
     val readerFloor = minimumReaderHeight.roundToPx()
     val statusFloor = touchTarget.roundToPx()
     val stripFloor = if (composerStripHeight > 0.dp) composerStripHeight.roundToPx() + gap else 0
+    val replyFloor = if (composerReplyHeight > 0.dp) composerReplyHeight.roundToPx() + gap else 0
     val widthFloor = 320.dp.roundToPx()
     layout(width, height) {
       // This host is already inside scaffold/IME padding. Translate window facts only here.
@@ -83,7 +106,10 @@ internal fun ChatPaneLayout(
       // Notices, slash commands and the plan share what the header, pill strip and input leave.
       // Without a usable row for them, compact mode moves them and the strip into Details.
       val headerExcess = if (tabletop) 0 else (headerFloor - statusFloor).coerceAtLeast(0)
-      val compact = lowerHeight < inputFloor + statusFloor * 2 + headerExcess + stripFloor + topPadding + padding + gap * 2
+      // A reply can share the pills' row, but the message it answers has to stay readable above it.
+      val contextFloor = if (tabletop) stripFloor else maxOf(stripFloor, replyFloor)
+      val replyReading = if (tabletop || replyFloor == 0) 0 else (ChatReadingFloor.roundToPx() - statusFloor).coerceAtLeast(0)
+      val compact = lowerHeight < inputFloor + statusFloor * 2 + headerExcess + contextFloor + replyReading + topPadding + padding + gap * 2
       val inset = if (tabletop || !compact) padding else 0
       val topInset = if (tabletop || !compact) topPadding else 0
       val spacing = if (tabletop || !compact) gap else 0
@@ -136,16 +162,17 @@ internal fun ChatPaneLayout(
             Modifier
               .testTag("chat-transcript-dock-fade")
               .drawWithCache {
-                val start = size.height - dockInset - ChatDockClearance.toPx()
+                val clearance = ChatDockClearance.toPx()
+                val start = size.height - dockInset - clearance
                 val inputOffset = (dockInset - bottomInset - inputHeight.intValue).coerceAtLeast(0)
-                val length = ChatDockClearance.toPx() + inputOffset + 16.dp.toPx()
+                val length = clearance + inputOffset + 16.dp.toPx()
                 val pills = composerStripHeight > 0.dp
+                val underPills = clearance + 28.dp.toPx()
                 val stops =
                   buildList {
                     add(0f to canvas.copy(alpha = 0f))
-                    add(14.dp.toPx() / length to canvas.copy(alpha = if (pills) 0.35f else 0.40f))
-                    add(ChatDockClearance.toPx() / length to canvas.copy(alpha = if (pills) 0.72f else 0.82f))
-                    if (pills && 52.dp.toPx() < length) add(52.dp.toPx() / length to canvas.copy(alpha = 0.92f))
+                    add(clearance / length to canvas.copy(alpha = if (pills) 0.72f else 0.82f))
+                    if (pills && underPills < length) add(underPills / length to canvas.copy(alpha = 0.92f))
                     add(1f to canvas)
                   }
                 val brush = Brush.verticalGradient(*stops.toTypedArray(), startY = start, endY = start + length)

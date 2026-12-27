@@ -61,6 +61,30 @@ class ChatReplySurfaceTest {
     }
 
   @Test
+  fun replyPreviewReadsWithoutMarkdownWhileTheStoredTextKeepsIt() {
+    val cases =
+      mapOf(
+        "**Wave 8** is _done_, ~~not~~ `pending`" to "Wave 8 is done, not pending",
+        "## Plan - see [the report](https://example.com/a_(b)) now" to "Plan - see the report now",
+        "> quoted\n- [x] first\n* second" to "quoted first second",
+        "```kotlin val a = b * c * d ```" to "val a = b * c * d",
+        "Keep `**literal**` and \\*stars\\*" to "Keep **literal** and *stars*",
+        "snake_case_name and 2 * 3 * 4 and C# stay" to "snake_case_name and 2 * 3 * 4 and C# stay",
+        "Cut **off in the mid" to "Cut off in the mid",
+        "A [link cut](https://example.com/very…" to "A link cut",
+        "![diagram](a.png) and <https://example.com>" to "diagram and https://example.com",
+        "***" to "***",
+      )
+    for ((source, shown) in cases) assertEquals(source, shown, chatReplyDisplayText(source))
+
+    val reply = ChatReplyTarget.forMessage(null, "Alex", "**Wave 8** is done")
+    chatReplyDisplayText(checkNotNull(reply.preview))
+    assertEquals("**Wave 8** is done", reply.preview)
+    assertEquals("> **Wave 8** is done\n\n", reply.fallbackQuote())
+    assertEquals(StoredChatInput("Draft", reply), StoredChatInput.decode(StoredChatInput("Draft", reply).encode()))
+  }
+
+  @Test
   fun admissionRecoversTheTargetOnlyOnRefusalAndPreservesNextReply() {
     val drafts = ChatReplyDrafts(emptyList())
     drafts.set(owner, target)

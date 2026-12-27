@@ -12,15 +12,19 @@ import ai.openclaw.app.ui.design.captionColorOn
 import ai.openclaw.app.ui.design.fill
 import ai.openclaw.app.ui.design.hairlineStrongOn
 import ai.openclaw.app.ui.design.tabularNumerals
+import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -35,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,10 +50,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -133,22 +141,75 @@ internal fun activeReactionEmoji(
   viewerId: String?,
 ): Set<String> = reactions.filter { reaction -> reaction.identities.any { it.id == viewerId } }.map { it.emoji }.toSet()
 
-private object ReactionPosition : PopupPositionProvider {
+/** Over its trigger when that fits, otherwise under it, and always clear of the edges, status bar and keyboard. */
+internal data class ChatOverlayPosition(
+  val gap: Int,
+  val margin: Int,
+  val statusBar: Int,
+  val keyboardTop: Int,
+) : PopupPositionProvider {
   override fun calculatePosition(
     anchorBounds: IntRect,
     windowSize: IntSize,
     layoutDirection: LayoutDirection,
     popupContentSize: IntSize,
   ): IntOffset {
+    val highest = statusBar + margin
+    val lowest = minOf(windowSize.height, keyboardTop) - margin - popupContentSize.height
     val left = anchorBounds.center.x - popupContentSize.width / 2
-    val above = anchorBounds.top - popupContentSize.height
-    val top = if (above >= 0) above else anchorBounds.bottom
+    val above = anchorBounds.top - gap - popupContentSize.height
+    val top = if (above >= highest) above else anchorBounds.bottom + gap
     return IntOffset(
-      left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
-      top.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
+      left.coerceIn(margin, (windowSize.width - margin - popupContentSize.width).coerceAtLeast(margin)),
+      top.coerceIn(highest, lowest.coerceAtLeast(highest)),
     )
   }
 }
+
+/**
+ * Floats [content] by the layout that encloses it. A popup still counts as a child there, so call this from a permanent
+ * Box around the trigger, never from a spaced Column or Row: that is what keeps the transcript from moving.
+ */
+@Composable
+internal fun ChatAnchoredOverlay(
+  title: String,
+  shape: Shape,
+  onDismiss: () -> Unit,
+  content: @Composable () -> Unit,
+) {
+  val density = LocalDensity.current
+  val keyboard = WindowInsets.ime.getBottom(density)
+  val rootHeight = LocalView.current.rootView.height
+  val position =
+    with(density) {
+      ChatOverlayPosition(
+        gap = 4.dp.roundToPx(),
+        margin = 8.dp.roundToPx(),
+        statusBar = WindowInsets.statusBars.getTop(this),
+        keyboardTop = if (keyboard > 0 && rootHeight > 0) rootHeight - keyboard else Int.MAX_VALUE,
+      )
+    }
+  val configuration = LocalConfiguration.current
+  Popup(popupPositionProvider = position, onDismissRequest = onDismiss, properties = ChatOverlayProperties) {
+    // A popup window starts over from the device's text size and language; the conversation's own still apply.
+    CompositionLocalProvider(LocalDensity provides density, LocalConfiguration provides configuration) {
+      Surface(
+        modifier = Modifier.semantics { paneTitle = title },
+        shape = shape,
+        color = ClawTheme.colors.surfaceRaised,
+        contentColor = ClawTheme.colors.text,
+        border = BorderStroke(1.dp, ClawTheme.colors.hairlineStrongOn(ClawTheme.colors.surfaceRaised)),
+        shadowElevation = 4.dp,
+        content = content,
+      )
+    }
+  }
+}
+
+// Focusable for Back, TalkBack and outside taps, but not an input target: taking the keyboard
+// away from the draft would resize the conversation behind the overlay.
+private val ChatOverlayProperties =
+  PopupProperties(flags = WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
 
 @Composable
 private fun QuickReaction(
@@ -189,22 +250,11 @@ internal fun ChatReactionPicker(
   }
   val configuration = LocalConfiguration.current
   if (!custom && configuration.screenWidthDp >= 360 && configuration.screenHeightDp >= 240 && LocalDensity.current.fontScale <= 1.4f) {
-    Popup(
-      popupPositionProvider = ReactionPosition,
-      onDismissRequest = onDismiss,
-      properties = PopupProperties(focusable = true),
-    ) {
-      Surface(
-        shape = RoundedCornerShape(32.dp),
-        color = ClawTheme.colors.surfaceRaised,
-        border = BorderStroke(1.dp, ClawTheme.colors.hairlineStrongOn(ClawTheme.colors.surfaceRaised)),
-        shadowElevation = 4.dp,
-      ) {
-        val label = nativeStringResource("Quick reactions")
-        Row(Modifier.padding(4.dp).semantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
-          quickReactions.forEach { QuickReaction(it, it in activeEmoji, select) }
-          ClawIconButton(ClawIcons.MoreHorizontal, nativeStringResource("More…"), { custom = true })
-        }
+    val label = nativeStringResource("Quick reactions")
+    ChatAnchoredOverlay(title = label, shape = RoundedCornerShape(32.dp), onDismiss = onDismiss) {
+      Row(Modifier.padding(4.dp).semantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
+        quickReactions.forEach { QuickReaction(it, it in activeEmoji, select) }
+        ClawIconButton(ClawIcons.MoreHorizontal, nativeStringResource("More…"), { custom = true })
       }
     }
     return

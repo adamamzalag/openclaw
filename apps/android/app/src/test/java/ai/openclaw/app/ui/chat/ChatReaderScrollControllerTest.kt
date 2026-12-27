@@ -101,6 +101,20 @@ class ChatReaderScrollControllerTest {
   }
 
   @Test
+  fun readingPlaceIsFoundByEntryOnceTheRowKeysHaveChanged() {
+    val left = timeline(user("user-1").copy(entryId = "entry-1"), assistant("reply-1").copy(entryId = "entry-2"))
+    val state = ChatReaderState(initialized = true).readingAt(left.items.last(), 37)
+    val reloaded = timeline(user("user-9").copy(entryId = "entry-1"), assistant("reply-9").copy(entryId = "entry-2"), assistant("reply-10").copy(entryId = "entry-3"))
+    assertEquals("message:user-1", state.readingItemKey)
+    assertEquals(reloaded.items.lastIndex, state.readingIndex(reloaded.items))
+    assertEquals(-1, state.readingIndex(timeline(assistant("reply-10").copy(entryId = "entry-3")).items))
+    assertEquals("A row without an entry is only itself", -1, state.copy(readingEntryId = null).readingIndex(reloaded.items))
+    val saver = createChatReaderStateSaver()
+    assertEquals(state, saver.restore(requireNotNull(with(saver) { SaverScope { true }.save(state) })))
+    assertNull("Following the latest reply is not a place to return to", chatReadingPosition(ChatScrollFollowTarget.LatestContent, emptyList(), 0, left.items))
+  }
+
+  @Test
   fun newUserTurnFollowsLatestContentWhileStreaming() {
     val previous = initialChatReaderTransition(timeline(assistant("assistant-1"))).state
     val active = activeTimeline(user("user-1"), stream = null)
